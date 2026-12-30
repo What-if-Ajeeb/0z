@@ -36,6 +36,7 @@ crates/
   zero-infer      inference engine, sampling, quantization
   zero-gpu        CUDA backend (FFI + own kernels)
   zero-dist       DP / EP collectives
+  zero-econ       prefill/decode benchmark + cluster economics / P:D split
   zero-data       dataset pipeline (fetch, extract, clean, dedup, tokenize, pack)
   zero-cli        CLI (chat, generate, inspect, tokenize, convert, train)
   zero-server     HTTP API (later)
@@ -50,7 +51,8 @@ crates/
   CE + load-balance + router z-loss + deep supervision per loop, AdamW with grad
   clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config
 - **P4 prep** (done): `zero-data` pipeline (fetch/extract/clean/lang-ID/dedup/
-  tokenize/pack) with CLI tools `0z-data-*`
+  tokenize/pack) with CLI tools `0z-data-*`; `zero-econ` benchmark +
+  cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),
@@ -99,6 +101,12 @@ $BIN tokenize --train 280 --save /tmp/tiny.0ztok "some corpus text ..."
 0z-data-clean --input docs.0zdocs --out clean.0zdocs
 0z-data-tok --input clean.0zdocs --vocab /tmp/tiny.0ztok --out /tmp/shards
 0z-data-pack --out-dir /tmp/packed --tokens-per-shard 1000000 /tmp/shards/train-*.0zdata
+
+# benchmark + cluster economics (no GPU needed; see docs/economics.md)
+$BIN bench --random --config configs/model/0z-tiny.toml --prompt-tokens 16 \
+           --decode-tokens 8 --out /tmp/bench.json
+$BIN econ --report /tmp/bench.json --prompt-tokens 512 --output-tokens 256 \
+          --gpus 8 --gpu-usd-hour 2.5 --out /tmp/econ.json
 
 # GPU training (build with `--features zero-gpu/cuda` and an NVIDIA GPU)
 $BIN train-gpu --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \

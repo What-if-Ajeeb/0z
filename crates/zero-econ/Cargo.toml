@@ -1,0 +1,10 @@
+[package]
+name = "zero-econ"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zero-core = { workspace = true }
+zero-model = { workspace = true }
+zero-infer = { workspace = true }

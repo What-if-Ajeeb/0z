@@ -17,6 +17,8 @@ COMMANDS:
     convert             create a .0z file from random weights
     train               CPU training loop (--config, --data/--steps, --save)
     train-gpu           CUDA training loop via zero-gpu kernels (--config, --device)
+    bench               measure single-stream prefill/decode throughput (JSON report)
+    econ                cluster economics + P:D split from a bench report
     gpu                 show CUDA build status and device information
     help                show this help
 
@@ -43,6 +45,8 @@ fn main() -> ExitCode {
         "train" => cmd::train::run(rest),
         "train-gpu" => cmd::train_gpu::run(rest),
         "gpu" => cmd::gpu::run(rest),
+        "bench" => cmd::bench::run(rest),
+        "econ" => cmd::econ::run(rest),
         other => {
             eprintln!("unknown command: {other}\n");
             print!("{HELP}");

@@ -7,6 +7,7 @@ name = "zero-cli"
 version = "0.0.1"
 dependencies = [
  "zero-core",
+ "zero-econ",
  "zero-format",
  "zero-gpu",
  "zero-infer",
@@ -36,6 +37,15 @@ name = "zero-dist"
 version = "0.0.1"
 dependencies = [
  "zero-core",
+]
+
+[[package]]
+name = "zero-econ"
+version = "0.0.1"
+dependencies = [
+ "zero-core",
+ "zero-infer",
+ "zero-model",
 ]
 
 [[package]]
