@@ -461,6 +461,19 @@
     const budget = Math.max(1, ctx - Math.min(maxTokens, ctx - 1));
     let list = messages.map((m) => ({ role: m.role, content: m.content }));
     let promptTokens = null;
+    // Small demo models are trained single-turn: sending prior turns derails
+    // them. Keep only the latest user message for tiny contexts.
+    if (ctx <= 256) {
+      const lastUser = [...list].reverse().find((m) => m.role === "user");
+      list = lastUser ? [lastUser] : [];
+      try {
+        const text = list.map((m) => m.role + ": " + m.content).join("\n");
+        promptTokens = (await tokenizeText(text)).length;
+      } catch (_) {
+        /* tokenizer endpoint unavailable */
+      }
+      return { messages: list, promptTokens, trimmed: messages.length - list.length, budget };
+    }
     try {
       while (list.length > 0) {
         const text = list.map((m) => m.role + ": " + m.content).join("\n");
@@ -513,7 +526,10 @@
     const history = session.messages.map((m) => ({ role: m.role, content: m.content }));
     const prepared = await trimHistory(history, maxTokens);
     const hint = $("#composerHint");
-    if (prepared.trimmed > 0) {
+    const smallCtx = state.model && state.model.context_len <= 256;
+    if (smallCtx) {
+      hint.textContent = "Demo context: latest message only · streaming on";
+    } else if (prepared.trimmed > 0) {
       hint.textContent =
         "History trimmed for context window (" + prepared.budget + " tokens) · streaming on";
     } else {
