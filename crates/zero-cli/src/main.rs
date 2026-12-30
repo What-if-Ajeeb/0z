@@ -11,12 +11,14 @@ USAGE:
 
 COMMANDS:
     inspect <file.0z>   print header + tensors of a .0z model file
-    chat                chat with a model (P1)
-    generate            raw completion (P1)
-    tokenize            BPE tokenize text (P1)
-    convert             convert / quantize weights (P5)
+    chat                interactive chat (--random or --model)
+    generate            raw completion (--random or --model)
+    tokenize            BPE tokenize text (--train / --vocab)
+    convert             create a .0z file from random weights
     train               launch training (P2/P3)
     help                show this help
+
+Run `0z <command> --help` (or with bad args) for command usage.
 ";
 
 fn main() -> ExitCode {

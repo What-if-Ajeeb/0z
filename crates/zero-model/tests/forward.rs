@@ -1,0 +1,100 @@
+use std::path::PathBuf;
+
+use zero_core::{ModelConfig, Rng};
+use zero_format::{ModelFile, ModelWriter};
+use zero_model::{KvCache, Model, ModelError, Weights};
+
+fn load_tiny() -> ModelConfig {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap()
+}
+
+fn tiny_model(seed: u64) -> (Model, Weights) {
+    let cfg = load_tiny();
+    let mut rng = Rng::new(seed);
+    let weights = Weights::random(&cfg, &mut rng);
+    (Model::new(cfg, weights.clone()), weights)
+}
+
+#[test]
+fn forward_shapes_and_finite() {
+    let (model, _) = tiny_model(1);
+    let mut cache = KvCache::with_capacity(&model.cfg, 16);
+    let logits = model.forward_token(3, &mut cache, 0).unwrap();
+    assert_eq!(logits.len(), model.cfg.vocab_size as usize);
+    assert!(logits.iter().all(|v| v.is_finite()));
+    // KV cache was written for every unique block.
+    for u in 0..model.cfg.unique_blocks {
+        assert!(cache.keys(u).iter().take(cache.kv_dim()).any(|&v| v != 0.0));
+    }
+}
+
+#[test]
+fn forward_is_deterministic() {
+    let (m1, _) = tiny_model(7);
+    let (m2, _) = tiny_model(7);
+    let mut c1 = KvCache::with_capacity(&m1.cfg, 16);
+    let mut c2 = KvCache::with_capacity(&m2.cfg, 16);
+    for (pos, tok) in [5u32, 9, 11].iter().enumerate() {
+        let l1 = m1.forward_token(*tok, &mut c1, pos).unwrap();
+        let l2 = m2.forward_token(*tok, &mut c2, pos).unwrap();
+        assert_eq!(l1, l2);
+    }
+}
+
+#[test]
+fn context_overflow_is_reported() {
+    let (model, _) = tiny_model(1);
+    let mut cache = KvCache::with_capacity(&model.cfg, 2);
+    assert!(model.forward_token(1, &mut cache, 0).is_ok());
+    assert!(model.forward_token(1, &mut cache, 1).is_ok());
+    let err = model.forward_token(1, &mut cache, 2).unwrap_err();
+    assert!(matches!(err, ModelError::ContextOverflow { pos: 2, max_seq: 2 }));
+    assert!(matches!(
+        model.forward_token(9999, &mut cache, 0),
+        Err(ModelError::InvalidToken { .. })
+    ));
+}
+
+#[test]
+fn weights_0z_roundtrip_preserves_logits() {
+    let (model, weights) = tiny_model(3);
+    let cfg = model.cfg.clone();
+    let writer: ModelWriter = weights.to_model_writer(&cfg, &cfg.to_toml());
+    let bytes = writer.finish().unwrap();
+    let file = ModelFile::parse(&bytes).unwrap();
+    let cfg2 = ModelConfig::from_toml_str(&file.config).unwrap();
+    let loaded = Weights::from_model_file_with_config(&file, &cfg2).unwrap();
+    let m2 = Model::new(cfg2, loaded);
+
+    let mut c1 = KvCache::with_capacity(&model.cfg, 8);
+    let mut c2 = KvCache::with_capacity(&m2.cfg, 8);
+    for (pos, tok) in [1u32, 2, 3].iter().enumerate() {
+        let l1 = model.forward_token(*tok, &mut c1, pos).unwrap();
+        let l2 = m2.forward_token(*tok, &mut c2, pos).unwrap();
+        assert_eq!(l1, l2);
+    }
+}
+
+#[test]
+fn weight_count_matches_param_formula() {
+    let cfg = load_tiny();
+    let mut rng = Rng::new(5);
+    let weights = Weights::random(&cfg, &mut rng);
+    let p = cfg.param_count();
+    // param_count covers embed + attn + experts + router; weights also hold
+    // norms (2 per block + final) and loop embeddings.
+    let extra = cfg.d_model * (2 * cfg.unique_blocks + 1 + cfg.loops);
+    assert_eq!(weights.numel() as u64, p.total + extra as u64);
+}
+
+#[test]
+fn missing_tensor_is_reported() {
+    let cfg = load_tiny();
+    let writer = ModelWriter::new(cfg.to_toml());
+    let file = ModelFile::parse(&writer.finish().unwrap()).unwrap();
+    assert!(matches!(
+        Weights::from_model_file_with_config(&file, &cfg),
+        Err(ModelError::MissingTensor(_))
+    ));
+}

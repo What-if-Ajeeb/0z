@@ -43,8 +43,9 @@ crates/
 
 ## Status
 
-- **P0** (in progress): workspace scaffold, `.0z` format, BPE tokenizer, core primitives
-- P1: fp32 CPU forward + KV cache + sampling
+- **P0** (done): workspace scaffold, `.0z` format, BPE tokenizer, core primitives
+- **P1** (done, reference fp32): CPU kernels, looped MoE forward, KV cache, sampling,
+  CLI `tokenize` / `generate` / `chat` / `convert` (random tiny model for smoke tests)
 - P2: CPU autograd + AdamW + gradient check
 - P3: CUDA backend, bf16, deep supervision, multi-GPU
 - P4: 1.5B pretrain (~30B tokens, 8×A100/H100)
@@ -56,6 +57,25 @@ crates/
 ```sh
 cargo build --workspace
 cargo test --workspace
+```
+
+## CLI quick start
+
+```sh
+cargo build -p zero-cli
+BIN=target/debug/0z
+
+# create a random tiny .0z model, inspect it
+$BIN convert --random --config configs/model/0z-tiny.toml --out /tmp/tiny.0z
+$BIN inspect /tmp/tiny.0z
+
+# train a small BPE vocab on some text and tokenize
+$BIN tokenize --train 280 --save /tmp/tiny.0ztok "আমি 0z, একটি সিন্থেটিক ইন্টেলিজেন্স"
+
+# generate / chat (random weights -> gibberish, just proves the pipeline)
+$BIN generate --random --prompt "hello 0z" --max-new 8 --temperature 0
+$BIN generate --model /tmp/tiny.0z --vocab /tmp/tiny.0ztok --prompt "hello" --max-new 5
+$BIN chat --random --max-new 16
 ```
 
 ## License

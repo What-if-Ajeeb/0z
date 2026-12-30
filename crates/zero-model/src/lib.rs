@@ -1,8 +1,58 @@
-//! 0z model: embeddings, attention, MoE router + dispatch, weight-shared looped block, KV cache, initialization.
+//! 0z model: weight-shared looped MoE decoder.
 //!
-//! Status: stub (filled in the next roadmap phase).
+//! Forward pass is the fp32 CPU reference implementation (P1). GPU backends
+//! (`zero-gpu`) will mirror the exact same math.
 
-/// Returns the roadmap phase that implements this crate.
-pub fn phase() -> &'static str {
-    "TBD"
+pub mod kvcache;
+pub mod model;
+pub mod weights;
+
+pub use kvcache::KvCache;
+pub use model::Model;
+pub use weights::{BlockWeights, ExpertWeights, Weights};
+
+use zero_core::ConfigError;
+use zero_format::FormatError;
+
+#[derive(Debug)]
+pub enum ModelError {
+    Format(FormatError),
+    Config(ConfigError),
+    MissingTensor(String),
+    ShapeMismatch { name: String, expected: Vec<usize>, got: Vec<usize> },
+    ContextOverflow { pos: usize, max_seq: usize },
+    InvalidToken { token: u32, vocab_size: u32 },
+}
+
+impl std::fmt::Display for ModelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ModelError::Format(e) => write!(f, "format error: {e}"),
+            ModelError::Config(e) => write!(f, "config error: {e}"),
+            ModelError::MissingTensor(n) => write!(f, "missing tensor '{n}'"),
+            ModelError::ShapeMismatch { name, expected, got } => {
+                write!(f, "shape mismatch for '{name}': expected {expected:?}, got {got:?}")
+            }
+            ModelError::ContextOverflow { pos, max_seq } => {
+                write!(f, "context overflow: pos {pos} >= max_seq {max_seq}")
+            }
+            ModelError::InvalidToken { token, vocab_size } => {
+                write!(f, "token {token} >= vocab_size {vocab_size}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+impl From<FormatError> for ModelError {
+    fn from(e: FormatError) -> Self {
+        ModelError::Format(e)
+    }
+}
+
+impl From<ConfigError> for ModelError {
+    fn from(e: ConfigError) -> Self {
+        ModelError::Config(e)
+    }
 }

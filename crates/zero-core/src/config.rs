@@ -197,6 +197,55 @@ impl ModelConfig {
         ParamCount { embedding, attention, experts, router, total, active_per_pass: active }
     }
 
+    /// Serialize back into the TOML config layout (round-trips with `from_toml_str`).
+    pub fn to_toml(&self) -> String {
+        format!(
+            "[model]\n\
+vocab_size = {}\n\
+d_model = {}\n\
+n_q_heads = {}\n\
+n_kv_heads = {}\n\
+head_dim = {}\n\
+unique_blocks = {}\n\
+loops = {}\n\
+expert_dim = {}\n\
+shared_experts = {}\n\
+routed_experts = {}\n\
+top_k = {}\n\
+context_len = {}\n\
+tie_embeddings = {}\n\
+rms_norm_eps = {:e}\n\
+rope_theta = {}\n\
+\n\
+[training]\n\
+aux_load_balance = {:e}\n\
+router_z_loss = {:e}\n\
+deep_supervision = {}\n\
+residual_scale = {}\n\
+init_std = {}\n",
+            self.vocab_size,
+            self.d_model,
+            self.n_q_heads,
+            self.n_kv_heads,
+            self.head_dim,
+            self.unique_blocks,
+            self.loops,
+            self.expert_dim,
+            self.shared_experts,
+            self.routed_experts,
+            self.top_k,
+            self.context_len,
+            self.tie_embeddings,
+            self.rms_norm_eps,
+            self.rope_theta,
+            self.aux_load_balance,
+            self.router_z_loss,
+            self.deep_supervision,
+            self.residual_scale,
+            self.init_std,
+        )
+    }
+
     /// Initialize all weights with small Gaussian noise (for tests / P1 forward).
     pub fn init_weights(&self, rng: &mut Rng, name: &str, numel: usize) -> Vec<f32> {
         let std = if name.ends_with("embed") || name.ends_with("head") {

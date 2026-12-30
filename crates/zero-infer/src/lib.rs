@@ -1,8 +1,7 @@
-//! 0z inference engine: forward pass, sampling, KV cache, quantized inference.
-//!
-//! Status: stub (filled in the next roadmap phase).
+//! 0z inference engine: generation loop, sampling, KV-cache management.
 
-/// Returns the roadmap phase that implements this crate.
-pub fn phase() -> &'static str {
-    "TBD"
-}
+pub mod engine;
+pub mod sampler;
+
+pub use engine::Engine;
+pub use sampler::{sample, SamplerConfig};

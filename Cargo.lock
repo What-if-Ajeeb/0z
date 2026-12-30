@@ -6,7 +6,11 @@ version = 4
 name = "zero-cli"
 version = "0.0.1"
 dependencies = [
+ "zero-core",
  "zero-format",
+ "zero-infer",
+ "zero-model",
+ "zero-tokenizer",
 ]
 
 [[package]]
@@ -36,10 +40,20 @@ version = "0.0.1"
 [[package]]
 name = "zero-infer"
 version = "0.0.1"
+dependencies = [
+ "zero-core",
+ "zero-cpu",
+ "zero-model",
+]
 
 [[package]]
 name = "zero-model"
 version = "0.0.1"
+dependencies = [
+ "zero-core",
+ "zero-cpu",
+ "zero-format",
+]
 
 [[package]]
 name = "zero-server"
