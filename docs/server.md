@@ -30,6 +30,10 @@ in-repo).
     cache (so repeated/shared system prompts skip prefill).
 - **`http.rs`** — pure-std HTTP/1.1 server (`Server::start(addr, Arc<Model>,
   Arc<BpeVocab>, SamplerConfig, SchedulerConfig, ServerConfig)`):
+  - `GET /` serves the embedded **0z Web** single-page UI (`web/index.html`,
+    `web/app.css`, `web/app.js`, compiled in via `include_str!`; no CDN or
+    external fonts/assets). Requires a browser with a modern JS engine;
+    `/app.css` and `/app.js` serve the assets.
   - `GET /health`, `GET /stats`, `GET /v1/models`
   - `POST /v1/tokenize` (`{"text"}` -> `{"ids"}`),
     `POST /v1/detokenize` (`{"ids"}` -> `{"text"}`)
@@ -77,6 +81,28 @@ in-repo).
   0z-harness --base http://127.0.0.1:8080 --users 8 --json
   ```
 
+## 0z Web (browser UI)
+
+Open `http://localhost:8080/` after starting `0z-server`. The UI is a single
+static page embedded in the binary:
+
+- **Chat** — sidebar with locally persisted chats (`localStorage`), dark/light
+  theme, composer with `max_tokens` and streaming over
+  `/v1/chat/completions` (`stream: true`). **Stop** aborts the fetch and the
+  server cancels the sequence. History is trimmed against the model
+  `context_len` from `/v1/models` using `/v1/tokenize` before sending. Copy,
+  regenerate and clear chat are supported.
+- **Harness** — browser port of `0z-harness`: configurable users, requests per
+  user, prompt and max tokens; runs preflight 404/400 checks, health, models,
+  tokenize/detokenize round-trip, chat, then alternating non-streaming and SSE
+  completions per simulated user. Shows PASS/FAIL, completion counts, latency
+  p50/p95, SSE first-token latency, throughput, per-endpoint check badges,
+  failures and samples.
+- **Status** — live `/health` + `/v1/models` + `/stats` cards, auto-refreshing
+  every 3 seconds.
+
+The server has no CORS headers; the UI calls same-origin endpoints only.
+
 ## Tests
 
 - Scheduler: concurrent submissions match single `Engine::generate`
@@ -93,6 +119,9 @@ in-repo).
 - Harness: unit tests for base URL parsing, chunked decoder and latency
   percentiles; integration test runs the `0z-harness` binary against a local
   server with 2 users and checks the JSON report counts (`0z.harness.v1`).
+- Web UI: `web_ui_assets_are_served` checks `GET /`, `/app.css`, `/app.js`
+  return 200 with the right content types and expected markers, and that
+  non-GET methods on `/` return 405.
 
 ## Limitations / next
 

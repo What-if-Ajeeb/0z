@@ -65,7 +65,8 @@ crates/
   token-streamed decode RPC (`0ZDSTM`/`0ZDTKN`) with early-stop cancellation;
   SSE token streaming (`stream: true`) with incremental UTF-8 decoding and
   client-disconnect cancellation; `0z-harness` simulated-user concurrent HTTP
-  test suite
+  test suite; embedded **0z Web** UI at `GET /` (chat with streaming + stop
+  and localStorage sessions, browser harness tab, live status tab)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),
@@ -115,8 +116,9 @@ $BIN tokenize --train 280 --save /tmp/tiny.0ztok "some corpus text ..."
 0z-data-tok --input clean.0zdocs --vocab /tmp/tiny.0ztok --out /tmp/shards
 0z-data-pack --out-dir /tmp/packed --tokens-per-shard 1000000 /tmp/shards/train-*.0zdata
 
-# simulated-user HTTP harness (pure std; see docs/server.md)
+# 0z Web UI (embedded in 0z-server) + simulated-user HTTP harness (see docs/server.md)
 cargo build -p zero-server --bins
+# open http://localhost:8080/ in a browser (Chat / Harness / Status)
 target/debug/0z-harness --base http://127.0.0.1:8080 --users 4 --requests 4 \
   --prompt "0z is a" --max-tokens 12
 

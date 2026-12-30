@@ -294,3 +294,54 @@ fn http_server_endpoints_and_errors() {
     assert_eq!(status, 200);
     handle.shutdown();
 }
+
+#[test]
+fn web_ui_assets_are_served() {
+    let handle = Server::start(
+        "127.0.0.1:0",
+        Arc::new(tiny_model(37)),
+        Arc::new(BpeVocab::base()),
+        greedy(37),
+        sched_cfg(),
+        ServerConfig::default(),
+    )
+    .unwrap();
+    let addr = handle.addr();
+
+    fn raw_get(addr: std::net::SocketAddr, path: &str) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        let (head, body) = resp.split_once("\r\n\r\n").unwrap();
+        let status = head.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+        (status, head.to_string(), body.to_string())
+    }
+
+    let (status, head, body) = raw_get(addr, "/");
+    assert_eq!(status, 200);
+    assert!(head.to_ascii_lowercase().contains("content-type: text/html"));
+    assert!(body.contains("<title>0z"));
+    assert!(body.contains("/app.css"));
+    assert!(body.contains("/app.js"));
+
+    let (status, head, body) = raw_get(addr, "/app.css");
+    assert_eq!(status, 200);
+    assert!(head.to_ascii_lowercase().contains("content-type: text/css"));
+    assert!(body.contains("--accent"));
+
+    let (status, head, body) = raw_get(addr, "/app.js");
+    assert_eq!(status, 200);
+    assert!(head.to_ascii_lowercase().contains("content-type: application/javascript"));
+    assert!(body.contains("/v1/chat/completions"));
+    assert!(body.contains("/v1/completions"));
+
+    // Non-GET on UI routes is rejected with 405.
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").unwrap();
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 405"));
+    handle.shutdown();
+}

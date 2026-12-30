@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>0z — Synthetic Intelligence</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234f8cff'/%3E%3Ctext x='32' y='42' font-family='system-ui,sans-serif' font-size='30' font-weight='700' text-anchor='middle' fill='white'%3E0z%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-logo">0z</div>
+      <div class="brand-text">
+        <div class="brand-name">0z</div>
+        <div class="brand-sub">Synthetic Intelligence</div>
+      </div>
+      <button class="icon-btn" id="themeToggle" title="Toggle theme" aria-label="Toggle theme">☾</button>
+    </div>
+
+    <button class="new-chat-btn" id="newChatBtn">
+      <span class="plus">+</span> New chat
+    </button>
+
+    <nav class="nav" aria-label="Sections">
+      <button class="nav-btn active" data-view="chat">
+        <span class="nav-ico">◈</span> Chat
+      </button>
+      <button class="nav-btn" data-view="harness">
+        <span class="nav-ico">⚡</span> Harness
+      </button>
+      <button class="nav-btn" data-view="status">
+        <span class="nav-ico">◉</span> Status
+      </button>
+    </nav>
+
+    <div class="sidebar-section" id="sessionsSection">
+      <div class="section-label">Chats</div>
+      <div class="session-list" id="sessionList"></div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="model-badge" id="modelBadge">
+        <span class="status-dot" id="healthDot"></span>
+        <span id="modelBadgeText">connecting…</span>
+      </div>
+      <div class="tiny-note">demo weights · 0z-tiny</div>
+    </div>
+  </aside>
+
+  <div class="backdrop" id="backdrop"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Open sidebar">☰</button>
+      <div class="topbar-title" id="topbarTitle">Chat</div>
+      <div class="topbar-meta">
+        <span class="pill" id="ctxPill">ctx —</span>
+        <span class="pill" id="blocksPill">— blocks</span>
+      </div>
+    </header>
+
+    <!-- Chat -->
+    <section class="view active" id="view-chat">
+      <div class="messages-wrap">
+        <div class="messages" id="messages"></div>
+      </div>
+      <div class="composer-wrap">
+        <div class="composer">
+          <textarea id="chatInput" rows="1" placeholder="Message 0z…" aria-label="Message 0z"></textarea>
+          <div class="composer-actions">
+            <button class="ghost-btn" id="clearChatBtn" title="Clear current chat">Clear</button>
+            <label class="mini-field">Max tokens
+              <input id="chatMaxTokens" type="number" min="1" max="256" value="24">
+            </label>
+            <button class="stop-btn hidden" id="stopBtn">■ Stop</button>
+            <button class="send-btn" id="sendBtn">Send ↑</button>
+          </div>
+        </div>
+        <div class="composer-hint" id="composerHint">Enter to send · Shift+Enter newline · streaming on</div>
+      </div>
+    </section>
+
+    <!-- Harness -->
+    <section class="view" id="view-harness">
+      <div class="panel-view">
+        <div class="view-head">
+          <div>
+            <h1>Web Harness</h1>
+            <p>Simulate concurrent users against the 0z HTTP API — health, models, tokenizer round-trip, chat, non-streaming + SSE completions, validation errors.</p>
+          </div>
+          <button class="send-btn" id="runHarnessBtn">Run checks</button>
+        </div>
+
+        <div class="card harness-form">
+          <label class="field">Users
+            <input id="hUsers" type="number" min="1" max="8" value="4">
+          </label>
+          <label class="field">Requests / user
+            <input id="hRequests" type="number" min="1" max="20" value="2">
+          </label>
+          <label class="field grow">Prompt
+            <input id="hPrompt" type="text" value="0z is a">
+          </label>
+          <label class="field">Max tokens
+            <input id="hMaxTokens" type="number" min="1" max="128" value="8">
+          </label>
+        </div>
+
+        <div class="harness-status" id="harnessStatus">Idle — click <b>Run checks</b>.</div>
+
+        <div class="metric-grid" id="harnessMetrics">
+          <div class="metric-card">
+            <div class="metric-label">Result</div>
+            <div class="metric-value" id="hmResult">—</div>
+            <div class="metric-sub" id="hmResultSub">not run</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Completions</div>
+            <div class="metric-value" id="hmCompletions">—</div>
+            <div class="metric-sub" id="hmCompletionsSub">ok / total</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Latency p50 / p95</div>
+            <div class="metric-value" id="hmLatency">—</div>
+            <div class="metric-sub" id="hmLatencySub">ms</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">First token (SSE)</div>
+            <div class="metric-value" id="hmFirstToken">—</div>
+            <div class="metric-sub" id="hmFirstTokenSub">avg ms</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Throughput</div>
+            <div class="metric-value" id="hmThroughput">—</div>
+            <div class="metric-sub" id="hmThroughputSub">tok/s</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Wall time</div>
+            <div class="metric-value" id="hmWall">—</div>
+            <div class="metric-sub" id="hmWallSub">seconds</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Endpoint checks</h3>
+            <div class="check-list" id="harnessChecks">
+              <div class="muted">No run yet.</div>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Failures</h3>
+            <div class="failure-list" id="harnessFailures">
+              <div class="muted">None.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Samples</h3>
+          <div class="sample-list" id="harnessSamples">
+            <div class="muted">No run yet.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Status -->
+    <section class="view" id="view-status">
+      <div class="panel-view">
+        <div class="view-head">
+          <div>
+            <h1>Status</h1>
+            <p>Live backend health, model dimensions and scheduler counters (auto-refreshes).</p>
+          </div>
+          <button class="ghost-btn" id="refreshStatusBtn">Refresh</button>
+        </div>
+
+        <div class="status-banner" id="statusBanner">
+          <span class="status-dot" id="statusBannerDot"></span>
+          <span id="statusBannerText">Checking backend…</span>
+        </div>
+
+        <div class="card">
+          <h3>Model</h3>
+          <div class="kv-grid" id="modelInfo"></div>
+        </div>
+
+        <div class="card">
+          <h3>Scheduler counters</h3>
+          <div class="kv-grid" id="statsGrid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

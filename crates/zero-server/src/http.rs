@@ -1,6 +1,8 @@
 //! Minimal pure-std HTTP/1.1 server exposing the 0z generation scheduler.
 //!
 //! Routes:
+//! - `GET  /`                  -> embedded 0z Web UI (chat + browser harness + status)
+//! - `GET  /app.css`, `/app.js` -> embedded UI assets
 //! - `GET  /health`            -> `{"status":"ok"}`
 //! - `GET  /stats`             -> scheduler counters
 //! - `GET  /v1/models`         -> model dimensions + paged KV info
@@ -452,8 +454,25 @@ fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpReque
     Ok(HttpRequest { method, path, headers, body })
 }
 
+const WEB_INDEX_HTML: &str = include_str!("../web/index.html");
+const WEB_APP_CSS: &str = include_str!("../web/app.css");
+const WEB_APP_JS: &str = include_str!("../web/app.js");
+
 fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
     match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/") | ("GET", "/index.html") => {
+            HttpResponse::new(200, "text/html; charset=utf-8", WEB_INDEX_HTML.as_bytes().to_vec())
+        }
+        ("GET", "/app.css") => {
+            HttpResponse::new(200, "text/css; charset=utf-8", WEB_APP_CSS.as_bytes().to_vec())
+        }
+        ("GET", "/app.js") => {
+            HttpResponse::new(
+                200,
+                "application/javascript; charset=utf-8",
+                WEB_APP_JS.as_bytes().to_vec(),
+            )
+        }
         ("GET", "/health") => {
             HttpResponse::json(200, &JsonValue::Object(vec![("status".into(), JsonValue::String("ok".into()))]))
         }
@@ -510,7 +529,11 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
         },
         ("POST", "/v1/completions") => completions(req, state, false),
         ("POST", "/v1/chat/completions") => completions(req, state, true),
-        (_, "/health")
+        (_, "/")
+        | (_, "/index.html")
+        | (_, "/app.css")
+        | (_, "/app.js")
+        | (_, "/health")
         | (_, "/stats")
         | (_, "/v1/models")
         | (_, "/v1/tokenize")
