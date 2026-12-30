@@ -75,6 +75,7 @@ instead of guesses.
 
 1. ~~Paged KV cache + KV block transfer format~~ — done in `zero-model`
    (see `docs/paged-kv.md`).
-2. Mock in-process prefill/decode workers + `KvTransport` protocol.
+2. ~~Mock in-process prefill/decode workers + `KvTransport` protocol~~ — done
+   in `zero-serve` (see `docs/disagg.md`).
 3. TCP transport, `zero-server` HTTP + continuous batching, prefix caching.
 4. Multi-node RDMA transport, autoscaling and replay of measured cluster data.

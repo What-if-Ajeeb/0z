@@ -78,6 +78,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zero-serve"
+version = "0.0.1"
+dependencies = [
+ "zero-core",
+ "zero-infer",
+ "zero-model",
+]
+
+[[package]]
 name = "zero-server"
 version = "0.0.1"
 

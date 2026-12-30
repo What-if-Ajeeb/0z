@@ -1,0 +1,198 @@
+//! Prefill and decode workers over a `KvTransport`.
+
+use std::fmt;
+
+use zero_infer::Engine;
+use zero_model::{KvBlock, KvError, KvStore, Model, ModelError, PagedKvCache};
+
+use crate::protocol::{validate_transfer, KvHandle, TransportError};
+use crate::transport::KvTransport;
+
+#[derive(Debug)]
+pub enum ServeError {
+    Model(ModelError),
+    Kv(KvError),
+    Transport(TransportError),
+    Invalid(String),
+}
+
+impl fmt::Display for ServeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ServeError::Model(e) => write!(f, "model error: {e}"),
+            ServeError::Kv(e) => write!(f, "kv error: {e}"),
+            ServeError::Transport(e) => write!(f, "transport error: {e}"),
+            ServeError::Invalid(m) => write!(f, "invalid request: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for ServeError {}
+
+impl From<ModelError> for ServeError {
+    fn from(e: ModelError) -> Self {
+        ServeError::Model(e)
+    }
+}
+
+impl From<KvError> for ServeError {
+    fn from(e: KvError) -> Self {
+        ServeError::Kv(e)
+    }
+}
+
+impl From<TransportError> for ServeError {
+    fn from(e: TransportError) -> Self {
+        ServeError::Transport(e)
+    }
+}
+
+/// Result of a prefill handoff. The router forwards `handle`, `first_token`
+/// and `context_tail` to a decode worker.
+#[derive(Debug, Clone)]
+pub struct PrefillResult {
+    pub handle: KvHandle,
+    pub first_token: u32,
+    /// Last up-to-128 prompt tokens for sampler repetition penalty continuity.
+    pub context_tail: Vec<u32>,
+}
+
+/// Runs the prefill phase and exports prompt KV blocks.
+pub struct PrefillWorker<T: KvTransport> {
+    pub engine: Engine<PagedKvCache>,
+    pub transport: T,
+    pub block_size: usize,
+}
+
+impl<T: KvTransport> PrefillWorker<T> {
+    pub fn new(model: Model, sampler: zero_infer::SamplerConfig, block_size: usize, transport: T) -> Self {
+        let engine = Engine::new_paged(model, sampler, block_size);
+        PrefillWorker { engine, transport, block_size }
+    }
+
+    /// Prefill `prompt`, sample the first token, export the prompt KV blocks
+    /// and send them over the transport under `request_id`.
+    pub fn prefill_and_handoff(
+        &mut self,
+        request_id: u64,
+        prompt: &[u32],
+    ) -> Result<PrefillResult, ServeError> {
+        if prompt.is_empty() {
+            return Err(ServeError::Invalid("prompt must be non-empty".into()));
+        }
+        self.engine.reset();
+        let logits = self.engine.prefill(prompt)?;
+        let first_token = self.engine.sample_next(&logits, prompt);
+        let blocks: Vec<KvBlock> = self.engine.cache.export_blocks(prompt.len())?;
+        let handle = KvHandle::for_model(
+            &self.engine.model.cfg,
+            request_id,
+            prompt.len(),
+            self.block_size,
+        );
+        validate_transfer(&handle, &blocks)?;
+        self.transport.send_blocks(&handle, blocks)?;
+        let tail_start = prompt.len().saturating_sub(128);
+        let context_tail = prompt[tail_start..].to_vec();
+        Ok(PrefillResult { handle, first_token, context_tail })
+    }
+}
+
+/// Request passed from the router to a decode worker.
+#[derive(Debug, Clone)]
+pub struct DecodeRequest {
+    pub handle: KvHandle,
+    pub first_token: u32,
+    /// Total tokens to return including `first_token`.
+    pub max_new: usize,
+    pub eos: Option<u32>,
+    /// Prompt tail from `PrefillResult::context_tail` (repetition penalty).
+    pub context_tail: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DecodeResult {
+    pub request_id: u64,
+    pub tokens: Vec<u32>,
+}
+
+/// Runs the decode phase after importing KV blocks.
+pub struct DecodeWorker<T: KvTransport> {
+    pub engine: Engine<PagedKvCache>,
+    pub transport: T,
+}
+
+impl<T: KvTransport> DecodeWorker<T> {
+    pub fn new(model: Model, sampler: zero_infer::SamplerConfig, block_size: usize, transport: T) -> Self {
+        let engine = Engine::new_paged(model, sampler, block_size);
+        DecodeWorker { engine, transport }
+    }
+
+    /// Receive/import prompt KV and stream up to `max_new` tokens.
+    pub fn decode<F: FnMut(u32)>(
+        &mut self,
+        req: &DecodeRequest,
+        mut on_token: F,
+    ) -> Result<DecodeResult, ServeError> {
+        let blocks = self.transport.recv_blocks(&req.handle)?;
+        validate_transfer(&req.handle, &blocks)?;
+        self.engine.reset();
+        self.engine.cache.import_blocks(&blocks)?;
+
+        let mut tokens = Vec::new();
+        // Match Engine::generate: an empty context limit or max_new == 0
+        // returns no tokens at all.
+        if req.max_new == 0 || self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
+            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+        }
+
+        let first = req.first_token;
+        tokens.push(first);
+        on_token(first);
+        if req.max_new == 1 || Some(first) == req.eos {
+            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+        }
+        // Context is now full after emitting the first token: cannot step, so
+        // stop exactly like a single engine would.
+        if self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
+            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+        }
+
+        // Single engine recent buffer after first token: (prompt + first)
+        // trimmed to the last 128 tokens.
+        let mut recent = req.context_tail.clone();
+        recent.push(first);
+        if recent.len() > 128 {
+            let drop = recent.len() - 128;
+            recent.drain(0..drop);
+        }
+
+        // Feed the first token into the KV cache to get logits for token #2.
+        let mut logits = self.engine.step(first)?;
+        while tokens.len() < req.max_new {
+            if self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
+                break;
+            }
+            let tok = self.engine.sample_next(&logits, &recent);
+            tokens.push(tok);
+            recent.push(tok);
+            if recent.len() > 128 {
+                let drop = recent.len() - 128;
+                recent.drain(0..drop);
+            }
+            on_token(tok);
+            if Some(tok) == req.eos {
+                break;
+            }
+            // If we already collected enough tokens, skip the extra step.
+            if tokens.len() >= req.max_new {
+                break;
+            }
+            if self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
+                break;
+            }
+            logits = self.engine.step(tok)?;
+        }
+        Ok(DecodeResult { request_id: req.handle.request_id, tokens })
+    }
+}

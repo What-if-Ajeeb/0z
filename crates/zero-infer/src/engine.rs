@@ -54,6 +54,12 @@ impl<C: KvStore> Engine<C> {
         Ok(logits)
     }
 
+    /// Sample one token from `logits` using this engine's sampler state.
+    /// Returns the token id; used by prefill workers for the first token.
+    pub fn sample_next(&mut self, logits: &[f32], recent: &[u32]) -> u32 {
+        sample(logits, recent, &self.sampler, &mut self.rng)
+    }
+
     /// Generate up to `max_new` tokens after `prompt`.
     ///
     /// Stops early on `eos` (if given) or when the context is full.

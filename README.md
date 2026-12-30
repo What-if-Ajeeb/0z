@@ -37,6 +37,7 @@ crates/
   zero-gpu        CUDA backend (FFI + own kernels)
   zero-dist       DP / EP collectives
   zero-econ       prefill/decode benchmark + cluster economics / P:D split
+  zero-serve      prefill/decode workers, KvTransport (in-process mock)
   zero-data       dataset pipeline (fetch, extract, clean, dedup, tokenize, pack)
   zero-cli        CLI (chat, generate, inspect, tokenize, convert, train)
   zero-server     HTTP API (later)
@@ -54,7 +55,8 @@ crates/
   tokenize/pack) with CLI tools `0z-data-*`; `zero-econ` benchmark +
   cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`);
   paged KV cache + `0ZKVBLK`/`0ZKVBAT` transfer format in `zero-model`
-  (see `docs/paged-kv.md`)
+  (see `docs/paged-kv.md`); mock disaggregated prefill/decode workers +
+  `KvTransport` protocol in `zero-serve` (see `docs/disagg.md`)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),

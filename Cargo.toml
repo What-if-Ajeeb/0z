@@ -11,6 +11,7 @@ members = [
     "crates/zero-gpu",
     "crates/zero-dist",
     "crates/zero-econ",
+    "crates/zero-serve",
     "crates/zero-data",
     "crates/zero-cli",
     "crates/zero-server",
@@ -33,6 +34,7 @@ zero-infer = { path = "crates/zero-infer" }
 zero-gpu = { path = "crates/zero-gpu" }
 zero-dist = { path = "crates/zero-dist" }
 zero-econ = { path = "crates/zero-econ" }
+zero-serve = { path = "crates/zero-serve" }
 zero-data = { path = "crates/zero-data" }
 zero-server = { path = "crates/zero-server" }
 
