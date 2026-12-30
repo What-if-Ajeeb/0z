@@ -6,12 +6,16 @@
 //! primary context. Without that feature every device open returns
 //! [`GpuError::FeatureDisabled`], so the workspace still builds on machines
 //! without a CUDA toolkit.
+//!
+//! Device buffers own a shared handle to the device/context, so they can be
+//! stored in long-lived training structs without self-referential lifetimes.
 
 #![cfg_attr(not(feature = "cuda"), allow(dead_code))]
 
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::os::raw::{c_char, c_int, c_uint, c_void};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::GpuError;
 
@@ -62,8 +66,10 @@ type CuModuleGetFunction =
     unsafe extern "C" fn(*mut CUfunction, CUmodule, *const c_char) -> CUresult;
 type CuMemAlloc = unsafe extern "C" fn(*mut u64, usize) -> CUresult;
 type CuMemFree = unsafe extern "C" fn(u64) -> CUresult;
+type CuMemsetD8 = unsafe extern "C" fn(u64, u8, usize) -> CUresult;
 type CuMemcpyHtoD = unsafe extern "C" fn(u64, *const c_void, usize) -> CUresult;
 type CuMemcpyDtoH = unsafe extern "C" fn(*mut c_void, u64, usize) -> CUresult;
+type CuMemcpyDtoD = unsafe extern "C" fn(u64, u64, usize) -> CUresult;
 type CuMemGetInfo = unsafe extern "C" fn(*mut usize, *mut usize) -> CUresult;
 type CuLaunchKernel = unsafe extern "C" fn(
     CUfunction,
@@ -97,8 +103,10 @@ struct CudaLib {
     cu_module_get_function: CuModuleGetFunction,
     cu_mem_alloc: CuMemAlloc,
     cu_mem_free: CuMemFree,
+    cu_memset_d8: CuMemsetD8,
     cu_memcpy_htod: CuMemcpyHtoD,
     cu_memcpy_dtoh: CuMemcpyDtoH,
+    cu_memcpy_dtod: CuMemcpyDtoD,
     cu_mem_get_info: CuMemGetInfo,
     cu_launch_kernel: CuLaunchKernel,
     cu_get_error_string: CuGetErrorString,
@@ -173,8 +181,10 @@ impl CudaLib {
         let cu_module_get_function = sym!("cuModuleGetFunction", CuModuleGetFunction);
         let cu_mem_alloc = sym!("cuMemAlloc_v2", CuMemAlloc);
         let cu_mem_free = sym!("cuMemFree_v2", CuMemFree);
+        let cu_memset_d8 = sym!("cuMemsetD8_v2", CuMemsetD8);
         let cu_memcpy_htod = sym!("cuMemcpyHtoD_v2", CuMemcpyHtoD);
         let cu_memcpy_dtoh = sym!("cuMemcpyDtoH_v2", CuMemcpyDtoH);
+        let cu_memcpy_dtod = sym!("cuMemcpyDtoD_v2", CuMemcpyDtoD);
         let cu_mem_get_info = sym!("cuMemGetInfo_v2", CuMemGetInfo);
         let cu_launch_kernel = sym!("cuLaunchKernel", CuLaunchKernel);
         let cu_get_error_string = sym!("cuGetErrorString", CuGetErrorString);
@@ -212,8 +222,10 @@ impl CudaLib {
             cu_module_get_function,
             cu_mem_alloc,
             cu_mem_free,
+            cu_memset_d8,
             cu_memcpy_htod,
             cu_memcpy_dtoh,
+            cu_memcpy_dtod,
             cu_mem_get_info,
             cu_launch_kernel,
             cu_get_error_string,
@@ -248,17 +260,51 @@ pub struct DeviceInfo {
     pub driver_version: i32,
 }
 
-/// A CUDA device with its primary context and the embedded 0z kernel module.
-pub struct CudaDevice {
+/// A handle to a kernel in the loaded CUDA module.
+#[derive(Debug, Clone, Copy)]
+pub struct Kernel {
+    func: CUfunction,
+}
+
+struct CudaInner {
     lib: Arc<CudaLib>,
     device: CUdevice,
     context: CUcontext,
     module: CUmodule,
     info: DeviceInfo,
+    kernels: Mutex<HashMap<String, Kernel>>,
 }
 
-/// Number of CUDA devices visible to the driver. Returns 0 when the workspace
-/// was built without `--features cuda` or no driver/device is present.
+impl CudaInner {
+    fn set_current(&self) -> Result<(), GpuError> {
+        self.lib.check("cuCtxSetCurrent", unsafe {
+            (self.lib.cu_ctx_set_current)(self.context)
+        })
+    }
+}
+
+impl Drop for CudaInner {
+    fn drop(&mut self) {
+        unsafe {
+            // Best-effort cleanup; errors during teardown are ignored.
+            let _ = (self.lib.cu_ctx_set_current)(self.context);
+            let _ = (self.lib.cu_module_unload)(self.module);
+            if let Some(release) = self.lib.cu_device_primary_ctx_release {
+                let _ = release(self.device);
+            }
+        }
+    }
+}
+
+/// A CUDA device with its primary context, its embedded 0z kernel module and
+/// a cache of resolved kernel handles. Cheap to clone (shared handle).
+#[derive(Clone)]
+pub struct CudaDevice {
+    inner: Arc<CudaInner>,
+}
+
+/// Number of CUDA devices visible to the driver. Returns `FeatureDisabled`
+/// when the workspace was built without `--features cuda`.
 pub fn device_count() -> Result<usize, GpuError> {
     #[cfg(not(feature = "cuda"))]
     {
@@ -341,86 +387,113 @@ impl CudaDevice {
             )?;
 
             Ok(CudaDevice {
-                lib,
-                device,
-                context: ctx,
-                module,
-                info: DeviceInfo {
-                    ordinal,
-                    name,
-                    total_memory: total_mem,
-                    driver_version: driver_version as i32,
-                },
+                inner: Arc::new(CudaInner {
+                    lib,
+                    device,
+                    context: ctx,
+                    module,
+                    info: DeviceInfo {
+                        ordinal,
+                        name,
+                        total_memory: total_mem,
+                        driver_version: driver_version as i32,
+                    },
+                    kernels: Mutex::new(HashMap::new()),
+                }),
             })
         }
     }
 
     pub fn info(&self) -> &DeviceInfo {
-        &self.info
+        &self.inner.info
     }
 
     /// Free / total device memory in bytes, queried under the current context.
     pub fn memory_info(&self) -> Result<(usize, usize), GpuError> {
-        self.lib.check("cuCtxSetCurrent", unsafe {
-            (self.lib.cu_ctx_set_current)(self.context)
-        })?;
+        self.inner.set_current()?;
         let mut free: usize = 0;
         let mut total: usize = 0;
-        self.lib.check("cuMemGetInfo_v2", unsafe {
-            (self.lib.cu_mem_get_info)(&mut free, &mut total)
+        self.inner.lib.check("cuMemGetInfo_v2", unsafe {
+            (self.inner.lib.cu_mem_get_info)(&mut free, &mut total)
         })?;
         Ok((free, total))
     }
 
     pub fn synchronize(&self) -> Result<(), GpuError> {
-        self.lib.check("cuCtxSynchronize", unsafe {
-            (self.lib.cu_ctx_synchronize)()
-        })
+        self.inner.set_current()?;
+        self.inner
+            .lib
+            .check("cuCtxSynchronize", unsafe { (self.inner.lib.cu_ctx_synchronize)() })
     }
 
     /// Allocate `bytes` of device memory. Zero-sized allocations are rejected.
-    pub fn alloc(&self, bytes: usize) -> Result<DeviceBuffer<'_>, GpuError> {
+    pub fn alloc(&self, bytes: usize) -> Result<DeviceBuffer, GpuError> {
         if bytes == 0 {
             return Err(GpuError::InvalidArgument("cannot allocate 0 bytes".into()));
         }
-        self.lib.check("cuCtxSetCurrent", unsafe {
-            (self.lib.cu_ctx_set_current)(self.context)
-        })?;
+        self.inner.set_current()?;
         let mut ptr: u64 = 0;
-        let res = unsafe { (self.lib.cu_mem_alloc)(&mut ptr, bytes) };
+        let res = unsafe { (self.inner.lib.cu_mem_alloc)(&mut ptr, bytes) };
         if res != CUDA_SUCCESS {
             return Err(GpuError::Cuda {
                 function: "cuMemAlloc_v2",
                 code: res,
-                message: format!("{} (requested {} bytes)", self.lib.error_message(res), bytes),
+                message: format!(
+                    "{} (requested {} bytes)",
+                    self.inner.lib.error_message(res),
+                    bytes
+                ),
             });
         }
-        Ok(DeviceBuffer { dev: self, ptr, bytes })
+        Ok(DeviceBuffer { inner: Arc::clone(&self.inner), ptr, bytes })
+    }
+
+    /// Allocate zero-filled device memory.
+    pub fn alloc_zeroed(&self, bytes: usize) -> Result<DeviceBuffer, GpuError> {
+        let buf = self.alloc(bytes)?;
+        buf.zero()?;
+        Ok(buf)
     }
 
     /// Allocate device memory and upload an f32 slice.
-    pub fn alloc_f32(&self, data: &[f32]) -> Result<DeviceBuffer<'_>, GpuError> {
+    pub fn alloc_f32(&self, data: &[f32]) -> Result<DeviceBuffer, GpuError> {
         let buf = self.alloc(data.len() * 4)?;
         buf.copy_from_f32(data)?;
         Ok(buf)
     }
 
+    /// Allocate device memory and upload an i32 slice.
+    pub fn alloc_i32(&self, data: &[i32]) -> Result<DeviceBuffer, GpuError> {
+        let buf = self.alloc(data.len() * 4)?;
+        buf.copy_from_i32(data)?;
+        Ok(buf)
+    }
+
     /// Allocate device memory and upload raw bytes.
-    pub fn alloc_bytes(&self, data: &[u8]) -> Result<DeviceBuffer<'_>, GpuError> {
+    pub fn alloc_bytes(&self, data: &[u8]) -> Result<DeviceBuffer, GpuError> {
         let buf = self.alloc(data.len())?;
         buf.copy_from_host(data)?;
         Ok(buf)
     }
 
-    /// Look up a kernel function by its `extern "C"` symbol name.
+    /// Look up a kernel function by its `extern "C"` symbol name (cached).
     pub fn kernel(&self, name: &str) -> Result<Kernel, GpuError> {
+        if let Ok(map) = self.inner.kernels.lock() {
+            if let Some(k) = map.get(name) {
+                return Ok(*k);
+            }
+        }
         let c_name = CString::new(name)
             .map_err(|_| GpuError::InvalidArgument("kernel name contains NUL".into()))?;
         let mut func: CUfunction = std::ptr::null_mut();
-        self.lib.check("cuModuleGetFunction", unsafe {
-            (self.lib.cu_module_get_function)(&mut func, self.module, c_name.as_ptr())
+        self.inner.lib.check("cuModuleGetFunction", unsafe {
+            (self.inner.lib.cu_module_get_function)(&mut func, self.inner.module, c_name.as_ptr())
         })?;
-        Ok(Kernel { func })
+        let kernel = Kernel { func };
+        if let Ok(mut map) = self.inner.kernels.lock() {
+            map.insert(name.to_string(), kernel);
+        }
+        Ok(kernel)
     }
 
     /// Launch a kernel on the default stream (null stream).
@@ -428,7 +501,7 @@ impl CudaDevice {
     /// # Safety
     /// `params` must point to argument values matching the kernel signature
     /// (and to device pointers that stay alive until synchronisation).
-    pub unsafe fn launch(
+    pub unsafe fn launch_raw(
         &self,
         kernel: Kernel,
         grid: (u32, u32, u32),
@@ -436,8 +509,8 @@ impl CudaDevice {
         shared_mem: u32,
         params: &mut [*mut c_void],
     ) -> Result<(), GpuError> {
-        self.lib.check("cuCtxSetCurrent", (self.lib.cu_ctx_set_current)(self.context))?;
-        let res = (self.lib.cu_launch_kernel)(
+        self.inner.set_current()?;
+        let res = (self.inner.lib.cu_launch_kernel)(
             kernel.func,
             grid.0,
             grid.1,
@@ -450,12 +523,12 @@ impl CudaDevice {
             params.as_mut_ptr(),
             std::ptr::null_mut(),
         );
-        self.lib.check("cuLaunchKernel", res)
+        self.inner.lib.check("cuLaunchKernel", res)
     }
 
-    // ---- High-level kernel wrappers (own kernels in cuda/kernels.cu) ----
+    // ---- High-level forward kernel wrappers (own kernels in cuda/kernels.cu) ----
 
-    fn require_bytes(buf: &DeviceBuffer<'_>, need: usize, what: &str) -> Result<(), GpuError> {
+    fn require_bytes(buf: &DeviceBuffer, need: usize, what: &str) -> Result<(), GpuError> {
         if buf.bytes < need {
             Err(GpuError::InvalidArgument(format!(
                 "{what}: buffer has {} bytes, need {need}",
@@ -467,58 +540,34 @@ impl CudaDevice {
     }
 
     fn grid_1d(n: usize) -> (u32, u32, u32) {
-        (((n + 255) / 256) as u32, 1, 1)
+        (((n + 255) / 256).max(1) as u32, 1, 1)
     }
 
     /// Cast f32 -> bf16 elementwise: `y[0..n] = bf16(x[0..n])`.
-    pub fn cast_f32_to_bf16(
-        &self,
-        x: &DeviceBuffer<'_>,
-        y: &DeviceBuffer<'_>,
-        n: usize,
-    ) -> Result<(), GpuError> {
+    pub fn cast_f32_to_bf16(&self, x: &DeviceBuffer, y: &DeviceBuffer, n: usize) -> Result<(), GpuError> {
         Self::require_bytes(x, n * 4, "cast_f32_to_bf16 x")?;
         Self::require_bytes(y, n * 2, "cast_f32_to_bf16 y")?;
-        let k = self.kernel("cast_f32_to_bf16")?;
-        let mut xp = x.ptr;
-        let mut yp = y.ptr;
-        let mut ni = n as c_int;
-        let mut params = [
-            &mut xp as *mut u64 as *mut c_void,
-            &mut yp as *mut u64 as *mut c_void,
-            &mut ni as *mut c_int as *mut c_void,
-        ];
-        unsafe { self.launch(k, Self::grid_1d(n), (256, 1, 1), 0, &mut params) }
+        let mut args = KernelArgs::new();
+        args.ptr(x).ptr(y).i32(n as i32);
+        args.launch(self, "cast_f32_to_bf16", Self::grid_1d(n), (256, 1, 1), 0)
     }
 
     /// Cast bf16 -> f32 elementwise.
-    pub fn cast_bf16_to_f32(
-        &self,
-        x: &DeviceBuffer<'_>,
-        y: &DeviceBuffer<'_>,
-        n: usize,
-    ) -> Result<(), GpuError> {
+    pub fn cast_bf16_to_f32(&self, x: &DeviceBuffer, y: &DeviceBuffer, n: usize) -> Result<(), GpuError> {
         Self::require_bytes(x, n * 2, "cast_bf16_to_f32 x")?;
         Self::require_bytes(y, n * 4, "cast_bf16_to_f32 y")?;
-        let k = self.kernel("cast_bf16_to_f32")?;
-        let mut xp = x.ptr;
-        let mut yp = y.ptr;
-        let mut ni = n as c_int;
-        let mut params = [
-            &mut xp as *mut u64 as *mut c_void,
-            &mut yp as *mut u64 as *mut c_void,
-            &mut ni as *mut c_int as *mut c_void,
-        ];
-        unsafe { self.launch(k, Self::grid_1d(n), (256, 1, 1), 0, &mut params) }
+        let mut args = KernelArgs::new();
+        args.ptr(x).ptr(y).i32(n as i32);
+        args.launch(self, "cast_bf16_to_f32", Self::grid_1d(n), (256, 1, 1), 0)
     }
 
     /// f32 GEMM: `C[M,N] = op(A) @ op(B)` (+ C when `accum`).
     #[allow(clippy::too_many_arguments)]
     pub fn gemm_f32(
         &self,
-        a: &DeviceBuffer<'_>,
-        b: &DeviceBuffer<'_>,
-        c: &DeviceBuffer<'_>,
+        a: &DeviceBuffer,
+        b: &DeviceBuffer,
+        c: &DeviceBuffer,
         m: usize,
         k: usize,
         n: usize,
@@ -526,41 +575,33 @@ impl CudaDevice {
         trans_b: bool,
         accum: bool,
     ) -> Result<(), GpuError> {
+        if m == 0 || k == 0 || n == 0 {
+            return Err(GpuError::InvalidArgument("gemm_f32 dimensions must be > 0".into()));
+        }
         Self::require_bytes(a, m * k * 4, "gemm_f32 A")?;
         Self::require_bytes(b, k * n * 4, "gemm_f32 B")?;
         Self::require_bytes(c, m * n * 4, "gemm_f32 C")?;
-        let kernel = self.kernel("gemm_f32")?;
-        let mut ap = a.ptr;
-        let mut bp = b.ptr;
-        let mut cp = c.ptr;
-        let mut mi = m as c_int;
-        let mut ni = n as c_int;
-        let mut ki = k as c_int;
-        let mut ta = trans_a as c_int;
-        let mut tb = trans_b as c_int;
-        let mut ac = accum as c_int;
-        let mut params = [
-            &mut ap as *mut u64 as *mut c_void,
-            &mut bp as *mut u64 as *mut c_void,
-            &mut cp as *mut u64 as *mut c_void,
-            &mut mi as *mut c_int as *mut c_void,
-            &mut ni as *mut c_int as *mut c_void,
-            &mut ki as *mut c_int as *mut c_void,
-            &mut ta as *mut c_int as *mut c_void,
-            &mut tb as *mut c_int as *mut c_void,
-            &mut ac as *mut c_int as *mut c_void,
-        ];
+        let mut args = KernelArgs::new();
+        args.ptr(a)
+            .ptr(b)
+            .ptr(c)
+            .i32(m as i32)
+            .i32(n as i32)
+            .i32(k as i32)
+            .i32(trans_a as i32)
+            .i32(trans_b as i32)
+            .i32(accum as i32);
         let grid = (((n + 15) / 16) as u32, ((m + 15) / 16) as u32, 1);
-        unsafe { self.launch(kernel, grid, (16, 16, 1), 0, &mut params) }
+        args.launch(self, "gemm_f32", grid, (16, 16, 1), 0)
     }
 
     /// bf16 GEMM with fp32 accumulation: `C[M,N] = op(A) @ op(B)` (+ C when `accum`).
     #[allow(clippy::too_many_arguments)]
     pub fn gemm_bf16(
         &self,
-        a: &DeviceBuffer<'_>,
-        b: &DeviceBuffer<'_>,
-        c: &DeviceBuffer<'_>,
+        a: &DeviceBuffer,
+        b: &DeviceBuffer,
+        c: &DeviceBuffer,
         m: usize,
         k: usize,
         n: usize,
@@ -568,41 +609,33 @@ impl CudaDevice {
         trans_b: bool,
         accum: bool,
     ) -> Result<(), GpuError> {
+        if m == 0 || k == 0 || n == 0 {
+            return Err(GpuError::InvalidArgument("gemm_bf16 dimensions must be > 0".into()));
+        }
         Self::require_bytes(a, m * k * 2, "gemm_bf16 A")?;
         Self::require_bytes(b, k * n * 2, "gemm_bf16 B")?;
         Self::require_bytes(c, m * n * 2, "gemm_bf16 C")?;
-        let kernel = self.kernel("gemm_bf16")?;
-        let mut ap = a.ptr;
-        let mut bp = b.ptr;
-        let mut cp = c.ptr;
-        let mut mi = m as c_int;
-        let mut ni = n as c_int;
-        let mut ki = k as c_int;
-        let mut ta = trans_a as c_int;
-        let mut tb = trans_b as c_int;
-        let mut ac = accum as c_int;
-        let mut params = [
-            &mut ap as *mut u64 as *mut c_void,
-            &mut bp as *mut u64 as *mut c_void,
-            &mut cp as *mut u64 as *mut c_void,
-            &mut mi as *mut c_int as *mut c_void,
-            &mut ni as *mut c_int as *mut c_void,
-            &mut ki as *mut c_int as *mut c_void,
-            &mut ta as *mut c_int as *mut c_void,
-            &mut tb as *mut c_int as *mut c_void,
-            &mut ac as *mut c_int as *mut c_void,
-        ];
+        let mut args = KernelArgs::new();
+        args.ptr(a)
+            .ptr(b)
+            .ptr(c)
+            .i32(m as i32)
+            .i32(n as i32)
+            .i32(k as i32)
+            .i32(trans_a as i32)
+            .i32(trans_b as i32)
+            .i32(accum as i32);
         let grid = (((n + 15) / 16) as u32, ((m + 15) / 16) as u32, 1);
-        unsafe { self.launch(kernel, grid, (16, 16, 1), 0, &mut params) }
+        args.launch(self, "gemm_bf16", grid, (16, 16, 1), 0)
     }
 
     /// RMSNorm over rows: `y[r,i] = x[r,i] / rms(x[r]) * w[i]`.
     #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_f32(
         &self,
-        x: &DeviceBuffer<'_>,
-        w: &DeviceBuffer<'_>,
-        y: &DeviceBuffer<'_>,
+        x: &DeviceBuffer,
+        w: &DeviceBuffer,
+        y: &DeviceBuffer,
         rows: usize,
         cols: usize,
         eps: f32,
@@ -610,79 +643,52 @@ impl CudaDevice {
         Self::require_bytes(x, rows * cols * 4, "rmsnorm x")?;
         Self::require_bytes(w, cols * 4, "rmsnorm w")?;
         Self::require_bytes(y, rows * cols * 4, "rmsnorm y")?;
-        let kernel = self.kernel("rmsnorm_f32")?;
-        let mut xp = x.ptr;
-        let mut wp = w.ptr;
-        let mut yp = y.ptr;
-        let mut ri = rows as c_int;
-        let mut ci = cols as c_int;
-        let mut ei = eps;
-        let mut params = [
-            &mut xp as *mut u64 as *mut c_void,
-            &mut wp as *mut u64 as *mut c_void,
-            &mut yp as *mut u64 as *mut c_void,
-            &mut ri as *mut c_int as *mut c_void,
-            &mut ci as *mut c_int as *mut c_void,
-            &mut ei as *mut f32 as *mut c_void,
-        ];
-        // rmsnorm kernel uses a fixed 256-float reduction buffer.
-        unsafe { self.launch(kernel, (rows as u32, 1, 1), (256, 1, 1), 0, &mut params) }
+        let mut args = KernelArgs::new();
+        args.ptr(x)
+            .ptr(w)
+            .ptr(y)
+            .i32(rows as i32)
+            .i32(cols as i32)
+            .f32(eps);
+        args.launch(self, "rmsnorm_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
     }
 
     /// SwiGLU elementwise: `out = silu(gate) * up`.
     pub fn swiglu_f32(
         &self,
-        gate: &DeviceBuffer<'_>,
-        up: &DeviceBuffer<'_>,
-        out: &DeviceBuffer<'_>,
+        gate: &DeviceBuffer,
+        up: &DeviceBuffer,
+        out: &DeviceBuffer,
         n: usize,
     ) -> Result<(), GpuError> {
         Self::require_bytes(gate, n * 4, "swiglu gate")?;
         Self::require_bytes(up, n * 4, "swiglu up")?;
         Self::require_bytes(out, n * 4, "swiglu out")?;
-        let kernel = self.kernel("swiglu_f32")?;
-        let mut gp = gate.ptr;
-        let mut up_p = up.ptr;
-        let mut op = out.ptr;
-        let mut ni = n as c_int;
-        let mut params = [
-            &mut gp as *mut u64 as *mut c_void,
-            &mut up_p as *mut u64 as *mut c_void,
-            &mut op as *mut u64 as *mut c_void,
-            &mut ni as *mut c_int as *mut c_void,
-        ];
-        unsafe { self.launch(kernel, Self::grid_1d(n), (256, 1, 1), 0, &mut params) }
+        let mut args = KernelArgs::new();
+        args.ptr(gate).ptr(up).ptr(out).i32(n as i32);
+        args.launch(self, "swiglu_f32", Self::grid_1d(n), (256, 1, 1), 0)
     }
 
     /// In-place `dst += scale * src`.
     pub fn add_scaled_f32(
         &self,
-        dst: &DeviceBuffer<'_>,
-        src: &DeviceBuffer<'_>,
+        dst: &DeviceBuffer,
+        src: &DeviceBuffer,
         scale: f32,
         n: usize,
     ) -> Result<(), GpuError> {
         Self::require_bytes(dst, n * 4, "add_scaled dst")?;
         Self::require_bytes(src, n * 4, "add_scaled src")?;
-        let kernel = self.kernel("add_scaled_f32")?;
-        let mut dp = dst.ptr;
-        let mut sp = src.ptr;
-        let mut si = scale;
-        let mut ni = n as c_int;
-        let mut params = [
-            &mut dp as *mut u64 as *mut c_void,
-            &mut sp as *mut u64 as *mut c_void,
-            &mut si as *mut f32 as *mut c_void,
-            &mut ni as *mut c_int as *mut c_void,
-        ];
-        unsafe { self.launch(kernel, Self::grid_1d(n), (256, 1, 1), 0, &mut params) }
+        let mut args = KernelArgs::new();
+        args.ptr(dst).ptr(src).f32(scale).i32(n as i32);
+        args.launch(self, "add_scaled_f32", Self::grid_1d(n), (256, 1, 1), 0)
     }
 
     /// In-place RoPE for `rows` tokens starting at absolute position `pos_offset`.
     #[allow(clippy::too_many_arguments)]
     pub fn rope_f32(
         &self,
-        x: &DeviceBuffer<'_>,
+        x: &DeviceBuffer,
         rows: usize,
         n_heads: usize,
         head_dim: usize,
@@ -690,58 +696,545 @@ impl CudaDevice {
         theta: f32,
     ) -> Result<(), GpuError> {
         Self::require_bytes(x, rows * n_heads * head_dim * 4, "rope x")?;
-        let kernel = self.kernel("rope_f32")?;
-        let mut xp = x.ptr;
-        let mut ri = rows as c_int;
-        let mut hi = n_heads as c_int;
-        let mut di = head_dim as c_int;
-        let mut pi = pos_offset as c_int;
-        let mut ti = theta;
-        let mut params = [
-            &mut xp as *mut u64 as *mut c_void,
-            &mut ri as *mut c_int as *mut c_void,
-            &mut hi as *mut c_int as *mut c_void,
-            &mut di as *mut c_int as *mut c_void,
-            &mut pi as *mut c_int as *mut c_void,
-            &mut ti as *mut f32 as *mut c_void,
-        ];
-        unsafe { self.launch(kernel, (rows as u32, 1, 1), (256, 1, 1), 0, &mut params) }
+        let mut args = KernelArgs::new();
+        args.ptr(x)
+            .i32(rows as i32)
+            .i32(n_heads as i32)
+            .i32(head_dim as i32)
+            .i32(pos_offset as i32)
+            .f32(theta);
+        args.launch(self, "rope_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
     }
-}
 
-impl Drop for CudaDevice {
-    fn drop(&mut self) {
-        unsafe {
-            // Best-effort cleanup; errors during teardown are ignored.
-            let _ = (self.lib.cu_ctx_set_current)(self.context);
-            let _ = (self.lib.cu_module_unload)(self.module);
-            if let Some(release) = self.lib.cu_device_primary_ctx_release {
-                let _ = release(self.device);
-            }
+    // ---- Backward / training kernel wrappers ---- //
+
+    /// RMSNorm backward: writes `dx`, accumulates `dw`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rmsnorm_bwd_f32(
+        &self,
+        x: &DeviceBuffer,
+        w: &DeviceBuffer,
+        dy: &DeviceBuffer,
+        dx: &DeviceBuffer,
+        dw: &DeviceBuffer,
+        rows: usize,
+        cols: usize,
+        eps: f32,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(x, rows * cols * 4, "rmsnorm_bwd x")?;
+        Self::require_bytes(w, cols * 4, "rmsnorm_bwd w")?;
+        Self::require_bytes(dy, rows * cols * 4, "rmsnorm_bwd dy")?;
+        Self::require_bytes(dx, rows * cols * 4, "rmsnorm_bwd dx")?;
+        Self::require_bytes(dw, cols * 4, "rmsnorm_bwd dw")?;
+        let mut args = KernelArgs::new();
+        args.ptr(x)
+            .ptr(w)
+            .ptr(dy)
+            .ptr(dx)
+            .ptr(dw)
+            .i32(rows as i32)
+            .i32(cols as i32)
+            .f32(eps);
+        args.launch(self, "rmsnorm_bwd_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+    }
+
+    /// RoPE backward (inverse rotation), out-of-place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rope_bwd_f32(
+        &self,
+        dy: &DeviceBuffer,
+        dx: &DeviceBuffer,
+        rows: usize,
+        n_heads: usize,
+        head_dim: usize,
+        pos_offset: usize,
+        theta: f32,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(dy, rows * n_heads * head_dim * 4, "rope_bwd dy")?;
+        Self::require_bytes(dx, rows * n_heads * head_dim * 4, "rope_bwd dx")?;
+        let mut args = KernelArgs::new();
+        args.ptr(dy)
+            .ptr(dx)
+            .i32(rows as i32)
+            .i32(n_heads as i32)
+            .i32(head_dim as i32)
+            .i32(pos_offset as i32)
+            .f32(theta);
+        args.launch(self, "rope_bwd_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+    }
+
+    /// SwiGLU backward: writes `dgate` and `dup`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn swiglu_bwd_f32(
+        &self,
+        gate: &DeviceBuffer,
+        up: &DeviceBuffer,
+        dout: &DeviceBuffer,
+        dgate: &DeviceBuffer,
+        dup: &DeviceBuffer,
+        n: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(gate, n * 4, "swiglu_bwd gate")?;
+        Self::require_bytes(up, n * 4, "swiglu_bwd up")?;
+        Self::require_bytes(dout, n * 4, "swiglu_bwd dout")?;
+        Self::require_bytes(dgate, n * 4, "swiglu_bwd dgate")?;
+        Self::require_bytes(dup, n * 4, "swiglu_bwd dup")?;
+        let mut args = KernelArgs::new();
+        args.ptr(gate).ptr(up).ptr(dout).ptr(dgate).ptr(dup).i32(n as i32);
+        args.launch(self, "swiglu_bwd_f32", Self::grid_1d(n), (256, 1, 1), 0)
+    }
+
+    /// Causal GQA attention forward.
+    #[allow(clippy::too_many_arguments)]
+    pub fn attention_fwd_f32(
+        &self,
+        q: &DeviceBuffer,
+        k: &DeviceBuffer,
+        v: &DeviceBuffer,
+        out: &DeviceBuffer,
+        t: usize,
+        n_q: usize,
+        n_kv: usize,
+        head_dim: usize,
+    ) -> Result<(), GpuError> {
+        if t == 0 || n_kv == 0 || n_q % n_kv != 0 {
+            return Err(GpuError::InvalidArgument(
+                "attention: invalid t / head counts".into(),
+            ));
         }
+        let q_dim = n_q * head_dim;
+        let kv_dim = n_kv * head_dim;
+        Self::require_bytes(q, t * q_dim * 4, "attention_fwd q")?;
+        Self::require_bytes(k, t * kv_dim * 4, "attention_fwd k")?;
+        Self::require_bytes(v, t * kv_dim * 4, "attention_fwd v")?;
+        Self::require_bytes(out, t * q_dim * 4, "attention_fwd out")?;
+        let mut args = KernelArgs::new();
+        args.ptr(q)
+            .ptr(k)
+            .ptr(v)
+            .ptr(out)
+            .i32(t as i32)
+            .i32(n_q as i32)
+            .i32(n_kv as i32)
+            .i32(head_dim as i32);
+        args.launch(
+            self,
+            "attention_fwd_f32",
+            (n_q as u32, t as u32, 1),
+            (256, 1, 1),
+            (t * 4) as u32,
+        )
+    }
+
+    /// Causal GQA attention backward: writes `dq`, `dk`, `dv` (zeroes dk/dv
+    /// first, then atomic-accumulates).
+    #[allow(clippy::too_many_arguments)]
+    pub fn attention_bwd_f32(
+        &self,
+        q: &DeviceBuffer,
+        k: &DeviceBuffer,
+        v: &DeviceBuffer,
+        out: &DeviceBuffer,
+        dout: &DeviceBuffer,
+        dq: &DeviceBuffer,
+        dk: &DeviceBuffer,
+        dv: &DeviceBuffer,
+        t: usize,
+        n_q: usize,
+        n_kv: usize,
+        head_dim: usize,
+    ) -> Result<(), GpuError> {
+        if t == 0 || n_kv == 0 || n_q % n_kv != 0 {
+            return Err(GpuError::InvalidArgument(
+                "attention_bwd: invalid t / head counts".into(),
+            ));
+        }
+        let q_dim = n_q * head_dim;
+        let kv_dim = n_kv * head_dim;
+        Self::require_bytes(q, t * q_dim * 4, "attention_bwd q")?;
+        Self::require_bytes(k, t * kv_dim * 4, "attention_bwd k")?;
+        Self::require_bytes(v, t * kv_dim * 4, "attention_bwd v")?;
+        Self::require_bytes(out, t * q_dim * 4, "attention_bwd out")?;
+        Self::require_bytes(dout, t * q_dim * 4, "attention_bwd dout")?;
+        Self::require_bytes(dq, t * q_dim * 4, "attention_bwd dq")?;
+        Self::require_bytes(dk, t * kv_dim * 4, "attention_bwd dk")?;
+        Self::require_bytes(dv, t * kv_dim * 4, "attention_bwd dv")?;
+        dk.zero()?;
+        dv.zero()?;
+        let mut args = KernelArgs::new();
+        args.ptr(q)
+            .ptr(k)
+            .ptr(v)
+            .ptr(out)
+            .ptr(dout)
+            .ptr(dq)
+            .ptr(dk)
+            .ptr(dv)
+            .i32(t as i32)
+            .i32(n_q as i32)
+            .i32(n_kv as i32)
+            .i32(head_dim as i32);
+        args.launch(
+            self,
+            "attention_bwd_f32",
+            (n_q as u32, t as u32, 1),
+            (256, 1, 1),
+            (2 * t * 4) as u32,
+        )
+    }
+
+    /// Gather rows: `out[r, :] = table[ids[r], :]`.
+    pub fn gather_rows_f32(
+        &self,
+        table: &DeviceBuffer,
+        ids: &DeviceBuffer,
+        out: &DeviceBuffer,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(ids, rows * 4, "gather ids")?;
+        Self::require_bytes(out, rows * cols * 4, "gather out")?;
+        Self::require_bytes(table, cols * 4, "gather table")?;
+        let mut args = KernelArgs::new();
+        args.ptr(table).ptr(ids).ptr(out).i32(rows as i32).i32(cols as i32);
+        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
+        args.launch(self, "gather_rows_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+    }
+
+    /// Scatter-add rows: `dst[ids[r], :] += src[r, :]` (atomicAdd).
+    pub fn scatter_add_rows_f32(
+        &self,
+        dst: &DeviceBuffer,
+        ids: &DeviceBuffer,
+        src: &DeviceBuffer,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(ids, rows * 4, "scatter ids")?;
+        Self::require_bytes(src, rows * cols * 4, "scatter src")?;
+        let mut args = KernelArgs::new();
+        args.ptr(dst).ptr(ids).ptr(src).i32(rows as i32).i32(cols as i32);
+        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
+        args.launch(self, "scatter_add_rows_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+    }
+
+    /// Scatter-add weighted rows: `dst[ids[r], :] += weights[r] * src[r, :]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scatter_add_weighted_rows_f32(
+        &self,
+        dst: &DeviceBuffer,
+        ids: &DeviceBuffer,
+        weights: &DeviceBuffer,
+        src: &DeviceBuffer,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(ids, rows * 4, "scatter_w ids")?;
+        Self::require_bytes(weights, rows * 4, "scatter_w weights")?;
+        Self::require_bytes(src, rows * cols * 4, "scatter_w src")?;
+        let mut args = KernelArgs::new();
+        args.ptr(dst).ptr(ids).ptr(weights).ptr(src).i32(rows as i32).i32(cols as i32);
+        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
+        args.launch(
+            self,
+            "scatter_add_weighted_rows_f32",
+            (blocks.min(65535), 1, 1),
+            (256, 1, 1),
+            0,
+        )
+    }
+
+    /// In place: `x[r, :] *= weights[r]`.
+    pub fn scale_rows_f32(
+        &self,
+        x: &DeviceBuffer,
+        weights: &DeviceBuffer,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(x, rows * cols * 4, "scale_rows x")?;
+        Self::require_bytes(weights, rows * 4, "scale_rows weights")?;
+        let mut args = KernelArgs::new();
+        args.ptr(x).ptr(weights).i32(rows as i32).i32(cols as i32);
+        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
+        args.launch(self, "scale_rows_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+    }
+
+    /// Row-wise dot products: `out[r] = dot(a[r], b[r])`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row_dot_f32(
+        &self,
+        a: &DeviceBuffer,
+        b: &DeviceBuffer,
+        out: &DeviceBuffer,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(a, rows * cols * 4, "row_dot a")?;
+        Self::require_bytes(b, rows * cols * 4, "row_dot b")?;
+        Self::require_bytes(out, rows * 4, "row_dot out")?;
+        let mut args = KernelArgs::new();
+        args.ptr(a).ptr(b).ptr(out).i32(rows as i32).i32(cols as i32);
+        args.launch(self, "row_dot_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+    }
+
+    /// `out[r, j] = x[r, j] + table[row, j]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row_broadcast_add_f32(
+        &self,
+        x: &DeviceBuffer,
+        table: &DeviceBuffer,
+        out: &DeviceBuffer,
+        row: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(x, rows * cols * 4, "row_broadcast_add x")?;
+        Self::require_bytes(out, rows * cols * 4, "row_broadcast_add out")?;
+        Self::require_bytes(table, (row + 1) * cols * 4, "row_broadcast_add table")?;
+        let mut args = KernelArgs::new();
+        args.ptr(x)
+            .ptr(table)
+            .ptr(out)
+            .i32(row as i32)
+            .i32(rows as i32)
+            .i32(cols as i32);
+        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
+        args.launch(self, "row_broadcast_add_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+    }
+
+    /// `dw[row, j] += sum_r dy[r, j]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn row_sum_add_f32(
+        &self,
+        dy: &DeviceBuffer,
+        dw: &DeviceBuffer,
+        row: usize,
+        rows: usize,
+        cols: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(dy, rows * cols * 4, "row_sum_add dy")?;
+        Self::require_bytes(dw, (row + 1) * cols * 4, "row_sum_add dw")?;
+        let mut args = KernelArgs::new();
+        args.ptr(dy)
+            .ptr(dw)
+            .i32(row as i32)
+            .i32(rows as i32)
+            .i32(cols as i32);
+        args.launch(self, "row_sum_add_f32", Self::grid_1d(cols), (256, 1, 1), 0)
+    }
+
+    /// Cross-entropy forward: writes per-row loss into `losses[t]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cross_entropy_fwd_f32(
+        &self,
+        logits: &DeviceBuffer,
+        targets: &DeviceBuffer,
+        losses: &DeviceBuffer,
+        t: usize,
+        v: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(logits, t * v * 4, "ce_fwd logits")?;
+        Self::require_bytes(targets, t * 4, "ce_fwd targets")?;
+        Self::require_bytes(losses, t * 4, "ce_fwd losses")?;
+        let mut args = KernelArgs::new();
+        args.ptr(logits).ptr(targets).ptr(losses).i32(t as i32).i32(v as i32);
+        args.launch(self, "cross_entropy_fwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+    }
+
+    /// Cross-entropy backward: `dlogits = grad_scale * (softmax - onehot) / t`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cross_entropy_bwd_f32(
+        &self,
+        logits: &DeviceBuffer,
+        targets: &DeviceBuffer,
+        dlogits: &DeviceBuffer,
+        t: usize,
+        v: usize,
+        grad_scale: f32,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(logits, t * v * 4, "ce_bwd logits")?;
+        Self::require_bytes(targets, t * 4, "ce_bwd targets")?;
+        Self::require_bytes(dlogits, t * v * 4, "ce_bwd dlogits")?;
+        let mut args = KernelArgs::new();
+        args.ptr(logits)
+            .ptr(targets)
+            .ptr(dlogits)
+            .i32(t as i32)
+            .i32(v as i32)
+            .f32(grad_scale);
+        args.launch(self, "cross_entropy_bwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+    }
+
+    /// Elementwise AdamW update.
+    #[allow(clippy::too_many_arguments)]
+    pub fn adamw_step_f32(
+        &self,
+        param: &DeviceBuffer,
+        grad: &DeviceBuffer,
+        m: &DeviceBuffer,
+        v: &DeviceBuffer,
+        n: usize,
+        lr: f32,
+        beta1: f32,
+        beta2: f32,
+        eps: f32,
+        weight_decay: f32,
+        bc1: f32,
+        bc2: f32,
+        grad_scale: f32,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(param, n * 4, "adamw param")?;
+        Self::require_bytes(grad, n * 4, "adamw grad")?;
+        Self::require_bytes(m, n * 4, "adamw m")?;
+        Self::require_bytes(v, n * 4, "adamw v")?;
+        let mut args = KernelArgs::new();
+        args.ptr(param)
+            .ptr(grad)
+            .ptr(m)
+            .ptr(v)
+            .i32(n as i32)
+            .f32(lr)
+            .f32(beta1)
+            .f32(beta2)
+            .f32(eps)
+            .f32(weight_decay)
+            .f32(bc1)
+            .f32(bc2)
+            .f32(grad_scale);
+        args.launch(self, "adamw_step_f32", Self::grid_1d(n), (256, 1, 1), 0)
+    }
+
+    /// In-place `x *= scale`.
+    pub fn scale_f32(&self, x: &DeviceBuffer, scale: f32, n: usize) -> Result<(), GpuError> {
+        Self::require_bytes(x, n * 4, "scale x")?;
+        let mut args = KernelArgs::new();
+        args.ptr(x).f32(scale).i32(n as i32);
+        args.launch(self, "scale_f32", Self::grid_1d(n), (256, 1, 1), 0)
+    }
+
+    /// Sum of squares over all elements (two-stage reduction on device).
+    pub fn sum_sq_f32(&self, x: &DeviceBuffer, n: usize) -> Result<f64, GpuError> {
+        Self::require_bytes(x, n * 4, "sum_sq x")?;
+        let blocks = (((n + 255) / 256).max(1)).min(1024) as usize;
+        let partial = self.alloc_zeroed(blocks * 4)?;
+        let mut args = KernelArgs::new();
+        args.ptr(x).ptr(&partial).i32(n as i32);
+        args.launch(self, "sum_sq_partial_f32", (blocks as u32, 1, 1), (256, 1, 1), 0)?;
+        let mut host = vec![0.0f32; blocks];
+        partial.copy_to_f32(&mut host)?;
+        Ok(host.iter().map(|&v| v as f64).sum())
     }
 }
 
-/// A handle to a kernel in the loaded CUDA module.
-#[derive(Debug, Clone, Copy)]
-pub struct Kernel {
-    func: CUfunction,
+/// Builder for kernel arguments. Each argument occupies an 8-byte slot holding
+/// the raw value (device pointer, i32 or f32 bits); on little-endian hosts the
+/// driver reads the low 4 bytes for 32-bit kernel parameters.
+#[derive(Debug, Default, Clone)]
+pub struct KernelArgs {
+    slots: Vec<u64>,
+}
+
+impl KernelArgs {
+    pub fn new() -> Self {
+        KernelArgs { slots: Vec::new() }
+    }
+
+    pub fn ptr(&mut self, buf: &DeviceBuffer) -> &mut Self {
+        self.slots.push(buf.device_ptr());
+        self
+    }
+
+    pub fn raw_ptr(&mut self, ptr: u64) -> &mut Self {
+        self.slots.push(ptr);
+        self
+    }
+
+    pub fn i32(&mut self, v: i32) -> &mut Self {
+        self.slots.push(v as u32 as u64);
+        self
+    }
+
+    pub fn f32(&mut self, v: f32) -> &mut Self {
+        self.slots.push(v.to_bits() as u64);
+        self
+    }
+
+    pub fn u64(&mut self, v: u64) -> &mut Self {
+        self.slots.push(v);
+        self
+    }
+
+    /// Launch the named kernel with the accumulated arguments.
+    pub fn launch(
+        &mut self,
+        dev: &CudaDevice,
+        kernel_name: &str,
+        grid: (u32, u32, u32),
+        block: (u32, u32, u32),
+        shared_mem: u32,
+    ) -> Result<(), GpuError> {
+        let kernel = dev.kernel(kernel_name)?;
+        self.launch_kernel(dev, kernel, grid, block, shared_mem)
+    }
+
+    pub fn launch_kernel(
+        &mut self,
+        dev: &CudaDevice,
+        kernel: Kernel,
+        grid: (u32, u32, u32),
+        block: (u32, u32, u32),
+        shared_mem: u32,
+    ) -> Result<(), GpuError> {
+        let mut ptrs: Vec<*mut c_void> = self
+            .slots
+            .iter_mut()
+            .map(|slot| slot as *mut u64 as *mut c_void)
+            .collect();
+        unsafe { dev.launch_raw(kernel, grid, block, shared_mem, &mut ptrs) }
+    }
 }
 
 /// A device allocation tied to the lifetime of its [`CudaDevice`].
-pub struct DeviceBuffer<'a> {
-    dev: &'a CudaDevice,
+pub struct DeviceBuffer {
+    inner: Arc<CudaInner>,
     ptr: u64,
     bytes: usize,
 }
 
-impl<'a> DeviceBuffer<'a> {
+impl DeviceBuffer {
     pub fn len_bytes(&self) -> usize {
         self.bytes
     }
 
     pub fn device_ptr(&self) -> u64 {
         self.ptr
+    }
+
+    /// Zero the buffer (byte memset).
+    pub fn zero(&self) -> Result<(), GpuError> {
+        self.inner.set_current()?;
+        self.inner.lib.check("cuMemsetD8_v2", unsafe {
+            (self.inner.lib.cu_memset_d8)(self.ptr, 0, self.bytes)
+        })
+    }
+
+    /// Device-to-device copy of the whole buffer (`src` and `self` must be
+    /// the same size).
+    pub fn copy_from_device(&self, src: &DeviceBuffer) -> Result<(), GpuError> {
+        if src.bytes != self.bytes {
+            return Err(GpuError::InvalidArgument(format!(
+                "copy_from_device: dst is {} bytes, src is {}",
+                self.bytes, src.bytes
+            )));
+        }
+        if self.bytes == 0 {
+            return Ok(());
+        }
+        self.inner.set_current()?;
+        self.inner.lib.check("cuMemcpyDtoD_v2", unsafe {
+            (self.inner.lib.cu_memcpy_dtod)(self.ptr, src.ptr, self.bytes)
+        })
     }
 
     pub fn copy_from_host(&self, src: &[u8]) -> Result<(), GpuError> {
@@ -755,11 +1248,9 @@ impl<'a> DeviceBuffer<'a> {
         if src.is_empty() {
             return Ok(());
         }
-        self.dev.lib.check("cuCtxSetCurrent", unsafe {
-            (self.dev.lib.cu_ctx_set_current)(self.dev.context)
-        })?;
-        self.dev.lib.check("cuMemcpyHtoD_v2", unsafe {
-            (self.dev.lib.cu_memcpy_htod)(self.ptr, src.as_ptr() as *const c_void, src.len())
+        self.inner.set_current()?;
+        self.inner.lib.check("cuMemcpyHtoD_v2", unsafe {
+            (self.inner.lib.cu_memcpy_htod)(self.ptr, src.as_ptr() as *const c_void, src.len())
         })
     }
 
@@ -774,11 +1265,9 @@ impl<'a> DeviceBuffer<'a> {
         if dst.is_empty() {
             return Ok(());
         }
-        self.dev.lib.check("cuCtxSetCurrent", unsafe {
-            (self.dev.lib.cu_ctx_set_current)(self.dev.context)
-        })?;
-        self.dev.lib.check("cuMemcpyDtoH_v2", unsafe {
-            (self.dev.lib.cu_memcpy_dtoh)(dst.as_mut_ptr() as *mut c_void, self.ptr, dst.len())
+        self.inner.set_current()?;
+        self.inner.lib.check("cuMemcpyDtoH_v2", unsafe {
+            (self.inner.lib.cu_memcpy_dtoh)(dst.as_mut_ptr() as *mut c_void, self.ptr, dst.len())
         })
     }
 
@@ -809,13 +1298,41 @@ impl<'a> DeviceBuffer<'a> {
         };
         self.copy_to_host(bytes)
     }
+
+    pub fn copy_from_i32(&self, data: &[i32]) -> Result<(), GpuError> {
+        if data.len() * 4 != self.bytes {
+            return Err(GpuError::InvalidArgument(format!(
+                "copy_from_i32: buffer is {} bytes, got {} i32 values",
+                self.bytes,
+                data.len()
+            )));
+        }
+        let bytes = unsafe {
+            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)
+        };
+        self.copy_from_host(bytes)
+    }
+
+    pub fn copy_to_i32(&self, data: &mut [i32]) -> Result<(), GpuError> {
+        if data.len() * 4 != self.bytes {
+            return Err(GpuError::InvalidArgument(format!(
+                "copy_to_i32: buffer is {} bytes, got {} i32 values",
+                self.bytes,
+                data.len()
+            )));
+        }
+        let bytes = unsafe {
+            std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4)
+        };
+        self.copy_to_host(bytes)
+    }
 }
 
-impl Drop for DeviceBuffer<'_> {
+impl Drop for DeviceBuffer {
     fn drop(&mut self) {
         unsafe {
-            let _ = (self.dev.lib.cu_ctx_set_current)(self.dev.context);
-            let _ = (self.dev.lib.cu_mem_free)(self.ptr);
+            let _ = (self.inner.lib.cu_ctx_set_current)(self.inner.context);
+            let _ = (self.inner.lib.cu_mem_free)(self.ptr);
         }
     }
 }

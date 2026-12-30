@@ -97,6 +97,52 @@ pub fn write_flat(w: &mut Weights, cfg: &ModelConfig, flat: &[Vec<f32>]) {
     debug_assert_eq!(idx, flat.len());
 }
 
+/// Rebuild `Weights` from flattened tensors (same order as `flatten_weights`).
+pub fn weights_from_flat(cfg: &ModelConfig, flat: &[Vec<f32>]) -> Weights {
+    use zero_model::{BlockWeights, ExpertWeights};
+    let mut idx = 0usize;
+    let mut next = || {
+        let v = flat[idx].clone();
+        idx += 1;
+        v
+    };
+    let embed = next();
+    let loop_embed = next();
+    let final_norm = next();
+    let head = if cfg.tie_embeddings { None } else { Some(next()) };
+    let mut blocks = Vec::with_capacity(cfg.unique_blocks);
+    for _ in 0..cfg.unique_blocks {
+        let attn_norm = next();
+        let wq = next();
+        let wk = next();
+        let wv = next();
+        let wo = next();
+        let ffn_norm = next();
+        let router = next();
+        let mut shared = Vec::with_capacity(cfg.shared_experts);
+        for _ in 0..cfg.shared_experts {
+            shared.push(ExpertWeights { gate: next(), up: next(), down: next() });
+        }
+        let mut routed = Vec::with_capacity(cfg.routed_experts);
+        for _ in 0..cfg.routed_experts {
+            routed.push(ExpertWeights { gate: next(), up: next(), down: next() });
+        }
+        blocks.push(BlockWeights {
+            attn_norm,
+            wq,
+            wk,
+            wv,
+            wo,
+            ffn_norm,
+            router,
+            shared,
+            routed,
+        });
+    }
+    debug_assert_eq!(idx, flat.len(), "weights_from_flat: wrong number of tensors");
+    Weights { embed, blocks, loop_embed, final_norm, head }
+}
+
 /// Tape graph for one training forward pass of the looped MoE model.
 pub struct TrainGraph {
     pub cfg: ModelConfig,

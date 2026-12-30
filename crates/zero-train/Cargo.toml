@@ -9,3 +9,4 @@ zero-core = { workspace = true }
 zero-cpu = { workspace = true }
 zero-model = { workspace = true }
 zero-format = { workspace = true }
+zero-gpu = { workspace = true }

@@ -12,17 +12,19 @@ usage: 0z train --config FILE [--data FILE.0zdata] [--steps N] [--seq-len N]
                 [--lr F] [--weight-decay F] [--grad-clip F] [--seed N]
                 [--save FILE.0z] [--log-every N]";
 
-struct Args {
-    config: Option<String>,
-    data: Option<String>,
-    steps: u64,
-    seq_len: usize,
-    lr: f32,
-    weight_decay: f32,
-    grad_clip: f32,
-    seed: u64,
-    save: Option<String>,
-    log_every: u64,
+pub(crate) struct Args {
+    pub(crate) config: Option<String>,
+    pub(crate) data: Option<String>,
+    pub(crate) steps: u64,
+    pub(crate) seq_len: usize,
+    pub(crate) lr: f32,
+    pub(crate) weight_decay: f32,
+    pub(crate) grad_clip: f32,
+    pub(crate) seed: u64,
+    pub(crate) save: Option<String>,
+    pub(crate) log_every: u64,
+    pub(crate) device: usize,
+    pub(crate) checkpoint: bool,
 }
 
 impl Default for Args {
@@ -38,6 +40,8 @@ impl Default for Args {
             seed: 42,
             save: None,
             log_every: 1,
+            device: 0,
+            checkpoint: true,
         }
     }
 }
@@ -48,7 +52,7 @@ fn value<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a String
     Ok(v)
 }
 
-fn parse(args: &[String]) -> Result<Args, String> {
+pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     let mut a = Args::default();
     let mut i = 0;
     while i < args.len() {
@@ -92,6 +96,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     .parse()
                     .map_err(|_| format!("invalid value for {flag}"))?;
             }
+            "--device" => {
+                a.device = value(args, &mut i, flag)?
+                    .parse()
+                    .map_err(|_| format!("invalid value for {flag}"))?;
+            }
+            "--no-checkpoint" => {
+                a.checkpoint = false;
+                i += 1;
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -107,7 +120,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-fn synthetic_tokens(vocab: u32, seq_len: usize, steps: u64) -> Vec<u32> {
+pub(crate) fn synthetic_tokens(vocab: u32, seq_len: usize, steps: u64) -> Vec<u32> {
     // A repeating short cycle: the model can learn the pattern, so loss drops.
     let period = vocab.min(32).max(2);
     let n_windows = (steps as usize).clamp(1, 8);

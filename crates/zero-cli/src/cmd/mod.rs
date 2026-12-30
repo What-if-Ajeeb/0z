@@ -6,3 +6,4 @@ pub mod gpu;
 pub mod inspect;
 pub mod tokenize;
 pub mod train;
+pub mod train_gpu;

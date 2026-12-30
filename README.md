@@ -50,9 +50,11 @@ crates/
   CE + load-balance + router z-loss + deep supervision per loop, AdamW with grad
   clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
-  kernel source/PTX build (`zero-gpu`), DP ring all-reduce + EP dispatch plan
-  (`zero-dist`), `0z gpu`; backward kernels, GPU training graph, gradient
-  checkpointing and NCCL transport still pending — see `docs/cuda.md`
+  forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
+  training graph with gradient checkpointing + CUDA backend (`zero-train`),
+  DP ring all-reduce + EP dispatch plan (`zero-dist`), `0z gpu` / `0z train-gpu`;
+  real-GPU validation (Colab), bf16 mixed precision and NCCL transport still
+  pending — see `docs/cuda.md`
 - P4: 1.5B pretrain (~30B tokens, 8×A100/H100)
 - P5: Q4/int8 quantization + NEON (Termux / Android)
 - P6: Vulkan GPU inference (optional), HTTP server
@@ -87,6 +89,10 @@ $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
            --lr 0.003 --save /tmp/tiny-trained.0z
 $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
            --steps 20 --seq-len 8 --save /tmp/tiny-trained.0z
+
+# GPU training (build with `--features zero-gpu/cuda` and an NVIDIA GPU)
+$BIN train-gpu --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
+               --save /tmp/tiny-gpu-trained.0z
 ```
 
 ## License

@@ -56,6 +56,60 @@ with `dlopen("libcuda.so.1")`, so the binary does not link `libcuda` directly.
 | `add_scaled_f32` | `dst += scale * src` |
 | `rope_f32` | in-place LLaMA rotate-half RoPE for a batch of rows |
 
+### Implemented kernels (P3 milestone 2 — backward + training)
+
+| Kernel | Math |
+|---|---|
+| `rmsnorm_bwd_f32` | overwrites `dx`, atomic-accumulates `dw` |
+| `rope_bwd_f32` | inverse rotation (out-of-place), adjoint of forward RoPE |
+| `swiglu_bwd_f32` | writes `dgate` and `dup` |
+| `attention_fwd_f32` | causal GQA, one block per `(q_head, query)` |
+| `attention_bwd_f32` | writes `dq`; wrapper zeroes `dk`/`dv` then atomics accumulate |
+| `gather_rows_f32` | embedding gather / gather expert tokens |
+| `scatter_add_rows_f32` | atomic scatter-add into embedding gradient / token grad |
+| `scatter_add_weighted_rows_f32` | weighted atomic scatter-add of expert outputs |
+| `scale_rows_f32` | per-row scaling |
+| `row_dot_f32` | per-row dot products (routing-weight gradients) |
+| `row_broadcast_add_f32` | `x + table[row]` (loop-index embedding) |
+| `row_sum_add_f32` | `dw[row] += sum_rows dy` (loop-index embedding grad) |
+| `cross_entropy_fwd_f32` / `cross_entropy_bwd_f32` | per-row CE loss and `grad_scale*(softmax-onehot)/t` |
+| `adamw_step_f32` | decoupled weight-decay AdamW with bias correction and clip scale |
+| `sum_sq_partial_f32` + `sum_sq_f32` | two-stage reduction for gradient norm |
+| `scale_f32` | in-place elementwise scale |
+
+## Device training graph (`zero-train`)
+
+- `backend.rs`: `TrainBackend` trait + pure-Rust `CpuBackend` reference. All
+  tensor ops used by training live here (`gemm`, norms, RoPE, attention,
+  SwiGLU, row ops, cross-entropy, AdamW).
+- `gpu_backend.rs`: `GpuBackend` maps every trait method to a `zero-gpu`
+  wrapper (CUDA kernels above). Host-side MoE routing only downloads the small
+  `[T, E]` router logits; the rest of the graph stays on the device.
+- `device.rs`: `DeviceGraph` / `DeviceTrainer`, generic over `TrainBackend`.
+  - Same math as the P2 tape graph: unique blocks looped `L` times, loop-index
+    embeddings, shared + top-k routed SwiGLU experts (grouped per expert),
+    per-loop load-balance + router z-loss, deep-supervision CE on the last
+    unique block, tied/untied head, grad-norm clipping, AdamW.
+  - Gradient checkpointing per `(block, loop)` segment: only segment inputs are
+    kept; during backward the segment forward is recomputed and its caches are
+    dropped right after use.
+- `zero-train/tests/device.rs`: parity with the P2 `TrainGraph` on loss, every
+  parameter gradient, checkpoint on/off, deep supervision on/off, tied/untied
+  head, plus 3 AdamW steps matching the CPU trainer.
+- `zero-gpu/tests/kernels.rs`: each CUDA kernel wrapper checked against host
+  reference math. Skips cleanly when no GPU / no `cuda` feature.
+- `zero-train/tests/gpu_device.rs`: full GPU graph + trainer step vs P2 tape
+  reference; also skips cleanly without a CUDA device.
+- CLI: `0z train-gpu --config ... [--device N] [--no-checkpoint]` (requires a
+  build with `--features zero-gpu/cuda`).
+
+`attention_*_f32` is currently a functional O(T²) reference kernel (one block
+per head/query, dynamic shared memory for scores, atomics for `dk`/`dv`), not
+yet tuned for 1.5B-scale throughput/occupancy; a FlashAttention-style tiled
+kernel is a later P3 performance step. The graph also allocates temporary
+device buffers per op via `cuMemAlloc`; an arena/workspace allocator and bf16
+mixed-precision GEMMs/master weights are the next performance steps.
+
 ## Distributed primitives (`zero-dist`)
 
 - **DP ring all-reduce** (`ring_all_reduce`): reduce-scatter + all-gather over a
@@ -78,10 +132,15 @@ later P3 step.
 - [x] DP ring all-reduce reference + threaded tests
 - [x] EP dispatch planning + tests
 - [x] `0z gpu` device info command
-- [ ] backward kernels (GEMM grads, RMSNorm/RoPE/SwiGLU bwd, attention fwd/bwd,
-      MoE router + aux losses, cross-entropy, AdamW)
-- [ ] GPU training graph in `zero-train` (deep supervision, bf16 master weights)
-- [ ] gradient checkpointing per block/loop pass
+- [x] backward kernels (RMSNorm/RoPE/SwiGLU bwd, attention fwd/bwd, row ops,
+      cross-entropy, AdamW, grad-norm reduction; MoE router + aux losses live
+      in the shared device graph)
+- [x] GPU training graph in `zero-train`: backend-neutral graph, `GpuBackend`,
+      deep supervision, tied/untied head, AdamW + grad clip, parity tests
+- [x] gradient checkpointing per block/loop pass
+- [ ] bf16 mixed-precision GEMM path + bf16 master weights in the trainer
+- [ ] arena/workspace allocator + FlashAttention-style optimized attention
+- [ ] real-GPU validation of kernels + `train-gpu` on Colab (needs OAuth creds)
 - [ ] NCCL / CUDA P2P transport for `zero-dist`
 - [ ] multi-GPU DP + EP launcher and 8×A100/H100 validation
 
@@ -90,6 +149,9 @@ later P3 step.
 The current development environment is an ARM64 Android/Termux container with
 no GPU, no `nvcc` and no `libcuda`. The Rust side (including the
 `--features cuda` build with a placeholder PTX) is compile-checked, and all
-host algorithms (bf16, ring all-reduce, EP plan) are unit-tested. The CUDA
-kernel source itself must still be compiled with `nvcc` and exercised on a real
-GPU (A100/H100 via Colab) before trusting its numbers.
+host algorithms (bf16, ring all-reduce, EP plan, and the entire device graph on
+`CpuBackend`) are unit-tested. `zero-gpu` + `zero-cli` compile-check with the
+`--features zero-gpu/cuda` flag using a placeholder PTX file, and kernel/GPU
+parity tests are written to run automatically on GPU machines. The CUDA kernel
+source itself must still be compiled with `nvcc` and exercised on a real GPU
+(A100/H100 via Colab) before trusting its numbers.

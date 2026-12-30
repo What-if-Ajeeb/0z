@@ -41,6 +41,9 @@ version = "0.0.1"
 [[package]]
 name = "zero-gpu"
 version = "0.0.1"
+dependencies = [
+ "zero-cpu",
+]
 
 [[package]]
 name = "zero-infer"
@@ -75,5 +78,6 @@ dependencies = [
  "zero-core",
  "zero-cpu",
  "zero-format",
+ "zero-gpu",
  "zero-model",
 ]
