@@ -89,6 +89,14 @@ dependencies = [
 [[package]]
 name = "zero-server"
 version = "0.0.1"
+dependencies = [
+ "zero-core",
+ "zero-econ",
+ "zero-format",
+ "zero-infer",
+ "zero-model",
+ "zero-tokenizer",
+]
 
 [[package]]
 name = "zero-tokenizer"

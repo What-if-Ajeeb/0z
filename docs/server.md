@@ -1,0 +1,65 @@
+# 0z HTTP Server, Continuous Batching & Prefix Cache
+
+`zero-server` turns the single-engine `zero-infer` stack into a serving
+endpoint using only std + own code (the HTTP/1.1 server and JSON layer are
+in-repo).
+
+## Components
+
+- **`scheduler.rs`** — `spawn_scheduler(Arc<Model>, SamplerConfig, SchedulerConfig)`
+  returns a cloneable `SchedulerHandle`.
+  - Every request becomes an `Active` sequence with its own paged KV cache
+    (`Engine::from_shared_model_paged`); the model weights are shared via
+    `Arc<Model>` (no weight copies per sequence).
+  - Up to `max_active` sequences are admitted and advanced round-robin one
+    token per scheduler tick (scheduler-level continuous batching; model
+    forward calls are sequential on the CPU reference engine, vectorized GPU
+    batching is a later kernel optimization).
+  - Done/error sequences are replied to immediately; queued requests are
+    admitted as slots free up. Stats: `admitted`, `completed`, `failed`,
+    `tokens_generated`, `prefix_lookups`, `prefix_hits`, `prefix_tokens_saved`.
+  - Limits: `max_new_limit`, prompt token range validation against
+    `vocab_size`.
+- **`prefix.rs`** — `PrefixCache`: block-aligned prompt prefix -> exported
+  `KvBlock`s, bounded by entry count and total cached tokens (FIFO eviction).
+  - Lookup finds the longest cached prefix that is a multiple of `block_size`.
+  - Hit path imports the cached blocks into the sequence cache and prefills
+    only the uncached suffix; a fully cached prompt re-runs only its final
+    token to produce next-token logits.
+  - Successful admissions export the prompt's full aligned blocks back into the
+    cache (so repeated/shared system prompts skip prefill).
+- **`http.rs`** — pure-std HTTP/1.1 server (`Server::start(addr, Arc<Model>,
+  Arc<BpeVocab>, SamplerConfig, SchedulerConfig, ServerConfig)`):
+  - `GET /health`, `GET /stats`, `GET /v1/models`
+  - `POST /v1/tokenize` (`{"text"}` -> `{"ids"}`),
+    `POST /v1/detokenize` (`{"ids"}` -> `{"text"}`)
+  - `POST /v1/completions`: `prompt` string or `prompt_ids`, `max_tokens`,
+    optional `eos` (null = default EOS); returns OpenAI-shaped choices with
+    `text`, `token_ids`, `finish_reason`, `prefix_cache_hit_tokens`, `usage`.
+  - `POST /v1/chat/completions`: OpenAI-style `messages` (naive
+    `role: content` concatenation as prompt; own chat template later).
+  - `Content-Length` framing, `Connection: close`, bounded body size (413),
+    request size/header validation, JSON error bodies, 404/405 handling.
+  - One thread per connection, one scheduler thread; connections block until
+    their generation completes (no SSE streaming yet).
+- **`0z-server` binary** — loads `--random` tiny config or `--model FILE.0z`
+  + `--vocab`, exposes `--addr`, sampler flags and scheduler flags.
+
+## Tests
+
+- Scheduler: concurrent submissions match single `Engine::generate`
+  bit-for-bit, stats accounting, admission errors don't wedge the queue.
+- Prefix cache: repeated prompt and longer shared-prefix prompt hit aligned
+  blocks, results match single engine, hit counters and savings are correct.
+- HTTP end-to-end on an ephemeral port: health/models/tokenize/detokenize,
+  completions parity with a single engine, prefix hit on repeat, text prompt +
+  EOS stop, chat response shape, stats, 404/405/400/413 error paths.
+
+## Limitations / next
+
+- Forward passes are sequential per token across sequences; a true batched
+  kernel path (GPU) and KV copy-on-write sharing for prefix blocks are next.
+- No SSE token streaming yet; no cancellation/timeout per request beyond
+  socket timeouts; no auth/rate limiting.
+- TCP `KvTransport` exists in `zero-serve` for disaggregated workers; wiring
+  the HTTP router to remote prefill/decode workers is the cluster step.

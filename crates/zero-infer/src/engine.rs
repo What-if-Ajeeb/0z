@@ -1,12 +1,17 @@
+use std::sync::Arc;
+
 use zero_core::Rng;
 use zero_model::{KvCache, KvStore, Model, ModelError, PagedKvCache};
 
 use crate::sampler::{sample, SamplerConfig};
 
-/// Stateful generation engine around a `Model` + KV store (contiguous
+/// Stateful generation engine around a shared `Model` + KV store (contiguous
 /// [`KvCache`] by default, or paged [`PagedKvCache`] via `new_paged`).
+///
+/// The model is stored as `Arc<Model>` so a serving scheduler can create many
+/// per-request sequence states without copying weights.
 pub struct Engine<C: KvStore = KvCache> {
-    pub model: Model,
+    pub model: Arc<Model>,
     pub cache: C,
     pub sampler: SamplerConfig,
     rng: Rng,
@@ -14,19 +19,35 @@ pub struct Engine<C: KvStore = KvCache> {
 
 impl Engine<KvCache> {
     pub fn new(model: Model, sampler: SamplerConfig) -> Self {
+        Self::from_shared_model(Arc::new(model), sampler)
+    }
+
+    pub fn from_shared_model(model: Arc<Model>, sampler: SamplerConfig) -> Self {
         let cache = KvCache::new(&model.cfg);
-        Engine::with_cache(model, sampler, cache)
+        Engine::with_shared_cache(model, sampler, cache)
     }
 
     /// Engine backed by a paged KV cache with the given page size.
     pub fn new_paged(model: Model, sampler: SamplerConfig, block_size: usize) -> Engine<PagedKvCache> {
+        Self::from_shared_model_paged(Arc::new(model), sampler, block_size)
+    }
+
+    pub fn from_shared_model_paged(
+        model: Arc<Model>,
+        sampler: SamplerConfig,
+        block_size: usize,
+    ) -> Engine<PagedKvCache> {
         let cache = PagedKvCache::new(&model.cfg, block_size);
-        Engine::with_cache(model, sampler, cache)
+        Engine::with_shared_cache(model, sampler, cache)
     }
 }
 
 impl<C: KvStore> Engine<C> {
     pub fn with_cache(model: Model, sampler: SamplerConfig, cache: C) -> Self {
+        Engine::with_shared_cache(Arc::new(model), sampler, cache)
+    }
+
+    pub fn with_shared_cache(model: Arc<Model>, sampler: SamplerConfig, cache: C) -> Self {
         let rng = Rng::new(sampler.seed);
         Engine { model, cache, sampler, rng }
     }

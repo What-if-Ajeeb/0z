@@ -56,7 +56,9 @@ crates/
   cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`);
   paged KV cache + `0ZKVBLK`/`0ZKVBAT` transfer format in `zero-model`
   (see `docs/paged-kv.md`); mock disaggregated prefill/decode workers +
-  `KvTransport` protocol in `zero-serve` (see `docs/disagg.md`)
+  `KvTransport` protocol in `zero-serve` (see `docs/disagg.md`); TCP-framed
+  `0ZKVTX` transport; `zero-server` HTTP API + continuous-batching scheduler +
+  block prefix cache (`0z-server`, see `docs/server.md`)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),

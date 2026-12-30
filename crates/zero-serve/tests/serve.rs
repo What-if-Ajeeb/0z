@@ -189,3 +189,73 @@ fn workers_report_invalid_requests_and_missing_kv() {
         Err(ServeError::Transport(TransportError::NotFound(99)))
     ));
 }
+
+#[test]
+fn tcp_transport_roundtrip_and_frame_validation() {
+    use zero_serve::{decode_transfer_frame, encode_transfer_frame, TcpTransport};
+    let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+    let make = || {
+        let mut b = KvBlock::new(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, 4);
+        b.filled = 4;
+        for pos in 0..4 {
+            for u in 0..cfg.unique_blocks {
+                let k: Vec<f32> = (0..cfg.n_kv_heads * cfg.head_dim)
+                    .map(|i| (pos * 7 + u * 3 + i) as f32 * 0.125)
+                    .collect();
+                b.write_position(u, pos, &k, &k);
+            }
+        }
+        b
+    };
+    let handle = KvHandle::for_model(&cfg, 77, 4, 4);
+    let blocks = vec![make()];
+    let frame = encode_transfer_frame(&handle, &blocks).unwrap();
+    let (h2, b2) = decode_transfer_frame(&frame).unwrap();
+    assert_eq!(h2, handle);
+    assert_eq!(b2, blocks);
+
+    // Corrupt frame / bad magic / truncation / trailing bytes.
+    let mut bad = frame.clone();
+    bad[0] ^= 0xff;
+    assert!(matches!(decode_transfer_frame(&bad), Err(TransportError::Corrupt(_))));
+    let mut bad = frame.clone();
+    let n = bad.len();
+    bad[n - 1] ^= 0x01;
+    assert!(matches!(decode_transfer_frame(&bad), Err(TransportError::Corrupt(_))));
+    assert!(decode_transfer_frame(&frame[..20]).is_err());
+    let mut trailing = frame.clone();
+    trailing.push(0);
+    assert!(matches!(decode_transfer_frame(&trailing), Err(TransportError::Corrupt(_))));
+
+    // Real TCP loopback pair.
+    let (mut client, mut server) = TcpTransport::pair_loopback().unwrap();
+    client.send_blocks(&handle, blocks.clone()).unwrap();
+    let wrong = KvHandle { request_id: 78, ..handle.clone() };
+    assert!(matches!(server.recv_blocks(&wrong), Err(TransportError::HandleMismatch(_))));
+    let got = server.recv_blocks(&handle).unwrap();
+    assert_eq!(got, blocks);
+
+    // End-to-end workers over TCP: prefill sends, decode receives and matches
+    // single-engine greedy generation.
+    let (pre_t, dec_t) = TcpTransport::pair_loopback().unwrap();
+    let mut pre = PrefillWorker::new(tiny_model(41), greedy(41), 4, pre_t);
+    let mut dec = DecodeWorker::new(tiny_model(41), greedy(41), 4, dec_t);
+    let prompt = [3u32, 1, 4, 1, 5, 9, 2, 6, 5];
+    let pr = pre.prefill_and_handoff(501, &prompt).unwrap();
+    let res = dec
+        .decode(
+            &DecodeRequest {
+                handle: pr.handle,
+                first_token: pr.first_token,
+                max_new: 10,
+                eos: None,
+                context_tail: pr.context_tail,
+            },
+            |_| {},
+        )
+        .unwrap();
+    let expected = Engine::new(tiny_model(41), greedy(41))
+        .generate(&prompt, 10, None, |_| {})
+        .unwrap();
+    assert_eq!(res.tokens, expected);
+}

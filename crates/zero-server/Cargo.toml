@@ -9,3 +9,9 @@ name = "0z-server"
 path = "src/main.rs"
 
 [dependencies]
+zero-core = { workspace = true }
+zero-format = { workspace = true }
+zero-tokenizer = { workspace = true }
+zero-model = { workspace = true }
+zero-infer = { workspace = true }
+zero-econ = { workspace = true }

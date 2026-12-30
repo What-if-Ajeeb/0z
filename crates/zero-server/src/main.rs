@@ -1,5 +1,134 @@
-//! 0z HTTP API server (stub, P6).
+//! `0z-server` — pure-std HTTP server for the 0z inference engine.
+
+use std::sync::Arc;
+
+use zero_core::{ModelConfig, Rng};
+use zero_format::ModelFile;
+use zero_infer::SamplerConfig;
+use zero_model::{Model, Weights};
+use zero_server::http::ServerConfig;
+use zero_server::scheduler::SchedulerConfig;
+use zero_server::Server;
+use zero_tokenizer::BpeVocab;
+
+const USAGE: &str = "\
+usage: 0z-server (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
+                  [--addr HOST:PORT] [--seed N]
+                  [--temperature F] [--top-k N] [--top-p F] [--repetition-penalty F]
+                  [--block-size N] [--max-active N]
+                  [--prefix-cache-entries N] [--prefix-cache-tokens N]
+                  [--max-new-limit N] [--max-body-bytes N]";
+
+fn parse<T: std::str::FromStr>(flag: &str, args: &[String], i: &mut usize) -> Result<T, String> {
+    let v = args.get(*i + 1).ok_or_else(|| format!("missing value for {flag}"))?;
+    *i += 2;
+    v.parse::<T>().map_err(|_| format!("invalid value for {flag}: {v}"))
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let s = SamplerConfig::default();
+    let mut model_path: Option<String> = None;
+    let mut vocab_path: Option<String> = None;
+    let mut random = false;
+    let mut config_path = "configs/model/0z-tiny.toml".to_string();
+    let mut addr = "127.0.0.1:8080".to_string();
+    let mut seed = s.seed;
+    let mut temperature = s.temperature;
+    let mut top_k = s.top_k;
+    let mut top_p = s.top_p;
+    let mut repetition_penalty = s.repetition_penalty;
+    let mut sched = SchedulerConfig::default();
+    let mut max_body_bytes = ServerConfig::default().max_body_bytes;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--model" => {
+                model_path = Some(parse("--model", &args, &mut i)?);
+            }
+            "--vocab" => {
+                vocab_path = Some(parse("--vocab", &args, &mut i)?);
+            }
+            "--random" => {
+                random = true;
+                i += 1;
+            }
+            "--config" => {
+                config_path = parse("--config", &args, &mut i)?;
+            }
+            "--addr" => {
+                addr = parse("--addr", &args, &mut i)?;
+            }
+            "--seed" => seed = parse("--seed", &args, &mut i)?,
+            "--temperature" => temperature = parse("--temperature", &args, &mut i)?,
+            "--top-k" => top_k = parse("--top-k", &args, &mut i)?,
+            "--top-p" => top_p = parse("--top-p", &args, &mut i)?,
+            "--repetition-penalty" => {
+                repetition_penalty = parse("--repetition-penalty", &args, &mut i)?
+            }
+            "--block-size" => sched.block_size = parse("--block-size", &args, &mut i)?,
+            "--max-active" => sched.max_active = parse("--max-active", &args, &mut i)?,
+            "--prefix-cache-entries" => {
+                sched.prefix_cache_entries = parse("--prefix-cache-entries", &args, &mut i)?
+            }
+            "--prefix-cache-tokens" => {
+                sched.prefix_cache_max_tokens = parse("--prefix-cache-tokens", &args, &mut i)?
+            }
+            "--max-new-limit" => sched.max_new_limit = parse("--max-new-limit", &args, &mut i)?,
+            "--max-body-bytes" => max_body_bytes = parse("--max-body-bytes", &args, &mut i)?,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+
+    let model = if let Some(path) = &model_path {
+        let file = ModelFile::open(path).map_err(|e| format!("model load failed: {e}"))?;
+        let cfg = ModelConfig::from_toml_str(&file.config).map_err(|e| e.to_string())?;
+        let weights = Weights::from_model_file_with_config(&file, &cfg)
+            .map_err(|e| format!("weight load failed: {e}"))?;
+        Model::new(cfg, weights)
+    } else if random {
+        let src = std::fs::read_to_string(&config_path)
+            .map_err(|e| format!("cannot read config {config_path}: {e}"))?;
+        let cfg = ModelConfig::from_toml_str(&src).map_err(|e| e.to_string())?;
+        let mut rng = Rng::new(seed);
+        let weights = Weights::random(&cfg, &mut rng);
+        Model::new(cfg, weights)
+    } else {
+        return Err("specify --random (tiny test model) or --model <file.0z>".to_string());
+    };
+    let vocab = match &vocab_path {
+        Some(path) => BpeVocab::load(path).map_err(|e| format!("vocab load failed: {e}"))?,
+        None => BpeVocab::base(),
+    };
+    let sampler = SamplerConfig { temperature, top_k, top_p, repetition_penalty, seed };
+    let block_size = sched.block_size;
+    let max_active = sched.max_active;
+    let handle = Server::start(
+        &addr,
+        Arc::new(model),
+        Arc::new(vocab),
+        sampler,
+        sched,
+        ServerConfig { max_body_bytes },
+    )
+    .map_err(|e| format!("failed to start server on {addr}: {e}"))?;
+    println!(
+        "0z-server listening on http://{} (block_size={block_size}, max_active={max_active})",
+        handle.addr()
+    );
+    loop {
+        std::thread::park();
+    }
+}
+
 fn main() {
-    eprintln!("0z-server: not implemented yet");
-    std::process::exit(2);
+    if let Err(e) = run() {
+        eprintln!("{e}\n{USAGE}");
+        std::process::exit(2);
+    }
 }

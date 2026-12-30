@@ -23,8 +23,11 @@ pub mod protocol;
 pub mod transport;
 pub mod worker;
 
-pub use protocol::{validate_transfer, KvHandle, TransportError};
-pub use transport::{InProcessTransport, KvTransport};
+pub use protocol::{
+    decode_transfer_frame, encode_transfer_frame, validate_transfer, KvHandle, TransportError,
+    KV_FRAME_HEADER_LEN, KV_FRAME_MAGIC, KV_FRAME_VERSION,
+};
+pub use transport::{InProcessTransport, KvTransport, TcpTransport};
 pub use worker::{
     DecodeRequest, DecodeResult, DecodeWorker, PrefillResult, PrefillWorker, ServeError,
 };

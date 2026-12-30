@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use zero_model::KvBlock;
+use zero_model::{decode_kv_batch, encode_kv_batch, KvBlock};
 
 /// Metadata describing one KV handoff from prefill to decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +66,7 @@ pub enum TransportError {
     NotFound(u64),
     HandleMismatch(String),
     Corrupt(String),
+    Io(String),
 }
 
 impl fmt::Display for TransportError {
@@ -75,6 +76,7 @@ impl fmt::Display for TransportError {
             TransportError::NotFound(id) => write!(f, "no KV transfer queued for request {id}"),
             TransportError::HandleMismatch(m) => write!(f, "KV handle mismatch: {m}"),
             TransportError::Corrupt(m) => write!(f, "corrupt KV transfer: {m}"),
+            TransportError::Io(m) => write!(f, "KV transport I/O error: {m}"),
         }
     }
 }
@@ -141,4 +143,109 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
         return Err(TransportError::Corrupt("blocks hold zero tokens".into()));
     }
     Ok(())
+}
+
+
+/// Magic for a framed KV transfer record (TCP / message-oriented transports).
+pub const KV_FRAME_MAGIC: [u8; 8] = *b"0ZKVTX\0\0";
+/// Wire format version for `0ZKVTX`.
+pub const KV_FRAME_VERSION: u32 = 1;
+/// Fixed header size before the encoded KV batch payload.
+pub const KV_FRAME_HEADER_LEN: usize = 48;
+
+fn push_u32(out: &mut Vec<u8>, v: u32) {
+    out.extend_from_slice(&v.to_le_bytes());
+}
+
+fn frame_read_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+}
+
+fn frame_read_u64(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
+}
+
+/// Encode one KV transfer as a self-contained `0ZKVTX` frame:
+/// `magic(8) version(u32) request_id(u64) token_count(u32) block_size(u32)
+///  unique_blocks(u32) n_kv_heads(u32) head_dim(u32) num_blocks(u32)
+///  payload_len(u32) payload(encoded 0ZKVBAT batch)`.
+pub fn encode_transfer_frame(
+    handle: &KvHandle,
+    blocks: &[KvBlock],
+) -> Result<Vec<u8>, TransportError> {
+    validate_transfer(handle, blocks)?;
+    let payload = encode_kv_batch(blocks);
+    let payload_len = u32::try_from(payload.len())
+        .map_err(|_| TransportError::HandleMismatch("KV frame payload too large".into()))?;
+    let u32_ok = |v: usize, name: &str| -> Result<u32, TransportError> {
+        u32::try_from(v)
+            .map_err(|_| TransportError::HandleMismatch(format!("{name} does not fit in u32")))
+    };
+    let mut out = Vec::with_capacity(KV_FRAME_HEADER_LEN + payload.len());
+    out.extend_from_slice(&KV_FRAME_MAGIC);
+    push_u32(&mut out, KV_FRAME_VERSION);
+    out.extend_from_slice(&handle.request_id.to_le_bytes());
+    push_u32(&mut out, u32_ok(handle.token_count, "token_count")?);
+    push_u32(&mut out, u32_ok(handle.block_size, "block_size")?);
+    push_u32(&mut out, u32_ok(handle.unique_blocks, "unique_blocks")?);
+    push_u32(&mut out, u32_ok(handle.n_kv_heads, "n_kv_heads")?);
+    push_u32(&mut out, u32_ok(handle.head_dim, "head_dim")?);
+    push_u32(&mut out, u32_ok(handle.num_blocks, "num_blocks")?);
+    push_u32(&mut out, payload_len);
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
+/// Parse one complete `0ZKVTX` frame (header + payload). Rejects trailing
+/// bytes, version/magic mismatches, corrupt batch payloads and handle/block
+/// inconsistencies.
+pub fn decode_transfer_frame(bytes: &[u8]) -> Result<(KvHandle, Vec<KvBlock>), TransportError> {
+    if bytes.len() < 8 {
+        return Err(TransportError::Corrupt("short KV frame header".into()));
+    }
+    if bytes[0..8] != KV_FRAME_MAGIC {
+        return Err(TransportError::Corrupt("bad KV frame magic".into()));
+    }
+    if bytes.len() < KV_FRAME_HEADER_LEN {
+        return Err(TransportError::Corrupt(format!(
+            "KV frame header {} bytes, expected at least {KV_FRAME_HEADER_LEN}",
+            bytes.len()
+        )));
+    }
+    let version = frame_read_u32(bytes, 8);
+    if version != KV_FRAME_VERSION {
+        return Err(TransportError::Corrupt(format!(
+            "unsupported KV frame version {version}"
+        )));
+    }
+    let request_id = frame_read_u64(bytes, 12);
+    let token_count = frame_read_u32(bytes, 20) as usize;
+    let block_size = frame_read_u32(bytes, 24) as usize;
+    let unique_blocks = frame_read_u32(bytes, 28) as usize;
+    let n_kv_heads = frame_read_u32(bytes, 32) as usize;
+    let head_dim = frame_read_u32(bytes, 36) as usize;
+    let num_blocks = frame_read_u32(bytes, 40) as usize;
+    let payload_len = frame_read_u32(bytes, 44) as usize;
+    let expected_len = KV_FRAME_HEADER_LEN
+        .checked_add(payload_len)
+        .ok_or_else(|| TransportError::Corrupt("KV frame length overflow".into()))?;
+    if bytes.len() != expected_len {
+        return Err(TransportError::Corrupt(format!(
+            "KV frame length {} != header {KV_FRAME_HEADER_LEN} + payload {payload_len}",
+            bytes.len()
+        )));
+    }
+    let blocks = decode_kv_batch(&bytes[KV_FRAME_HEADER_LEN..])
+        .map_err(|e| TransportError::Corrupt(format!("KV batch decode failed: {e}")))?;
+    let handle = KvHandle {
+        request_id,
+        token_count,
+        block_size,
+        unique_blocks,
+        n_kv_heads,
+        head_dim,
+        num_blocks,
+    };
+    validate_transfer(&handle, &blocks)?;
+    Ok((handle, blocks))
 }
