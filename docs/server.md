@@ -49,15 +49,18 @@ in-repo).
   - `Content-Length` request framing, `Connection: close`, bounded body size
     (413), request size/header validation, JSON error bodies, 404/405 handling.
   - One thread per connection, one scheduler thread. Remote router backend
-    buffers tokens from the decode RPC and then emits them as SSE events (true
-    cross-worker token streaming is a later protocol change).
+    streams tokens from the decode worker via the `0ZDSTM`/`0ZDTKN` RPC and a
+    disconnected client cancels the decode worker early (best-effort).
 - **`disagg.rs`** — `DisaggRouter` chains `PrefillClient` + `DecodeClient`
-  (from `zero-serve`) per request and tracks stats; `Server::start_remote`
-  serves the same HTTP/JSON API from the router without loading weights.
+  (from `zero-serve`) per request, picks least-loaded replicas from
+  prefill/decode pools (round-robin tie-break), supports token streaming with
+  early-stop cancellation, and tracks stats; `Server::start_remote` serves the
+  same HTTP/JSON API from the router without loading weights.
 - **`0z-server` binary** — loads `--random` tiny config or `--model FILE.0z`
   + `--vocab`, exposes `--addr`, sampler flags and scheduler flags. With
-  `--prefill-addr A --decode-addr B --config FILE` it runs as a disaggregated
-  router talking to `0z-prefill` / `0z-decode` worker services.
+  `--prefill-addr A[,B...] --decode-addr C[,D...] --config FILE` it runs as a
+  disaggregated router talking to pools of `0z-prefill` / `0z-decode` worker
+  services.
 
 ## Tests
 
@@ -77,8 +80,10 @@ in-repo).
 
 - Forward passes are sequential per token across sequences; a true batched
   kernel path (GPU) and KV copy-on-write sharing for prefix blocks are next.
-- Remote router SSE is buffered per request (decode RPC returns all tokens);
-  no auth/rate limiting.
-- Remote router mode supports one prefill worker and one decode worker (no
-  replica pool/load balancing, no router-side prefix cache, no persistent
-  connection pooling). Local scheduler remains the default local backend.
+- Remote router mode has no health checks/failover, no connection pooling,
+  no router-side prefix cache, and no auth/rate limiting. Cancellation of a
+  remote decode is best-effort via connection close.
+- Remote router mode supports replica pools for prefill and decode with
+  least-inflight selection (no health checks/drain, no router-side prefix
+  cache, no persistent connection pooling). Local scheduler remains the
+  default local backend.

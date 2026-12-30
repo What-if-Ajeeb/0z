@@ -155,6 +155,20 @@ impl<T: KvTransport> DecodeWorker<T> {
         req: &DecodeRequest,
         mut on_token: F,
     ) -> Result<DecodeResult, ServeError> {
+        self.decode_controlled(req, |tok| {
+            on_token(tok);
+            true
+        })
+    }
+
+    /// Like [`DecodeWorker::decode`], but `on_token` returns `false` to stop
+    /// generation early (used by streaming RPC when the consumer disconnects).
+    /// The returned `DecodeResult` contains tokens emitted so far.
+    pub fn decode_controlled<F: FnMut(u32) -> bool>(
+        &mut self,
+        req: &DecodeRequest,
+        mut on_token: F,
+    ) -> Result<DecodeResult, ServeError> {
         let blocks = self.transport.recv_blocks(&req.handle)?;
         validate_transfer(&req.handle, &blocks)?;
         self.engine.reset();
@@ -169,7 +183,9 @@ impl<T: KvTransport> DecodeWorker<T> {
 
         let first = req.first_token;
         tokens.push(first);
-        on_token(first);
+        if !on_token(first) {
+            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+        }
         if req.max_new == 1 || Some(first) == req.eos {
             return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
         }
@@ -201,7 +217,9 @@ impl<T: KvTransport> DecodeWorker<T> {
                 let drop = recent.len() - 128;
                 recent.drain(0..drop);
             }
-            on_token(tok);
+            if !on_token(tok) {
+                break;
+            }
             if Some(tok) == req.eos {
                 break;
             }

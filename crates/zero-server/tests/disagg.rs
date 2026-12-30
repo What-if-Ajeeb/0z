@@ -153,8 +153,8 @@ fn http_router_dispatches_to_remote_prefill_and_decode_services() {
     assert_eq!(stats.completed, 3);
     assert_eq!(stats.failed, 1);
 
-    // SSE on the remote router backend (tokens are buffered by decode RPC and
-    // then streamed as events).
+    // SSE on the remote router backend, now token-level streamed from the
+    // decode worker over the `0ZDSTM`/`0ZDTKN` RPC.
     let sse_req = r#"{"prompt_ids":[1,2,3,4,5],"max_tokens":4,"eos":null,"stream":true}"#;
     let mut stream = TcpStream::connect(addr).unwrap();
     let request = format!(
@@ -172,6 +172,128 @@ fn http_router_dispatches_to_remote_prefill_and_decode_services() {
     assert_eq!(scheduler_stats.completed, 4);
     assert_eq!(scheduler_stats.tokens_generated, 20);
 
+    handle.shutdown();
+    pre_svc.shutdown();
+    dec_svc.shutdown();
+}
+
+#[test]
+fn router_pools_balance_replicas_and_stream_cancel() {
+    use zero_serve::{DecodeClient, DecodeRequest, PrefillClient};
+    let block_size = 4;
+    let model = || tiny_model(83);
+    let pre_a = spawn_prefill_service("127.0.0.1:0", model(), greedy(83), block_size).unwrap();
+    let pre_b = spawn_prefill_service("127.0.0.1:0", model(), greedy(83), block_size).unwrap();
+    let dec_a = spawn_decode_service("127.0.0.1:0", model(), greedy(83), block_size).unwrap();
+    let dec_b = spawn_decode_service("127.0.0.1:0", model(), greedy(83), block_size).unwrap();
+    let router = DisaggRouter::with_replicas(
+        vec![pre_a.addr(), pre_b.addr()],
+        vec![dec_a.addr(), dec_b.addr()],
+    )
+    .unwrap();
+    assert_eq!(router.prefill_replicas(), 2);
+    assert_eq!(router.decode_replicas(), 2);
+    assert!(DisaggRouter::with_replicas(vec![], vec![dec_a.addr()]).is_err());
+    assert!(DisaggRouter::with_replicas(vec![pre_a.addr()], vec![]).is_err());
+    assert_eq!(router.replica_loads(), (vec![0, 0], vec![0, 0]));
+
+    // Four sequential requests rotate across both prefill and decode pools.
+    for i in 0..4u32 {
+        let prompt = vec![1 + i, 2, 3, 4, 5];
+        let gen = router.generate(prompt.clone(), 6, None).unwrap();
+        let mut engine = Engine::new((*model()).clone(), greedy(83));
+        let expected = engine.generate(&prompt, 6, None, |_| {}).unwrap();
+        assert_eq!(gen.tokens, expected);
+    }
+    assert_eq!(pre_a.requests() + pre_b.requests(), 4);
+    assert!(pre_a.requests() >= 1 && pre_b.requests() >= 1, "prefill pool not balanced");
+    assert_eq!(dec_a.requests() + dec_b.requests(), 4);
+    assert!(dec_a.requests() >= 1 && dec_b.requests() >= 1, "decode pool not balanced");
+
+    // Streaming through the router yields the same tokens and can abort early.
+    let prompt = vec![5u32, 3, 8, 1, 9, 2];
+    let mut engine = Engine::new((*model()).clone(), greedy(83));
+    let expected = engine.generate(&prompt, 12, None, |_| {}).unwrap();
+    let mut seen = Vec::new();
+    let gen = router
+        .generate_stream(prompt.clone(), 12, None, |t| {
+            seen.push(t);
+            seen.len() < 4
+        })
+        .unwrap();
+    assert_eq!(seen.len(), 4);
+    assert_eq!(gen.tokens, expected[..4]);
+    assert_eq!(router.stats().canceled, 1);
+
+    // Early-canceled decode worker remains usable.
+    let (pr, blocks) = PrefillClient::new(pre_a.addr())
+        .prefill(99, &prompt)
+        .unwrap();
+    let req = DecodeRequest {
+        handle: pr.handle,
+        first_token: pr.first_token,
+        max_new: 6,
+        eos: None,
+        context_tail: pr.context_tail,
+    };
+    let res = DecodeClient::new(dec_a.addr()).decode(&req, &blocks).unwrap();
+    let mut engine = Engine::new((*model()).clone(), greedy(83));
+    let expected6 = engine.generate(&prompt, 6, None, |_| {}).unwrap();
+    assert_eq!(res.tokens, expected6);
+
+    pre_a.shutdown();
+    pre_b.shutdown();
+    dec_a.shutdown();
+    dec_b.shutdown();
+}
+
+#[test]
+fn http_remote_sse_disconnect_cancels_decode_worker() {
+    use std::time::{Duration, Instant};
+    let block_size = 4;
+    let pre_svc = spawn_prefill_service("127.0.0.1:0", tiny_model(87), greedy(87), block_size).unwrap();
+    let dec_svc = spawn_decode_service("127.0.0.1:0", tiny_model(87), greedy(87), block_size).unwrap();
+    let router = Arc::new(DisaggRouter::new(pre_svc.addr(), dec_svc.addr()));
+    let handle = Server::start_remote(
+        "127.0.0.1:0",
+        tiny_cfg(),
+        Arc::new(BpeVocab::base()),
+        Arc::clone(&router),
+        block_size,
+        ServerConfig::default(),
+    )
+    .unwrap();
+    let addr = handle.addr();
+    let req = r#"{"prompt_ids":[1,2,3],"max_tokens":500,"eos":null,"stream":true}"#;
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let request = format!(
+        "POST /v1/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
+        req.len(),
+        req
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut buf = [0u8; 256];
+    let mut seen = Vec::new();
+    while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = stream.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        seen.extend_from_slice(&buf[..n]);
+    }
+    assert!(seen.windows(4).any(|w| w == b"\r\n\r\n"), "no headers");
+    drop(stream);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = router.stats();
+        if s.canceled >= 1 {
+            assert_eq!(s.completed, 0);
+            assert!(s.tokens_generated < 500, "decode kept running: {s:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "remote stream not canceled: {s:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     handle.shutdown();
     pre_svc.shutdown();
     dec_svc.shutdown();

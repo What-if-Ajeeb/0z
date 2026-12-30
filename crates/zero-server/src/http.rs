@@ -185,17 +185,17 @@ impl Backend {
                 let router = Arc::clone(router);
                 thread::Builder::new()
                     .name("0z-remote-stream".into())
-                    .spawn(move || match router.generate(prompt, max_new, eos) {
-                        Ok(gen) => {
-                            for &tok in &gen.tokens {
-                                if tx.send(StreamEvent::Token(tok)).is_err() {
-                                    return;
-                                }
+                    .spawn(move || {
+                        let tx_tokens = tx.clone();
+                        match router.generate_stream(prompt, max_new, eos, |tok| {
+                            tx_tokens.send(StreamEvent::Token(tok)).is_ok()
+                        }) {
+                            Ok(gen) => {
+                                let _ = tx.send(StreamEvent::Done(gen));
                             }
-                            let _ = tx.send(StreamEvent::Done(gen));
-                        }
-                        Err(e) => {
-                            let _ = tx.send(StreamEvent::Error(e));
+                            Err(e) => {
+                                let _ = tx.send(StreamEvent::Error(e));
+                            }
                         }
                     })
                     .map_err(|e| format!("failed to spawn stream thread: {e}"))?;

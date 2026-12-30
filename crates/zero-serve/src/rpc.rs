@@ -9,6 +9,10 @@
 //! - **Decode service** (`0ZDREQ` -> `0ZDRSP`): accepts the handle, first
 //!   token, decoding parameters, prompt tail and encoded KV blocks, imports
 //!   them into its paged cache and returns generated token ids.
+//! - **Streaming decode** (`0ZDSTM` -> repeated `0ZDTKN` token frames followed
+//!   by one final `0ZDRSP`): same request payload as `0ZDREQ`, token-level
+//!   streaming over the same connection. If the client disconnects, the worker
+//!   stops generating via `DecodeWorker::decode_controlled`.
 //!
 //! The KV payload inside the RPC messages uses the exact `0ZKVBLK`/`0ZKVBAT`
 //! wire format from `zero-model`, so the same bytes can be relayed over
@@ -16,7 +20,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -35,6 +39,8 @@ const RPC_VERSION: u32 = 1;
 const PREQ_MAGIC: [u8; 8] = *b"0ZPREQ\0\0";
 const PRSP_MAGIC: [u8; 8] = *b"0ZPRSP\0\0";
 const DREQ_MAGIC: [u8; 8] = *b"0ZDREQ\0\0";
+const DSTM_MAGIC: [u8; 8] = *b"0ZDSTM\0\0";
+const DTKN_MAGIC: [u8; 8] = *b"0ZDTKN\0\0";
 const DRSP_MAGIC: [u8; 8] = *b"0ZDRSP\0\0";
 
 /// Transport that captures blocks sent by a `PrefillWorker` for RPC return.
@@ -350,9 +356,17 @@ fn parse_prefill_reply(bytes: &[u8]) -> Result<PrefillReply, TransportError> {
 // ---- decode RPC ----
 
 fn encode_decode_request(req: &DecodeRequest, blocks: &[KvBlock]) -> Vec<u8> {
+    encode_decode_request_with_magic(req, blocks, DREQ_MAGIC)
+}
+
+fn encode_decode_request_with_magic(
+    req: &DecodeRequest,
+    blocks: &[KvBlock],
+    magic: [u8; 8],
+) -> Vec<u8> {
     let payload = encode_kv_batch(blocks);
     let mut out = Vec::new();
-    out.extend_from_slice(&DREQ_MAGIC);
+    out.extend_from_slice(&magic);
     put_u32(&mut out, RPC_VERSION);
     put_handle(&mut out, &req.handle);
     put_u32(&mut out, req.first_token);
@@ -369,9 +383,21 @@ fn encode_decode_request(req: &DecodeRequest, blocks: &[KvBlock]) -> Vec<u8> {
     out
 }
 
-fn parse_decode_request(bytes: &[u8]) -> Result<(DecodeRequest, Vec<KvBlock>), TransportError> {
+fn parse_decode_request(
+    bytes: &[u8],
+) -> Result<(bool, DecodeRequest, Vec<KvBlock>), TransportError> {
+    if bytes.len() < 8 {
+        return Err(TransportError::Corrupt("short decode request".into()));
+    }
+    let (streaming, magic) = if bytes[0..8] == DSTM_MAGIC {
+        (true, DSTM_MAGIC)
+    } else if bytes[0..8] == DREQ_MAGIC {
+        (false, DREQ_MAGIC)
+    } else {
+        return Err(TransportError::Corrupt("bad decode RPC magic".into()));
+    };
     let mut r = Reader::new(bytes);
-    r.magic(&DREQ_MAGIC)?;
+    r.magic(&magic)?;
     r.version()?;
     let handle = r.handle()?;
     let first_token = r.u32()?;
@@ -390,9 +416,27 @@ fn parse_decode_request(bytes: &[u8]) -> Result<(DecodeRequest, Vec<KvBlock>), T
         .map_err(|e| TransportError::Corrupt(format!("KV batch decode failed: {e}")))?;
     validate_transfer(&handle, &blocks)?;
     Ok((
+        streaming,
         DecodeRequest { handle, first_token, max_new, eos, context_tail },
         blocks,
     ))
+}
+
+fn encode_token_frame(token: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&DTKN_MAGIC);
+    put_u32(&mut out, RPC_VERSION);
+    put_u32(&mut out, token);
+    out
+}
+
+fn parse_token_frame(bytes: &[u8]) -> Result<u32, TransportError> {
+    let mut r = Reader::new(bytes);
+    r.magic(&DTKN_MAGIC)?;
+    r.version()?;
+    let token = r.u32()?;
+    r.finish()?;
+    Ok(token)
 }
 
 fn encode_decode_ok(tokens: &[u32]) -> Vec<u8> {
@@ -437,11 +481,17 @@ fn parse_decode_reply(bytes: &[u8]) -> Result<Result<Vec<u32>, String>, Transpor
 pub struct ServiceHandle {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
+    requests: Arc<AtomicU64>,
 }
 
 impl ServiceHandle {
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Number of parsed RPC requests handled by this service so far.
+    pub fn requests(&self) -> u64 {
+        self.requests.load(Ordering::Relaxed)
     }
 
     pub fn shutdown(&self) {
@@ -491,6 +541,8 @@ pub fn spawn_prefill_service(
     )));
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
+    let requests = Arc::new(AtomicU64::new(0));
+    let requests_thread = Arc::clone(&requests);
     thread::Builder::new()
         .name("0z-prefill-svc".into())
         .spawn(move || {
@@ -498,6 +550,7 @@ pub fn spawn_prefill_service(
                 let response: Result<Vec<u8>, TransportError> = (|| {
                     let msg = recv_msg(&mut stream)?;
                     let (request_id, prompt) = parse_prefill_request(&msg)?;
+                    requests_thread.fetch_add(1, Ordering::Relaxed);
                     let mut w = worker.lock().unwrap();
                     let result = w
                         .prefill_and_handoff(request_id, &prompt)
@@ -520,7 +573,7 @@ pub fn spawn_prefill_service(
                 }
             });
         })?;
-    Ok(ServiceHandle { addr: local_addr, stop })
+    Ok(ServiceHandle { addr: local_addr, stop, requests })
 }
 
 /// Spawn a TCP decode worker service on `addr` (e.g. `127.0.0.1:0`).
@@ -544,27 +597,58 @@ pub fn spawn_decode_service(
     )));
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
+    let requests = Arc::new(AtomicU64::new(0));
+    let requests_thread = Arc::clone(&requests);
     thread::Builder::new()
         .name("0z-decode-svc".into())
         .spawn(move || {
             accept_loop(listener, stop_thread, move |mut stream| {
-                let response: Result<Vec<u8>, TransportError> = (|| {
+                let parsed = (|| {
                     let msg = recv_msg(&mut stream)?;
-                    let (req, blocks) = parse_decode_request(&msg)?;
+                    let (streaming, req, blocks) = parse_decode_request(&msg)?;
                     validate_transfer(&req.handle, &blocks)?;
-                    let mut w = worker.lock().unwrap();
-                    w.transport = OneShotTransport::new(req.handle.clone(), blocks);
-                    match w.decode(&req, |_| {}) {
-                        Ok(res) => Ok(encode_decode_ok(&res.tokens)),
-                        Err(e) => Ok(encode_decode_err(&e.to_string())),
-                    }
+                    Ok::<_, TransportError>((streaming, req, blocks))
                 })();
-                if let Ok(resp) = response {
+                let (streaming, req, blocks) = match parsed {
+                    Ok(v) => {
+                        requests_thread.fetch_add(1, Ordering::Relaxed);
+                        v
+                    }
+                    Err(_) => return,
+                };
+                let mut w = worker.lock().unwrap();
+                w.transport = OneShotTransport::new(req.handle.clone(), blocks);
+                if streaming {
+                    let mut alive = true;
+                    let result = w.decode_controlled(&req, |tok| {
+                        if !alive {
+                            return false;
+                        }
+                        if send_msg(&mut stream, &encode_token_frame(tok)).is_ok() {
+                            true
+                        } else {
+                            alive = false;
+                            false
+                        }
+                    });
+                    if !alive {
+                        return;
+                    }
+                    let resp = match result {
+                        Ok(res) => encode_decode_ok(&res.tokens),
+                        Err(e) => encode_decode_err(&e.to_string()),
+                    };
+                    let _ = send_msg(&mut stream, &resp);
+                } else {
+                    let resp = match w.decode(&req, |_| {}) {
+                        Ok(res) => encode_decode_ok(&res.tokens),
+                        Err(e) => encode_decode_err(&e.to_string()),
+                    };
                     let _ = send_msg(&mut stream, &resp);
                 }
             });
         })?;
-    Ok(ServiceHandle { addr: local_addr, stop })
+    Ok(ServiceHandle { addr: local_addr, stop, requests })
 }
 
 // ---- clients ----
@@ -655,6 +739,53 @@ impl DecodeClient {
                 tokens,
             }),
             Err(e) => Err(ServeError::Invalid(e)),
+        }
+    }
+
+    /// Streaming decode: invokes `on_token` for each token frame as the decode
+    /// worker produces it. Returning `false` from `on_token` stops the client
+    /// early: the connection is closed and `DecodeResult` contains tokens seen
+    /// so far. The worker's token send then fails and it aborts via
+    /// `DecodeWorker::decode_controlled` (best-effort cancellation).
+    pub fn decode_stream<F: FnMut(u32) -> bool>(
+        &self,
+        req: &DecodeRequest,
+        blocks: &[KvBlock],
+        mut on_token: F,
+    ) -> Result<DecodeResult, ServeError> {
+        validate_transfer(&req.handle, blocks)?;
+        let mut stream = TcpStream::connect(self.addr)
+            .map_err(|e| ServeError::Transport(TransportError::Io(e.to_string())))?;
+        set_timeouts(&stream);
+        let msg = encode_decode_request_with_magic(req, blocks, DSTM_MAGIC);
+        send_msg(&mut stream, &msg)?;
+        let mut seen = Vec::new();
+        loop {
+            let frame = recv_msg(&mut stream)?;
+            if frame.len() >= 8 && frame[0..8] == DRSP_MAGIC {
+                return match parse_decode_reply(&frame)? {
+                    Ok(tokens) => Ok(DecodeResult {
+                        request_id: req.handle.request_id,
+                        tokens,
+                    }),
+                    Err(e) => Err(ServeError::Invalid(e)),
+                };
+            }
+            if frame.len() >= 8 && frame[0..8] == DTKN_MAGIC {
+                let token = parse_token_frame(&frame)?;
+                seen.push(token);
+                if !on_token(token) {
+                    drop(stream);
+                    return Ok(DecodeResult {
+                        request_id: req.handle.request_id,
+                        tokens: seen,
+                    });
+                }
+                continue;
+            }
+            return Err(ServeError::Transport(TransportError::Corrupt(
+                "unexpected frame in decode stream".into(),
+            )));
         }
     }
 }

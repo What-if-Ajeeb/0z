@@ -15,7 +15,7 @@ const USAGE: &str = "\
 usage: 0z-server (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
                   [--addr HOST:PORT] [--seed N]
                   [--temperature F] [--top-k N] [--top-p F] [--repetition-penalty F]
-                  [--prefill-addr HOST:PORT --decode-addr HOST:PORT]
+                  [--prefill-addr HOST:PORT[,...] --decode-addr HOST:PORT[,...]]
                   [--block-size N] [--max-active N]
                   [--prefix-cache-entries N] [--prefix-cache-tokens N]
                   [--max-new-limit N] [--max-body-bytes N]";
@@ -110,13 +110,27 @@ fn run() -> Result<(), String> {
             Some(path) => BpeVocab::load(path).map_err(|e| format!("vocab load failed: {e}"))?,
             None => BpeVocab::base(),
         };
-        let prefill: std::net::SocketAddr = prefill_addr
-            .parse()
-            .map_err(|_| format!("invalid --prefill-addr: {prefill_addr}"))?;
-        let decode: std::net::SocketAddr = decode_addr
-            .parse()
-            .map_err(|_| format!("invalid --decode-addr: {decode_addr}"))?;
-        let router = Arc::new(DisaggRouter::new(prefill, decode));
+        fn parse_addrs(flag: &str, list: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+            let mut out = Vec::new();
+            for part in list.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                let addr: std::net::SocketAddr = part
+                    .parse()
+                    .map_err(|_| format!("invalid {flag}: {part}"))?;
+                out.push(addr);
+            }
+            if out.is_empty() {
+                return Err(format!("{flag} requires at least one HOST:PORT"));
+            }
+            Ok(out)
+        }
+        let prefill = parse_addrs("--prefill-addr", &prefill_addr)?;
+        let decode = parse_addrs("--decode-addr", &decode_addr)?;
+        let prefill_desc: Vec<String> = prefill.iter().map(|a| a.to_string()).collect();
+        let decode_desc: Vec<String> = decode.iter().map(|a| a.to_string()).collect();
+        let router = Arc::new(
+            DisaggRouter::with_replicas(prefill, decode)
+                .map_err(|e| format!("invalid worker addresses: {e}"))?,
+        );
         let block_size = sched.block_size;
         let handle = Server::start_remote(
             &addr,
@@ -128,10 +142,10 @@ fn run() -> Result<(), String> {
         )
         .map_err(|e| format!("failed to start server on {addr}: {e}"))?;
         println!(
-            "0z-server (disagg router) listening on http://{} -> prefill {} decode {} (block_size={block_size})",
+            "0z-server (disagg router) listening on http://{} -> prefill [{}] decode [{}] (block_size={block_size})",
             handle.addr(),
-            prefill,
-            decode
+            prefill_desc.join(", "),
+            decode_desc.join(", ")
         );
         loop {
             std::thread::park();

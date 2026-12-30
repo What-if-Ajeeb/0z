@@ -183,3 +183,70 @@ fn remote_errors_are_propagated() {
     dec_svc.shutdown();
     pre8_svc.shutdown();
 }
+
+#[test]
+fn remote_decode_stream_matches_and_stops_early() {
+    let pre_svc = spawn_prefill_service("127.0.0.1:0", tiny_model(73), greedy(73), 4).unwrap();
+    let dec_svc = spawn_decode_service("127.0.0.1:0", tiny_model(73), greedy(73), 4).unwrap();
+    let pre = PrefillClient::new(pre_svc.addr());
+    let dec = DecodeClient::new(dec_svc.addr());
+    let prompt = [5u32, 9, 11, 2, 7, 1, 4, 8, 3];
+
+    let mut engine = Engine::new((*tiny_model(73)).clone(), greedy(73));
+    let expected = engine.generate(&prompt, 15, None, |_| {}).unwrap();
+
+    let (pr, blocks) = pre.prefill(1, &prompt).unwrap();
+    let req = DecodeRequest {
+        handle: pr.handle,
+        first_token: pr.first_token,
+        max_new: 15,
+        eos: None,
+        context_tail: pr.context_tail,
+    };
+    let mut streamed = Vec::new();
+    let res = dec
+        .decode_stream(&req, &blocks, |t| {
+            streamed.push(t);
+            true
+        })
+        .unwrap();
+    assert_eq!(streamed, expected);
+    assert_eq!(res.tokens, expected);
+
+    // Early stop: callback returns false after 3 tokens -> worker stops and
+    // the final reply contains only those tokens.
+    let (pr, blocks) = pre.prefill(2, &prompt).unwrap();
+    let req = DecodeRequest {
+        handle: pr.handle,
+        first_token: pr.first_token,
+        max_new: 15,
+        eos: None,
+        context_tail: pr.context_tail,
+    };
+    let mut seen = Vec::new();
+    let res = dec
+        .decode_stream(&req, &blocks, |t| {
+            seen.push(t);
+            seen.len() < 3
+        })
+        .unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(res.tokens, seen);
+    assert_eq!(res.tokens, expected[..3]);
+
+    // Worker remains usable after early stop.
+    let (pr, blocks) = pre.prefill(3, &prompt).unwrap();
+    let req = DecodeRequest {
+        handle: pr.handle,
+        first_token: pr.first_token,
+        max_new: 15,
+        eos: None,
+        context_tail: pr.context_tail,
+    };
+    let res = dec.decode(&req, &blocks).unwrap();
+    assert_eq!(res.tokens, expected);
+    assert_eq!(pre_svc.requests(), 3);
+    assert_eq!(dec_svc.requests(), 3);
+    pre_svc.shutdown();
+    dec_svc.shutdown();
+}
