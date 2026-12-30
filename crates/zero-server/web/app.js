@@ -23,10 +23,19 @@
   }
 
   // Model replies may start with the chat role label it was trained on
-  // (e.g. " assistant: ..."), sometimes after a stray leading "?". Hide
-  // that formatting artifact in the UI.
+  // (e.g. " assistant: ..."), sometimes with stray leading junk like "?" or
+  // "s " before it. Hide that formatting artifact in the UI.
   function displayContent(text) {
-    return String(text || "").replace(/^[\s?!.,]*assistant:\s*/i, "");
+    return String(text || "")
+      .replace(/^(?:[^:\n]{0,12}\bassistant:\s*)+/i, "")
+      .replace(/^\s+/, "");
+  }
+
+  function visibleReply(msg) {
+    const shown = displayContent(msg.content);
+    if (shown) return shown;
+    if (msg.streaming) return "";
+    return "(empty response — demo model returned no visible text)";
   }
 
   function fmtMs(v) {
@@ -420,7 +429,7 @@
       );
       const role = el("div", "msg-role", msg.role === "user" ? "You" : "0z");
       const bubble = el("div", "msg-bubble");
-      bubble.textContent = msg.role === "assistant" ? displayContent(msg.content) : msg.content;
+      bubble.textContent = msg.role === "assistant" ? visibleReply(msg) : msg.content;
       if (msg.streaming) bubble.classList.add("streaming-cursor");
       wrap.appendChild(role);
       wrap.appendChild(bubble);
@@ -585,7 +594,7 @@
         if (choice && choice.delta && typeof choice.delta.content === "string" && choice.delta.content) {
           assistant.content += choice.delta.content;
           if (streamBubble) {
-            streamBubble.textContent = displayContent(assistant.content);
+            streamBubble.textContent = visibleReply(assistant);
             scrollMessages();
           }
         }
