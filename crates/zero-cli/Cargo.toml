@@ -14,3 +14,4 @@ zero-core = { workspace = true }
 zero-tokenizer = { workspace = true }
 zero-model = { workspace = true }
 zero-infer = { workspace = true }
+zero-train = { workspace = true }

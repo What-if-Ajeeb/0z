@@ -1,8 +1,12 @@
-//! Training for 0z: autograd, losses (CE, load-balance, router z-loss, deep supervision), AdamW, data loader, checkpoints.
-//!
-//! Status: stub (filled in the next roadmap phase).
+//! Training for 0z on CPU (P2): tape autograd, losses, AdamW, gradient check.
 
-/// Returns the roadmap phase that implements this crate.
-pub fn phase() -> &'static str {
-    "TBD"
-}
+pub mod autograd;
+pub mod data;
+pub mod graph;
+pub mod optim;
+pub mod trainer;
+
+pub use data::TokenData;
+pub use graph::{flatten_weights, write_flat, FlatParam, TrainGraph};
+pub use optim::{AdamW, AdamWConfig};
+pub use trainer::{StepStats, Trainer};

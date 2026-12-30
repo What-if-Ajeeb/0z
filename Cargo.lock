@@ -11,6 +11,7 @@ dependencies = [
  "zero-infer",
  "zero-model",
  "zero-tokenizer",
+ "zero-train",
 ]
 
 [[package]]
@@ -66,3 +67,9 @@ version = "0.0.1"
 [[package]]
 name = "zero-train"
 version = "0.0.1"
+dependencies = [
+ "zero-core",
+ "zero-cpu",
+ "zero-format",
+ "zero-model",
+]

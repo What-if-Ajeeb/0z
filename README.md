@@ -46,8 +46,10 @@ crates/
 - **P0** (done): workspace scaffold, `.0z` format, BPE tokenizer, core primitives
 - **P1** (done, reference fp32): CPU kernels, looped MoE forward, KV cache, sampling,
   CLI `tokenize` / `generate` / `chat` / `convert` (random tiny model for smoke tests)
-- P2: CPU autograd + AdamW + gradient check
-- P3: CUDA backend, bf16, deep supervision, multi-GPU
+- **P2** (done, reference fp32 CPU): tape autograd for the full looped MoE graph,
+  CE + load-balance + router z-loss + deep supervision per loop, AdamW with grad
+  clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config
+- P3: CUDA backend, bf16, gradient checkpointing, multi-GPU
 - P4: 1.5B pretrain (~30B tokens, 8×A100/H100)
 - P5: Q4/int8 quantization + NEON (Termux / Android)
 - P6: Vulkan GPU inference (optional), HTTP server
@@ -76,6 +78,12 @@ $BIN tokenize --train 280 --save /tmp/tiny.0ztok "আমি 0z, একটি স
 $BIN generate --random --prompt "hello 0z" --max-new 8 --temperature 0
 $BIN generate --model /tmp/tiny.0z --vocab /tmp/tiny.0ztok --prompt "hello" --max-new 5
 $BIN chat --random --max-new 16
+
+# CPU reference training (P2): synthetic pattern or .0zdata shard
+$BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
+           --lr 0.003 --save /tmp/tiny-trained.0z
+$BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
+           --steps 20 --seq-len 8 --save /tmp/tiny-trained.0z
 ```
 
 ## License

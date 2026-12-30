@@ -15,7 +15,7 @@ COMMANDS:
     generate            raw completion (--random or --model)
     tokenize            BPE tokenize text (--train / --vocab)
     convert             create a .0z file from random weights
-    train               launch training (P2/P3)
+    train               CPU training loop (--config, --data/--steps, --save)
     help                show this help
 
 Run `0z <command> --help` (or with bad args) for command usage.

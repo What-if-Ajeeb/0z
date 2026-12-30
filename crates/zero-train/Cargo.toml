@@ -5,3 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+zero-core = { workspace = true }
+zero-cpu = { workspace = true }
+zero-model = { workspace = true }
+zero-format = { workspace = true }
