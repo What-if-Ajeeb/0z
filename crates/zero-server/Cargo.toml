@@ -8,6 +8,10 @@ license.workspace = true
 name = "0z-server"
 path = "src/main.rs"
 
+[[bin]]
+name = "0z-harness"
+path = "src/bin/harness.rs"
+
 [dependencies]
 zero-core = { workspace = true }
 zero-format = { workspace = true }

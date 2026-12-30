@@ -61,6 +61,21 @@ in-repo).
   `--prefill-addr A[,B...] --decode-addr C[,D...] --config FILE` it runs as a
   disaggregated router talking to pools of `0z-prefill` / `0z-decode` worker
   services.
+- **`0z-harness` binary** (`src/bin/harness.rs`) — pure-std simulated-user
+  harness for the HTTP API. Spawns `--users N` concurrent users; each runs
+  `/health`, `/v1/models`, `/v1/tokenize`+`/v1/detokenize` round-trip,
+  `/v1/chat/completions`, then `--requests N` completions alternating
+  non-streaming (`prompt` string) and SSE streaming (`prompt_ids`). Validates
+  status codes, JSON shapes, token counts, usage accounting, chunked SSE
+  framing, first-token latency, `[DONE]` and `finish_reason`. Global preflight
+  checks 404 and 400 error paths. Reports latency p50/p95/max, throughput,
+  failures, sample generations; `--json` emits a `0z.harness.v1` report. Exit
+  code 0 only if all checks pass.
+  ```sh
+  0z-harness --base http://127.0.0.1:8080 --users 4 --requests 4 \
+             --prompt "0z is a" --max-tokens 12
+  0z-harness --base http://127.0.0.1:8080 --users 8 --json
+  ```
 
 ## Tests
 
@@ -75,6 +90,9 @@ in-repo).
   stream receiver cancels and counts; SSE completions/chat chunk framing,
   concatenated text parity, `[DONE]`, bad `stream` type; HTTP client disconnect
   cancels the active sequence; remote-router SSE path.
+- Harness: unit tests for base URL parsing, chunked decoder and latency
+  percentiles; integration test runs the `0z-harness` binary against a local
+  server with 2 users and checks the JSON report counts (`0z.harness.v1`).
 
 ## Limitations / next
 
