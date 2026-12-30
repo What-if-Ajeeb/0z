@@ -22,6 +22,13 @@
     return String(text || "").trim().split(/\s+/).join(" ");
   }
 
+  // Model replies may start with the chat role label it was trained on
+  // (e.g. " assistant: ..."), sometimes after a stray leading "?". Hide
+  // that formatting artifact in the UI.
+  function displayContent(text) {
+    return String(text || "").replace(/^[\s?!.,]*assistant:\s*/i, "");
+  }
+
   function fmtMs(v) {
     if (!Number.isFinite(v)) return "—";
     return v >= 100 ? v.toFixed(0) : v.toFixed(1);
@@ -413,7 +420,7 @@
       );
       const role = el("div", "msg-role", msg.role === "user" ? "You" : "0z");
       const bubble = el("div", "msg-bubble");
-      bubble.textContent = msg.content;
+      bubble.textContent = msg.role === "assistant" ? displayContent(msg.content) : msg.content;
       if (msg.streaming) bubble.classList.add("streaming-cursor");
       wrap.appendChild(role);
       wrap.appendChild(bubble);
@@ -423,7 +430,7 @@
         const copyBtn = el("button", "msg-action", "Copy");
         copyBtn.type = "button";
         copyBtn.addEventListener("click", async () => {
-          const ok = await copyText(msg.content);
+          const ok = await copyText(displayContent(msg.content));
           copyBtn.textContent = ok ? "Copied ✓" : "Copy failed";
           setTimeout(() => {
             copyBtn.textContent = "Copy";
@@ -562,7 +569,7 @@
         if (choice && choice.delta && typeof choice.delta.content === "string" && choice.delta.content) {
           assistant.content += choice.delta.content;
           if (streamBubble) {
-            streamBubble.textContent = assistant.content;
+            streamBubble.textContent = displayContent(assistant.content);
             scrollMessages();
           }
         }
