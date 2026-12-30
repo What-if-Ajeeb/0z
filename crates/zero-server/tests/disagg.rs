@@ -153,6 +153,25 @@ fn http_router_dispatches_to_remote_prefill_and_decode_services() {
     assert_eq!(stats.completed, 3);
     assert_eq!(stats.failed, 1);
 
+    // SSE on the remote router backend (tokens are buffered by decode RPC and
+    // then streamed as events).
+    let sse_req = r#"{"prompt_ids":[1,2,3,4,5],"max_tokens":4,"eos":null,"stream":true}"#;
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let request = format!(
+        "POST /v1/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
+        sse_req.len(),
+        sse_req
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    assert!(raw.contains("text/event-stream"), "{raw}");
+    assert!(raw.contains("data: [DONE]"), "{raw}");
+    assert!(raw.contains("transfer-encoding: chunked") || raw.contains("Transfer-Encoding: chunked"));
+    let scheduler_stats = router.stats();
+    assert_eq!(scheduler_stats.completed, 4);
+    assert_eq!(scheduler_stats.tokens_generated, 20);
+
     handle.shutdown();
     pre_svc.shutdown();
     dec_svc.shutdown();

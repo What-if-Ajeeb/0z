@@ -60,7 +60,9 @@ crates/
   `0ZKVTX` transport; TCP RPC prefill/decode worker services + clients
   (`0z-prefill`, `0z-decode`); `zero-server` HTTP API + continuous-batching
   scheduler + block prefix cache (`0z-server`, see `docs/server.md`), including
-  remote disaggregated router mode (`--prefill-addr`, `--decode-addr`)
+  remote disaggregated router mode (`--prefill-addr`, `--decode-addr`);
+  SSE token streaming (`stream: true`) with incremental UTF-8 decoding and
+  client-disconnect cancellation
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),

@@ -11,5 +11,5 @@ pub use disagg::DisaggRouter;
 pub use http::{HttpRequest, HttpResponse, Server, ServerConfig, ServerHandle};
 pub use prefix::PrefixCache;
 pub use scheduler::{
-    Generation, SchedulerConfig, SchedulerHandle, SchedulerStats,
+    Generation, SchedulerConfig, SchedulerHandle, SchedulerStats, StreamEvent,
 };

@@ -40,6 +40,7 @@ pub struct SchedulerStats {
     pub admitted: u64,
     pub completed: u64,
     pub failed: u64,
+    pub canceled: u64,
     pub tokens_generated: u64,
     pub prefix_lookups: u64,
     pub prefix_hits: u64,
@@ -52,11 +53,22 @@ pub struct Generation {
     pub prefix_cache_hit_tokens: usize,
 }
 
+/// Incremental events emitted by a streaming scheduler request.
+#[derive(Debug, Clone)]
+pub enum StreamEvent {
+    /// One newly sampled token.
+    Token(u32),
+    /// Request finished; carries the full generation record.
+    Done(Generation),
+    /// Request was rejected or failed.
+    Error(String),
+}
+
 struct Job {
     prompt: Vec<u32>,
     max_new: usize,
     eos: Option<u32>,
-    reply: mpsc::Sender<Result<Generation, String>>,
+    events: mpsc::Sender<StreamEvent>,
 }
 
 /// Cloneable handle used by HTTP connection threads to submit requests.
@@ -67,18 +79,56 @@ pub struct SchedulerHandle {
 }
 
 impl SchedulerHandle {
-    /// Submit one generation request and block until the scheduler replies.
+    /// Submit a generation request and return the stream-event receiver.
+    /// Dropping the receiver cancels the request at the next token tick.
+    pub fn submit(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+    ) -> Result<mpsc::Receiver<StreamEvent>, String> {
+        let (etx, erx) = mpsc::channel();
+        self.tx
+            .send(Job { prompt, max_new, eos, events: etx })
+            .map_err(|_| "scheduler is not running".to_string())?;
+        Ok(erx)
+    }
+
+    /// Submit one generation request and block until the scheduler finishes.
     pub fn generate(
         &self,
         prompt: Vec<u32>,
         max_new: usize,
         eos: Option<u32>,
     ) -> Result<Generation, String> {
-        let (rtx, rrx) = mpsc::channel();
-        self.tx
-            .send(Job { prompt, max_new, eos, reply: rtx })
-            .map_err(|_| "scheduler is not running".to_string())?;
-        rrx.recv().map_err(|_| "scheduler dropped the request".to_string())?
+        let rx = self.submit(prompt, max_new, eos)?;
+        loop {
+            match rx.recv() {
+                Ok(StreamEvent::Token(_)) => continue,
+                Ok(StreamEvent::Done(gen)) => return Ok(gen),
+                Ok(StreamEvent::Error(e)) => return Err(e),
+                Err(_) => return Err("scheduler dropped the request".to_string()),
+            }
+        }
+    }
+
+    /// Submit one streaming request; `on_token` is called per sampled token.
+    pub fn generate_stream<F: FnMut(u32)>(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+        mut on_token: F,
+    ) -> Result<Generation, String> {
+        let rx = self.submit(prompt, max_new, eos)?;
+        loop {
+            match rx.recv() {
+                Ok(StreamEvent::Token(tok)) => on_token(tok),
+                Ok(StreamEvent::Done(gen)) => return Ok(gen),
+                Ok(StreamEvent::Error(e)) => return Err(e),
+                Err(_) => return Err("scheduler dropped the request".to_string()),
+            }
+        }
     }
 
     pub fn stats(&self) -> SchedulerStats {
@@ -88,7 +138,7 @@ impl SchedulerHandle {
 
 struct Active {
     engine: Engine<PagedKvCache>,
-    reply: mpsc::Sender<Result<Generation, String>>,
+    events: mpsc::Sender<StreamEvent>,
     logits: Vec<f32>,
     recent: Vec<u32>,
     out: Vec<u32>,
@@ -98,11 +148,11 @@ struct Active {
 }
 
 impl Active {
-    fn finish(&self) -> Result<Generation, String> {
-        Ok(Generation {
+    fn finish(&self) -> Generation {
+        Generation {
             tokens: self.out.clone(),
             prefix_cache_hit_tokens: self.prefix_cache_hit_tokens,
-        })
+        }
     }
 }
 
@@ -156,7 +206,7 @@ fn admit(
         bump(stats, |s| s.admitted += 1);
         return Ok(Active {
             engine: Engine::from_shared_model_paged(Arc::clone(model), sampler.clone(), cfg.block_size),
-            reply: job.reply,
+            events: job.events,
             logits: Vec::new(),
             recent: Vec::new(),
             out: Vec::new(),
@@ -218,7 +268,7 @@ fn admit(
     bump(stats, |s| s.admitted += 1);
     Ok(Active {
         engine,
-        reply: job.reply,
+        events: job.events,
         logits,
         recent,
         out: Vec::with_capacity(job.max_new),
@@ -228,14 +278,19 @@ fn admit(
     })
 }
 
-/// Run one decode tick for a sequence. Returns `Ok(true)` to keep it active,
-/// `Ok(false)` when finished; replies are sent by the caller on completion.
-fn step(active: &mut Active, stats: &Arc<Mutex<SchedulerStats>>) -> Result<bool, String> {
+enum Tick {
+    Continue,
+    Done,
+    Canceled,
+}
+
+/// Run one decode tick for a sequence.
+fn step(active: &mut Active, stats: &Arc<Mutex<SchedulerStats>>) -> Result<Tick, String> {
     if active.max_new == 0 || active.out.len() >= active.max_new {
-        return Ok(false);
+        return Ok(Tick::Done);
     }
     if active.engine.cache.cached_len() >= active.engine.cache.max_seq() {
-        return Ok(false);
+        return Ok(Tick::Done);
     }
     let tok = active.engine.sample_next(&active.logits, &active.recent);
     active.out.push(tok);
@@ -245,16 +300,40 @@ fn step(active: &mut Active, stats: &Arc<Mutex<SchedulerStats>>) -> Result<bool,
         let drop = active.recent.len() - 128;
         active.recent.drain(0..drop);
     }
+    // Stream the token; if the receiver is gone, the client disconnected and
+    // the sequence is canceled immediately.
+    if active.events.send(StreamEvent::Token(tok)).is_err() {
+        return Ok(Tick::Canceled);
+    }
     if active.out.len() >= active.max_new || Some(tok) == active.eos {
-        return Ok(false);
+        return Ok(Tick::Done);
     }
     // Mirror Engine::generate: advance the model with the sampled token for
     // the next token's logits (only needed when more tokens may follow).
     if active.engine.cache.cached_len() >= active.engine.cache.max_seq() {
-        return Ok(false);
+        return Ok(Tick::Done);
     }
     active.logits = active.engine.step(tok).map_err(|e| e.to_string())?;
-    Ok(true)
+    Ok(Tick::Continue)
+}
+
+fn handle_job(
+    job: Job,
+    model: &Arc<Model>,
+    sampler: &SamplerConfig,
+    cfg: &SchedulerConfig,
+    cache: &mut PrefixCache,
+    stats: &Arc<Mutex<SchedulerStats>>,
+    active: &mut Vec<Active>,
+) {
+    let events = job.events.clone();
+    match admit(job, model, sampler, cfg, cache, stats) {
+        Ok(seq) => active.push(seq),
+        Err(e) => {
+            bump(stats, |s| s.failed += 1);
+            let _ = events.send(StreamEvent::Error(e));
+        }
+    }
 }
 
 fn scheduler_loop(
@@ -272,16 +351,7 @@ fn scheduler_loop(
         // Admit queued work up to the concurrency limit.
         while active.len() < cfg.max_active && !disconnected {
             match rx.try_recv() {
-                Ok(job) => {
-                    let reply = job.reply.clone();
-                    match admit(job, &model, &sampler, &cfg, &mut cache, &stats) {
-                        Ok(seq) => active.push(seq),
-                        Err(e) => {
-                            bump(&stats, |s| s.failed += 1);
-                            let _ = reply.send(Err(e));
-                        }
-                    }
-                }
+                Ok(job) => handle_job(job, &model, &sampler, &cfg, &mut cache, &stats, &mut active),
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     disconnected = true;
@@ -296,16 +366,7 @@ fn scheduler_loop(
             }
             // Block until a request arrives instead of busy-spinning.
             match rx.recv() {
-                Ok(job) => {
-                    let reply = job.reply.clone();
-                    match admit(job, &model, &sampler, &cfg, &mut cache, &stats) {
-                        Ok(seq) => active.push(seq),
-                        Err(e) => {
-                            bump(&stats, |s| s.failed += 1);
-                            let _ = reply.send(Err(e));
-                        }
-                    }
-                }
+                Ok(job) => handle_job(job, &model, &sampler, &cfg, &mut cache, &stats, &mut active),
                 Err(_) => break,
             }
             continue;
@@ -316,15 +377,21 @@ fn scheduler_loop(
         let mut next = Vec::with_capacity(active.len());
         for mut seq in active.drain(..) {
             match step(&mut seq, &stats) {
-                Ok(true) => next.push(seq),
-                Ok(false) => {
+                Ok(Tick::Continue) => next.push(seq),
+                Ok(Tick::Done) => {
                     let result = seq.finish();
-                    bump(&stats, |s| s.completed += 1);
-                    let _ = seq.reply.send(result);
+                    if seq.events.send(StreamEvent::Done(result)).is_ok() {
+                        bump(&stats, |s| s.completed += 1);
+                    } else {
+                        bump(&stats, |s| s.canceled += 1);
+                    }
+                }
+                Ok(Tick::Canceled) => {
+                    bump(&stats, |s| s.canceled += 1);
                 }
                 Err(e) => {
                     bump(&stats, |s| s.failed += 1);
-                    let _ = seq.reply.send(Err(e));
+                    let _ = seq.events.send(StreamEvent::Error(e));
                 }
             }
         }
@@ -332,6 +399,6 @@ fn scheduler_loop(
     }
     // Wake any callers that are still waiting for a reply.
     for seq in active.drain(..) {
-        let _ = seq.reply.send(Err("scheduler shut down".into()));
+        let _ = seq.events.send(StreamEvent::Error("scheduler shut down".into()));
     }
 }

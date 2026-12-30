@@ -80,5 +80,9 @@ run. Three-process smoke test verified with the tiny config.
   transport pooling, no prefix cache integration, and no retry/timeout
   recovery beyond socket timeouts; it is single prefill service + single
   decode service (no load balancing across replicas yet).
+- HTTP `stream: true` over the remote router buffers the decode RPC result and
+  then emits SSE events; token-level streaming from the decode worker is not
+  yet in the RPC protocol. Client disconnect still cancels the HTTP thread's
+  emission, though the decode RPC itself is not cancellable mid-flight.
 - No prefix-cache sharing between requests yet in the worker/router path;
   the local `zero-server` scheduler has an in-process block prefix cache.

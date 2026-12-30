@@ -9,13 +9,15 @@
 //! - `POST /v1/completions`    -> `prompt` (string) or `prompt_ids` ([u32])
 //! - `POST /v1/chat/completions` -> OpenAI-style `messages` (naive concat)
 //!
-//! One request per connection (`Connection: close`); `Content-Length` framing
-//! only (chunked transfer-encoding is rejected).
+//! One request per connection (`Connection: close`); `Content-Length` request
+//! framing only (chunked request bodies are rejected). Responses use
+//! `Content-Length`, except `"stream": true` completions which return
+//! `text/event-stream` with chunked transfer encoding (SSE).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
@@ -23,11 +25,11 @@ use zero_core::ModelConfig;
 use zero_econ::json::{parse_json, JsonValue};
 use zero_infer::SamplerConfig;
 use zero_model::Model;
-use zero_tokenizer::{decode, encode, BpeVocab, EOS_ID};
+use zero_tokenizer::{decode, encode, BpeVocab, BOS_ID, EOS_ID, UNK_ID};
 
 use crate::disagg::DisaggRouter;
 use crate::scheduler::{
-    spawn_scheduler, Generation, SchedulerConfig, SchedulerHandle, SchedulerStats,
+    spawn_scheduler, Generation, SchedulerConfig, SchedulerHandle, SchedulerStats, StreamEvent,
 };
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -62,11 +64,20 @@ impl HttpRequest {
     }
 }
 
-#[derive(Debug, Clone)]
+/// State for a Server-Sent Events completion stream.
+pub struct SseStream {
+    chat: bool,
+    prompt_tokens: usize,
+    max_tokens: usize,
+    eos: Option<u32>,
+    rx: mpsc::Receiver<StreamEvent>,
+}
+
 pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    stream: Option<SseStream>,
 }
 
 impl HttpResponse {
@@ -75,6 +86,19 @@ impl HttpResponse {
             status,
             headers: vec![("Content-Type".into(), content_type.into())],
             body,
+            stream: None,
+        }
+    }
+
+    fn sse(stream: SseStream) -> Self {
+        HttpResponse {
+            status: 200,
+            headers: vec![
+                ("Content-Type".into(), "text/event-stream; charset=utf-8".into()),
+                ("Cache-Control".into(), "no-cache".into()),
+            ],
+            body: Vec::new(),
+            stream: Some(stream),
         }
     }
 
@@ -145,6 +169,38 @@ impl Backend {
         match self {
             Backend::Local(scheduler) => scheduler.generate(prompt, max_new, eos),
             Backend::Remote(router) => router.generate(prompt, max_new, eos),
+        }
+    }
+
+    fn stream(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+    ) -> Result<mpsc::Receiver<StreamEvent>, String> {
+        match self {
+            Backend::Local(scheduler) => scheduler.submit(prompt, max_new, eos),
+            Backend::Remote(router) => {
+                let (tx, rx) = mpsc::channel();
+                let router = Arc::clone(router);
+                thread::Builder::new()
+                    .name("0z-remote-stream".into())
+                    .spawn(move || match router.generate(prompt, max_new, eos) {
+                        Ok(gen) => {
+                            for &tok in &gen.tokens {
+                                if tx.send(StreamEvent::Token(tok)).is_err() {
+                                    return;
+                                }
+                            }
+                            let _ = tx.send(StreamEvent::Done(gen));
+                        }
+                        Err(e) => {
+                            let _ = tx.send(StreamEvent::Error(e));
+                        }
+                    })
+                    .map_err(|e| format!("failed to spawn stream thread: {e}"))?;
+                Ok(rx)
+            }
         }
     }
 
@@ -317,7 +373,11 @@ fn handle_connection(stream: TcpStream, state: Arc<AppState>) {
         Ok(req) => route(req, &state),
         Err(resp) => resp,
     };
-    let _ = response.write_to(&mut writer);
+    if let Some(stream) = response.stream {
+        let _ = write_sse(&mut writer, stream, &state.vocab);
+    } else {
+        let _ = response.write_to(&mut writer);
+    }
 }
 
 fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpRequest, HttpResponse> {
@@ -492,6 +552,7 @@ fn stats_response(stats: &SchedulerStats) -> HttpResponse {
             ("admitted".into(), JsonValue::Number(stats.admitted as f64)),
             ("completed".into(), JsonValue::Number(stats.completed as f64)),
             ("failed".into(), JsonValue::Number(stats.failed as f64)),
+            ("canceled".into(), JsonValue::Number(stats.canceled as f64)),
             ("tokens_generated".into(), JsonValue::Number(stats.tokens_generated as f64)),
             ("prefix_lookups".into(), JsonValue::Number(stats.prefix_lookups as f64)),
             ("prefix_hits".into(), JsonValue::Number(stats.prefix_hits as f64)),
@@ -545,10 +606,30 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             _ => return HttpResponse::error(400, "`eos` must be a token id"),
         },
     };
+    let stream = match v.get("stream") {
+        None | Some(JsonValue::Null) => false,
+        Some(x) => match x.as_bool() {
+            Some(b) => b,
+            None => return HttpResponse::error(400, "`stream` must be a boolean"),
+        },
+    };
     let cfg = &state.cfg;
     let prompt_tokens = prompt.len();
     if let Some(&bad) = prompt.iter().find(|&&t| t >= cfg.vocab_size) {
         return HttpResponse::error(400, &format!("prompt token {bad} >= vocab_size {}", cfg.vocab_size));
+    }
+    if stream {
+        let rx = match state.backend.stream(prompt, max_tokens, eos) {
+            Ok(rx) => rx,
+            Err(e) => return HttpResponse::error(500, &e),
+        };
+        return HttpResponse::sse(SseStream {
+            chat,
+            prompt_tokens,
+            max_tokens,
+            eos,
+            rx,
+        });
     }
     let gen = match state.backend.generate(prompt, max_tokens, eos) {
         Ok(g) => g,
@@ -617,4 +698,256 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         ])
     };
     HttpResponse::json(200, &body)
+}
+
+
+/// Best-effort incremental UTF-8 decoder over token byte pieces. Holds back
+/// incomplete multi-byte sequences (e.g. Bangla/Devanagari bytes split across
+/// tokens) until the remaining bytes arrive.
+struct IncrementalText {
+    pending: Vec<u8>,
+}
+
+impl IncrementalText {
+    fn new() -> Self {
+        IncrementalText { pending: Vec::new() }
+    }
+
+    fn push(&mut self, token: u32, vocab: &BpeVocab) -> String {
+        if token == BOS_ID || token == EOS_ID || token == UNK_ID {
+            return String::new();
+        }
+        match vocab.token_bytes(token) {
+            Some(bytes) => self.pending.extend_from_slice(bytes),
+            None => return "\u{FFFD}".to_string(),
+        }
+        let mut out = String::new();
+        loop {
+            match std::str::from_utf8(&self.pending) {
+                Ok(text) => {
+                    out.push_str(text);
+                    self.pending.clear();
+                    break;
+                }
+                Err(err) => {
+                    let valid = err.valid_up_to();
+                    if valid > 0 {
+                        out.push_str(
+                            std::str::from_utf8(&self.pending[..valid]).expect("valid utf8 prefix"),
+                        );
+                        self.pending.drain(..valid);
+                        continue;
+                    }
+                    match err.error_len() {
+                        Some(_) => {
+                            out.push('\u{FFFD}');
+                            self.pending.drain(..1);
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn finish(&mut self) -> String {
+        if self.pending.is_empty() {
+            return String::new();
+        }
+        let text = String::from_utf8_lossy(&self.pending).into_owned();
+        self.pending.clear();
+        text
+    }
+}
+
+fn json_compact(v: &JsonValue) -> String {
+    let mut out = String::new();
+    fn write(v: &JsonValue, out: &mut String) {
+        match v {
+            JsonValue::Null => out.push_str("null"),
+            JsonValue::Bool(true) => out.push_str("true"),
+            JsonValue::Bool(false) => out.push_str("false"),
+            JsonValue::Number(n) => {
+                if !n.is_finite() {
+                    out.push_str("null");
+                } else if *n == n.trunc() && n.abs() < 1e15 {
+                    out.push_str(&format!("{}", *n as i64));
+                } else {
+                    out.push_str(&format!("{n}"));
+                }
+            }
+            JsonValue::String(s) => out.push_str(&JsonValue::String(s.clone()).to_json_string()),
+            JsonValue::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(item, out);
+                }
+                out.push(']');
+            }
+            JsonValue::Object(fields) => {
+                out.push('{');
+                for (i, (k, val)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&JsonValue::String(k.clone()).to_json_string());
+                    out.push(':');
+                    write(val, out);
+                }
+                out.push('}');
+            }
+        }
+    }
+    write(v, &mut out);
+    out
+}
+
+fn sse_chunk<W: Write>(w: &mut W, data: &str) -> std::io::Result<()> {
+    let payload = format!("data: {data}\n\n");
+    write!(w, "{:x}\r\n", payload.len())?;
+    w.write_all(payload.as_bytes())?;
+    w.write_all(b"\r\n")?;
+    w.flush()
+}
+
+fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::io::Result<()> {
+    write!(
+        w,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+    )?;
+    w.flush()?;
+    let chat = stream.chat;
+    let prompt_tokens = stream.prompt_tokens;
+    let max_tokens = stream.max_tokens;
+    let eos = stream.eos;
+    let mut decoder = IncrementalText::new();
+    let mut count = 0usize;
+
+    let make_chunk = |text: &str, token: Option<u32>, finish: Option<&str>| -> JsonValue {
+        let choice = if let Some(reason) = finish {
+            if chat {
+                JsonValue::Object(vec![
+                    ("index".into(), JsonValue::Number(0.0)),
+                    ("delta".into(), JsonValue::Object(vec![])),
+                    ("finish_reason".into(), JsonValue::String(reason.into())),
+                ])
+            } else {
+                JsonValue::Object(vec![
+                    ("index".into(), JsonValue::Number(0.0)),
+                    ("text".into(), JsonValue::String(String::new())),
+                    ("token_ids".into(), JsonValue::Array(vec![])),
+                    ("finish_reason".into(), JsonValue::String(reason.into())),
+                ])
+            }
+        } else if chat {
+            JsonValue::Object(vec![
+                ("index".into(), JsonValue::Number(0.0)),
+                (
+                    "delta".into(),
+                    JsonValue::Object(vec![(
+                        "content".into(),
+                        JsonValue::String(text.to_string()),
+                    )]),
+                ),
+                ("finish_reason".into(), JsonValue::Null),
+            ])
+        } else {
+            JsonValue::Object(vec![
+                ("index".into(), JsonValue::Number(0.0)),
+                ("text".into(), JsonValue::String(text.to_string())),
+                (
+                    "token_ids".into(),
+                    JsonValue::Array(
+                        token
+                            .into_iter()
+                            .map(|t| JsonValue::Number(t as f64))
+                            .collect(),
+                    ),
+                ),
+                ("finish_reason".into(), JsonValue::Null),
+            ])
+        };
+        JsonValue::Object(vec![
+            ("id".into(), JsonValue::String("cmpl-0z".into())),
+            (
+                "object".into(),
+                JsonValue::String(
+                    if chat { "chat.completion.chunk" } else { "text_completion" }.into(),
+                ),
+            ),
+            ("model".into(), JsonValue::String("0z".into())),
+            ("choices".into(), JsonValue::Array(vec![choice])),
+        ])
+    };
+
+    let mut error_msg: Option<String> = None;
+    let mut finished: Option<Generation> = None;
+    loop {
+        match stream.rx.recv() {
+            Ok(StreamEvent::Token(tok)) => {
+                count += 1;
+                let text = decoder.push(tok, vocab);
+                if !text.is_empty() {
+                    let chunk = make_chunk(&text, Some(tok), None);
+                    sse_chunk(w, &json_compact(&chunk))?;
+                }
+            }
+            Ok(StreamEvent::Done(gen)) => {
+                finished = Some(gen);
+                break;
+            }
+            Ok(StreamEvent::Error(e)) => {
+                error_msg = Some(e);
+                break;
+            }
+            Err(_) => {
+                error_msg = Some("scheduler dropped the stream".into());
+                break;
+            }
+        }
+    }
+
+    if let Some(msg) = error_msg {
+        let err = JsonValue::Object(vec![(
+            "error".into(),
+            JsonValue::Object(vec![("message".into(), JsonValue::String(msg))]),
+        )]);
+        sse_chunk(w, &json_compact(&err))?;
+    } else if let Some(gen) = finished {
+        let tail = decoder.finish();
+        if !tail.is_empty() {
+            let chunk = make_chunk(&tail, None, None);
+            sse_chunk(w, &json_compact(&chunk))?;
+        }
+        let finish_reason = if gen.tokens.len() >= max_tokens {
+            "length"
+        } else if gen.tokens.last().copied() == eos {
+            "stop"
+        } else {
+            "length"
+        };
+        let mut final_chunk = make_chunk("", None, Some(finish_reason));
+        if let JsonValue::Object(fields) = &mut final_chunk {
+            fields.push((
+                "usage".into(),
+                JsonValue::Object(vec![
+                    ("prompt_tokens".into(), JsonValue::Number(prompt_tokens as f64)),
+                    ("completion_tokens".into(), JsonValue::Number(gen.tokens.len() as f64)),
+                    (
+                        "total_tokens".into(),
+                        JsonValue::Number((prompt_tokens + gen.tokens.len()) as f64),
+                    ),
+                ]),
+            ));
+        }
+        sse_chunk(w, &json_compact(&final_chunk))?;
+    }
+    sse_chunk(w, "[DONE]")?;
+    let _ = count;
+    w.write_all(b"0\r\n\r\n")?;
+    w.flush()
 }

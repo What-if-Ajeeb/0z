@@ -38,10 +38,19 @@ in-repo).
     `text`, `token_ids`, `finish_reason`, `prefix_cache_hit_tokens`, `usage`.
   - `POST /v1/chat/completions`: OpenAI-style `messages` (naive
     `role: content` concatenation as prompt; own chat template later).
-  - `Content-Length` framing, `Connection: close`, bounded body size (413),
-    request size/header validation, JSON error bodies, 404/405 handling.
-  - One thread per connection, one scheduler thread; connections block until
-    their generation completes (no SSE streaming yet).
+  - `"stream": true` on `/v1/completions` and `/v1/chat/completions` returns
+    Server-Sent Events (`Content-Type: text/event-stream`, chunked transfer
+    encoding): per-token `data: {...}` chunks, a final chunk with
+    `finish_reason` + `usage`, then `data: [DONE]`. Token bytes are decoded
+    incrementally so multi-byte Bangla/Devanagari sequences split across tokens
+    are emitted intact. Error events are delivered as `data: {"error":...}`.
+  - HTTP disconnect during an SSE stream drops the event receiver, which
+    cancels the scheduler sequence (`canceled` stat).
+  - `Content-Length` request framing, `Connection: close`, bounded body size
+    (413), request size/header validation, JSON error bodies, 404/405 handling.
+  - One thread per connection, one scheduler thread. Remote router backend
+    buffers tokens from the decode RPC and then emits them as SSE events (true
+    cross-worker token streaming is a later protocol change).
 - **`disagg.rs`** — `DisaggRouter` chains `PrefillClient` + `DecodeClient`
   (from `zero-serve`) per request and tracks stats; `Server::start_remote`
   serves the same HTTP/JSON API from the router without loading weights.
@@ -59,13 +68,17 @@ in-repo).
 - HTTP end-to-end on an ephemeral port: health/models/tokenize/detokenize,
   completions parity with a single engine, prefix hit on repeat, text prompt +
   EOS stop, chat response shape, stats, 404/405/400/413 error paths.
+- Streaming: scheduler event sequence matches blocking generation; dropping a
+  stream receiver cancels and counts; SSE completions/chat chunk framing,
+  concatenated text parity, `[DONE]`, bad `stream` type; HTTP client disconnect
+  cancels the active sequence; remote-router SSE path.
 
 ## Limitations / next
 
 - Forward passes are sequential per token across sequences; a true batched
   kernel path (GPU) and KV copy-on-write sharing for prefix blocks are next.
-- No SSE token streaming yet; no cancellation/timeout per request beyond
-  socket timeouts; no auth/rate limiting.
+- Remote router SSE is buffered per request (decode RPC returns all tokens);
+  no auth/rate limiting.
 - Remote router mode supports one prefill worker and one decode worker (no
   replica pool/load balancing, no router-side prefix cache, no persistent
   connection pooling). Local scheduler remains the default local backend.
