@@ -14,8 +14,13 @@ const CORPUS: &[&str] = &[
 
 #[test]
 fn normalize_whitespace() {
-    assert_eq!(normalize("  a\t b\r\nc  "), "a b c");
+    assert_eq!(normalize("  a\t b\r\nc  "), "a b\nc");
     assert_eq!(normalize("বাংলা   ভাষা"), "বাংলা ভাষা");
+    // Newlines and code indentation are preserved; leading tabs become 4 spaces.
+    assert_eq!(
+        normalize("def f():\n\tif x:\n\t\treturn 1  \n\n    y  = 2"),
+        "def f():\n    if x:\n        return 1\n\n    y = 2"
+    );
     // Combining marks must be preserved.
     let s = "क्षत्रिय";
     assert_eq!(normalize(s), s);
@@ -38,6 +43,29 @@ fn train_and_roundtrip_multilingual() {
         assert!(ids.iter().all(|&id| id >= FIRST_MERGE_ID || id < 256));
         let back = decode(&ids, &vocab);
         assert_eq!(back, normalize(line), "roundtrip failed for {line:?}");
+    }
+}
+
+#[test]
+fn roundtrip_preserves_code_layout_and_scripts() {
+    let samples = [
+        "def div(a, b):\n    if b == 0:\n        return None\n    return a / b",
+        "user: hi\nassistant: হ্যালো!\nuser: नमस्ते\nassistant: नमस्ते!",
+    ];
+    let mut t = BpeTrainer::new(360);
+    for s in samples {
+        t.feed(s);
+    }
+    // Also feed each line so the BPE trainer sees the script vocabulary.
+    for line in CORPUS {
+        t.feed(line);
+    }
+    let vocab = t.train();
+    for s in samples {
+        let ids = encode(s, &vocab);
+        let back = decode(&ids, &vocab);
+        assert_eq!(back, s);
+        assert!(!back.contains('\u{FFFD}'), "replacement char in {back:?}");
     }
 }
 

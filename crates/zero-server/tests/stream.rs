@@ -11,7 +11,7 @@ use zero_infer::{Engine, SamplerConfig};
 use zero_model::{Model, Weights};
 use zero_server::http::{Server, ServerConfig};
 use zero_server::scheduler::{spawn_scheduler, SchedulerConfig, StreamEvent};
-use zero_tokenizer::{decode, encode, encode_prompt, BpeVocab};
+use zero_tokenizer::{decode, encode_prompt, BpeVocab};
 
 fn tiny_model(seed: u64) -> Model {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
@@ -234,7 +234,7 @@ fn http_sse_completions_and_chat() {
         })
         .collect();
     let mut engine = Engine::new(tiny_model(95), greedy(95));
-    let prompt_ids = encode_prompt("user: hi", &vocab);
+    let prompt_ids = encode_prompt("user: hi\nassistant:", &vocab);
     let expected_chat = engine.generate(&prompt_ids, 6, None, |_| {}).unwrap();
     assert_eq!(content, decode(&expected_chat, &vocab));
 

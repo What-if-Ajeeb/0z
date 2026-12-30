@@ -132,7 +132,7 @@ fn http_router_dispatches_to_remote_prefill_and_decode_services() {
         .iter()
         .map(|x| x.as_u64().unwrap() as u32)
         .collect();
-    let prompt_ids = zero_tokenizer::encode_prompt("user: hi", &vocab);
+    let prompt_ids = zero_tokenizer::encode_prompt("user: hi\nassistant:", &vocab);
     let mut engine = Engine::new((*tiny_model(81)).clone(), greedy(81));
     let expected = engine.generate(&prompt_ids, 4, None, |_| {}).unwrap();
     assert_eq!(ids, expected);

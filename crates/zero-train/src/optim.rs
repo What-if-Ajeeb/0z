@@ -1,5 +1,8 @@
 //! AdamW optimizer (decoupled weight decay) for flattened parameters.
 
+const OPT_STATE_MAGIC: [u8; 8] = *b"0ZOPT\0\0\0";
+const OPT_STATE_VERSION: u32 = 1;
+
 #[derive(Debug, Clone)]
 pub struct AdamWConfig {
     pub lr: f32,
@@ -39,6 +42,90 @@ impl AdamW {
         sum_sq.sqrt() as f32
     }
 
+
+    /// Serialize AdamW moments and step counter into a self-contained byte
+    /// stream for checkpoint resume (stored as a `.opt` sidecar next to `.0z`).
+    pub fn state_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&OPT_STATE_MAGIC);
+        out.extend_from_slice(&OPT_STATE_VERSION.to_le_bytes());
+        out.extend_from_slice(&self.step_count.to_le_bytes());
+        out.extend_from_slice(&(self.m.len() as u32).to_le_bytes());
+        for (mi, vi) in self.m.iter().zip(self.v.iter()) {
+            assert_eq!(mi.len(), vi.len());
+            out.extend_from_slice(&(mi.len() as u32).to_le_bytes());
+            for &x in mi {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            for &x in vi {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Restore moments and step counter from [`state_bytes`]. The tensor sizes
+    /// must match `expected_lens` (from the model weights being resumed).
+    pub fn load_state_bytes(&mut self, bytes: &[u8], expected_lens: &[usize]) -> Result<(), String> {
+        let mut off = 0usize;
+        let take = |off: &mut usize, n: usize| -> Result<&[u8], String> {
+            if *off + n > bytes.len() {
+                return Err("optimizer state truncated".into());
+            }
+            let s = &bytes[*off..*off + n];
+            *off += n;
+            Ok(s)
+        };
+        let read_u32 = |off: &mut usize| -> Result<u32, String> {
+            Ok(u32::from_le_bytes(take(off, 4)?.try_into().unwrap()))
+        };
+        let read_u64 = |off: &mut usize| -> Result<u64, String> {
+            Ok(u64::from_le_bytes(take(off, 8)?.try_into().unwrap()))
+        };
+        if take(&mut off, 8)? != OPT_STATE_MAGIC {
+            return Err("bad optimizer state magic".into());
+        }
+        let version = read_u32(&mut off)?;
+        if version != OPT_STATE_VERSION {
+            return Err(format!("unsupported optimizer state version {version}"));
+        }
+        let step_count = read_u64(&mut off)?;
+        let n = read_u32(&mut off)? as usize;
+        if n != expected_lens.len() {
+            return Err(format!(
+                "optimizer state has {n} tensors, model has {}",
+                expected_lens.len()
+            ));
+        }
+        let mut m = Vec::with_capacity(n);
+        let mut v = Vec::with_capacity(n);
+        for (i, &len) in expected_lens.iter().enumerate() {
+            let got = read_u32(&mut off)? as usize;
+            if got != len {
+                return Err(format!(
+                    "optimizer state tensor {i} has {got} params, model has {len}"
+                ));
+            }
+            let mut mi = Vec::with_capacity(len);
+            for _ in 0..len {
+                mi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
+            }
+            let mut vi = Vec::with_capacity(len);
+            for _ in 0..len {
+                vi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
+            }
+            m.push(mi);
+            v.push(vi);
+        }
+        if off != bytes.len() {
+            return Err("trailing bytes in optimizer state".into());
+        }
+        self.m = m;
+        self.v = v;
+        self.step_count = step_count;
+        Ok(())
+    }
+
     /// One optimizer step. Returns the global grad norm before clipping.
     pub fn step(&mut self, params: &mut [Vec<f32>], grads: &[Vec<f32>]) -> f32 {
         assert_eq!(params.len(), grads.len());
@@ -70,5 +157,38 @@ impl AdamW {
             }
         }
         grad_norm
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optimizer_state_roundtrip_restores_moments_and_step() {
+        let cfg = AdamWConfig { lr: 0.01, weight_decay: 0.0, ..AdamWConfig::default() };
+        let mut opt = AdamW::new(cfg.clone());
+        let mut p1 = vec![vec![1.0, 2.0], vec![0.5]];
+        let g1 = vec![vec![0.1, -0.2], vec![0.3]];
+        opt.step(&mut p1, &g1);
+        assert_eq!(opt.step_count, 1);
+
+        let bytes = opt.state_bytes();
+        let mut restored = AdamW::new(cfg);
+        restored.load_state_bytes(&bytes, &[2, 1]).unwrap();
+        assert_eq!(restored.step_count, 1);
+
+        let mut p2 = p1.clone();
+        let g2 = vec![vec![-0.05, 0.15], vec![0.2]];
+        opt.step(&mut p1, &g2);
+        restored.step(&mut p2, &g2);
+        assert_eq!(opt.step_count, 2);
+        assert_eq!(restored.step_count, 2);
+        for (v1, v2) in p1.iter().zip(p2.iter()) {
+            for (a, b) in v1.iter().zip(v2.iter()) {
+                assert!((a - b).abs() < 1e-7);
+            }
+        }
+        assert!(restored.load_state_bytes(&bytes, &[2, 2]).is_err());
     }
 }

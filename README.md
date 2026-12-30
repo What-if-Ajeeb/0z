@@ -60,7 +60,8 @@ crates/
   `0ZKVTX` transport; TCP RPC prefill/decode worker services + clients
   (`0z-prefill`, `0z-decode`); `zero-server` HTTP API + continuous-batching
   scheduler + block prefix cache (`0z-server`, see `docs/server.md`), including
-  remote disaggregated router mode with prefill/decode replica pools
+  chat template with trailing `\nassistant:` prefill, remote disaggregated
+  router mode with prefill/decode replica pools
   (`--prefill-addr A,B --decode-addr C,D`), least-inflight selection, and
   token-streamed decode RPC (`0ZDSTM`/`0ZDTKN`) with early-stop cancellation;
   SSE token streaming (`stream: true`) with incremental UTF-8 decoding and
@@ -95,7 +96,8 @@ BIN=target/debug/0z
 $BIN convert --random --config configs/model/0z-tiny.toml --out /tmp/tiny.0z
 $BIN inspect /tmp/tiny.0z
 
-# train a small BPE vocab on some text and tokenize
+# train a small BPE vocab on some text and tokenize (newlines and code
+# indentation are preserved by normalization / pre-tokenization)
 $BIN tokenize --train 280 --save /tmp/tiny.0ztok "আমি 0z, একটি সিন্থেটিক ইন্টেলিজেন্স"
 
 # generate / chat (random weights -> gibberish, just proves the pipeline)
@@ -109,9 +111,14 @@ $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
 $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
            --steps 20 --seq-len 8 --save /tmp/tiny-trained.0z
 # document-aligned mode keeps each BOS..EOS document intact (good for chat
-# prompt/answer pairs); --resume/--save-every support long CPU runs
-# $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
-#            --steps 5000 --by-doc --resume /tmp/tiny-trained.0z \
+# prompt/answer pairs); --shuffle shuffles docs per epoch, --mask-prompt with
+# --vocab trains loss only on the assistant reply, --lr-min/--warmup enable
+# cosine decay, --val-data/--eval-every evaluate held-out loss, and checkpoints
+# write an AdamW `.opt` sidecar restored by --resume
+# $BIN train --config configs/model/0z-chat.toml --data /tmp/train.0zdata \
+#            --steps 5000 --by-doc --shuffle --vocab /tmp/demo.0ztok --mask-prompt \
+#            --lr 0.001 --lr-min 0.00005 --warmup 500 --val-data /tmp/val.0zdata \
+#            --eval-every 1000 --resume /tmp/tiny-trained.0z \
 #            --save /tmp/tiny-trained.0z --save-every 1000
 
 # data pipeline (own tokenizer -> .0zdata shards; see docs/dataset.md)

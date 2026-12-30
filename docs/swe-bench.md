@@ -14,7 +14,7 @@ toolchains.
 - Flow per task:
   1. `POST /v1/chat/completions` to the live 0z server.
   2. Extract the code block from the reply (supports markdown fences, inline
-     fences from tokenizer whitespace-collapse, and role labels).
+     fences, and strips stray role labels).
   3. Compile with `rustc` / `gcc` or run with `python3` / `node`.
   4. Append hidden tests + a pass marker. A task passes only if the process
      exits 0 **and** prints `__SWEBENCH_OK__`.
@@ -49,27 +49,29 @@ Options: `--base URL`, `--filter TEXT`, `--language rust|python|javascript|c`,
 
 ## Current demo result
 
-Run against the live tiny demo model (`/tmp/opencode/demo-final.0z`, 512 vocab,
-context 128) on 2026-12-30:
+Run against the live tiny demo model (`configs/model/0z-chat.toml`, d_model 96,
+~287k params, 1024-token vocab, context 256) on 2026-12-30:
 
 | Slice | Pass |
 | --- | --- |
-| **Total** | **4/56 (7.1%)** |
+| **Total** | **5/56 (8.9%)** |
 | Rust | 2/16 |
-| Python | 1/16 |
+| Python | 2/16 |
 | JavaScript | 1/16 |
 | C | 0/8 |
 | bugfix | 4/46 |
 | algorithm | 0/7 |
-| edge-case | 0/2 |
+| edge-case | 1/2 |
 | feature | 0/1 |
 
-The four passers were `rust_add_fix`, `rust_sum_to_fix`, `py_even_fix`,
-`js_max_fix` — all one-line functions the tiny model memorized. The executable
-harness exposes failures that regex matching hides: broken Python one-line
-`if`/`return` (whitespace collapse in training removed newlines), wrong function
-names from adjoining memorized snippets, non-C code on C prompts, and empty/EOS
-replies on unseen issues.
+The five passers were `rust_add_fix`, `rust_sum_to_fix`, `py_even_fix`,
+`py_div_guard`, and `js_max_fix`. The tokenizer/chat-template fixes make the
+trained code blocks stream cleanly with preserved indentation, and a small
+11-prompt legacy regex eval (mostly prompts from the synthetic demo corpus)
+passes 11/11. The executable 56-task benchmark is harder and exposes the tiny
+model's memorization: 22 tasks fail compilation and 29 fail runtime tests, with
+wrong function names, non-C code on C prompts, garbled syntax, or generic chat
+fallbacks on unseen issues.
 
 This is still a tiny synthetic demo model, so the absolute score is expected to
 be low. The benchmark is intended to track real progress once pretraining moves

@@ -594,15 +594,22 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             return HttpResponse::error(400, "missing array field `messages`");
         };
         let mut text = String::new();
+        let mut last_role = "";
         for (i, m) in msgs.iter().enumerate() {
             let content = m.get("content").and_then(|c| c.as_str()).unwrap_or("");
             let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("user");
+            last_role = role;
             if i > 0 {
                 text.push('\n');
             }
             text.push_str(role);
             text.push_str(": ");
             text.push_str(content);
+        }
+        // Prefill the assistant role marker so the model starts directly at
+        // the answer instead of having to generate the role label itself.
+        if !msgs.is_empty() && last_role != "assistant" {
+            text.push_str("\nassistant:");
         }
         encode_prompt(&text, &state.vocab)
     } else if v.get("prompt_ids").is_some() {

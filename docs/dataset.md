@@ -54,10 +54,10 @@ Libraries:
 
 - `langid`: deterministic Unicode-range script counts; 25% Bangla/Devanagari
   letter share classifies bn/hi, code-marker density classifies code, else en.
-- `clean`: conservative whitespace/control normalization preserving Bangla and
-  Devanagari combining marks; URL/email/phone stripping; min chars/words,
-  symbol/digit ratio, line repetition filters; simple HTML-to-text with entity
-  decoding.
+- `clean`: conservative line-aware normalization preserving Bangla and
+  Devanagari combining marks, newlines and code indentation (tabs expand to 4
+  spaces); URL/email/phone stripping; min chars/words, symbol/digit ratio, line
+  repetition filters; simple HTML-to-text with entity decoding.
 - `dedup`: 128-bit normalized-text exact dedup + MinHash LSH (128 hashes, 32
   bands, 5-word shingles default) with exact Jaccard verification.
 - `tokenize`: own BPE (`<|bos|>`/`<|eos|>` optional), deterministic val split

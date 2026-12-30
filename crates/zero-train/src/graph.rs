@@ -173,8 +173,23 @@ impl TrainGraph {
     /// Build forward graph for one sequence batch; returns total loss node:
     /// deep-supervision CE (weight 1/L per loop of the last block) + router losses.
     pub fn forward_loss(&mut self, input: &[u32], targets: &[u32]) -> Id {
+        self.forward_loss_masked(input, targets, None)
+    }
+
+    /// Like [`forward_loss`], with optional per-target weights. A weight of 0
+    /// masks that position out of the cross-entropy loss (used to train only
+    /// on assistant replies while keeping the prompt as context).
+    pub fn forward_loss_masked(
+        &mut self,
+        input: &[u32],
+        targets: &[u32],
+        mask: Option<&[f32]>,
+    ) -> Id {
         assert_eq!(input.len(), targets.len());
         assert!(!input.is_empty());
+        if let Some(m) = mask {
+            assert_eq!(m.len(), targets.len(), "forward_loss_masked: mask length mismatch");
+        }
         let cfg = self.cfg.clone();
         let t = input.len();
         let eps = cfg.rms_norm_eps as f32;
@@ -258,7 +273,7 @@ impl TrainGraph {
                         } else {
                             self.tape.matmul(hf, head_leaf)
                         };
-                        let ce = self.tape.cross_entropy(logits, targets);
+                        let ce = self.tape.cross_entropy_masked(logits, targets, mask);
                         let ce_weight = if cfg.deep_supervision { 1.0 / cfg.loops as f32 } else { 1.0 };
                         let ce = self.tape.scale(ce, ce_weight);
                         total = Some(match total {

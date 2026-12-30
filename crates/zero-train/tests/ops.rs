@@ -143,6 +143,9 @@ fn gradcheck_ops() {
     finite_diff("cross_entropy", &[(3, 5)], &[rand_vec(15, 1, 1.0)], |t, ids| {
         (vec![t.cross_entropy(ids[0], &[1, 4, 0])], 0)
     });
+    finite_diff("cross_entropy_masked", &[(3, 5)], &[rand_vec(15, 1, 1.0)], |t, ids| {
+        (vec![t.cross_entropy_masked(ids[0], &[1, 4, 0], Some(&[0.0, 1.0, 0.5]))], 0)
+    });
     // MoE: x [3, 4], router [4, 3], shared 1 expert, routed 3 experts, ff=2, top_k=2
     let d = 4;
     let ff = 2;

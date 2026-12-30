@@ -55,7 +55,7 @@ pub enum Op {
     Embedding { w: Id, ids: Vec<u32> },
     Moe(MoeCache),
     RouterLoss(RouterLossCache),
-    CrossEntropy { logits: Id, targets: Vec<u32> },
+    CrossEntropy { logits: Id, targets: Vec<u32>, mask: Vec<f32> },
 }
 
 #[derive(Clone)]
@@ -371,18 +371,48 @@ impl Tape {
     }
 
     pub fn cross_entropy(&mut self, logits: Id, targets: &[u32]) -> Id {
+        self.cross_entropy_masked(logits, targets, None)
+    }
+
+    /// Cross-entropy with optional per-position weights. Positions with weight
+    /// 0 (e.g. prompt tokens in instruction tuning) contribute neither loss nor
+    /// gradient; the loss is normalized by the sum of weights.
+    pub fn cross_entropy_masked(
+        &mut self,
+        logits: Id,
+        targets: &[u32],
+        mask: Option<&[f32]>,
+    ) -> Id {
         let nl = &self.nodes[logits];
         let (t, v) = (nl.rows, nl.cols);
         assert_eq!(targets.len(), t);
+        let weights: Vec<f32> = match mask {
+            Some(m) => {
+                assert_eq!(m.len(), t, "cross_entropy_masked: mask length mismatch");
+                m.to_vec()
+            }
+            None => vec![1.0; t],
+        };
+        let denom: f32 = weights.iter().sum();
+        let denom = if denom > 0.0 { denom } else { 1.0 };
         let mut loss = 0.0f32;
         for i in 0..t {
+            if weights[i] == 0.0 {
+                continue;
+            }
             let row = &nl.data[i * v..(i + 1) * v];
             let max = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let sum: f32 = row.iter().map(|x| (x - max).exp()).sum();
             let logp = (row[targets[i] as usize] - max) - sum.ln();
-            loss -= logp / t as f32;
+            loss -= weights[i] * logp / denom;
         }
-        self.push(1, 1, vec![loss], Op::CrossEntropy { logits, targets: targets.to_vec() }, true)
+        self.push(
+            1,
+            1,
+            vec![loss],
+            Op::CrossEntropy { logits, targets: targets.to_vec(), mask: weights },
+            true,
+        )
     }
 
     /// MoE FFN block. Returns `(moe_output, router_loss)`.
@@ -692,12 +722,17 @@ impl Tape {
                 }
                 self.add_grad(w, &dw);
             }
-            Op::CrossEntropy { logits, targets } => {
+            Op::CrossEntropy { logits, targets, mask } => {
                 let nl = self.nodes[logits].clone();
                 let (t, v) = (nl.rows, nl.cols);
                 let gs = g[0];
                 let mut dlogits = vec![0.0f32; t * v];
+                let denom: f32 = mask.iter().sum();
+                let denom = if denom > 0.0 { denom } else { 1.0 };
                 for i in 0..t {
+                    if mask[i] == 0.0 {
+                        continue;
+                    }
                     let row = &nl.data[i * v..(i + 1) * v];
                     let max = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
                     let exps: Vec<f32> = row.iter().map(|x| (x - max).exp()).collect();
@@ -708,7 +743,7 @@ impl Tape {
                         if j == targets[i] as usize {
                             d -= 1.0;
                         }
-                        dlogits[i * v + j] = gs * d / t as f32;
+                        dlogits[i * v + j] = gs * mask[i] * d / denom;
                     }
                 }
                 self.add_grad(logits, &dlogits);

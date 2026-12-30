@@ -107,6 +107,15 @@ fn trim_punct(raw: &str) -> &str {
 }
 
 fn clean_line(line: &str, cfg: &CleanConfig) -> String {
+    // Preserve leading indentation so code (Python etc.) stays valid.
+    let mut indent = String::new();
+    for c in line.chars().take_while(|c| c.is_whitespace()) {
+        if c == '\t' {
+            indent.push_str("    ");
+        } else if c == ' ' {
+            indent.push(' ');
+        }
+    }
     let toks: Vec<&str> = line.split_whitespace().collect();
     let mut kept: Vec<&str> = Vec::new();
     let mut i = 0usize;
@@ -143,9 +152,14 @@ fn clean_line(line: &str, cfg: &CleanConfig) -> String {
         i += 1;
     }
     let joined = kept.join(" ");
-    // `zero_tokenizer::normalize` also removes zero-width/BOM chars and
-    // collapses runs of whitespace.
-    normalize(&joined)
+    let cleaned = normalize(&joined);
+    if cleaned.is_empty() {
+        String::new()
+    } else {
+        // `zero_tokenizer::normalize` removes zero-width/BOM chars and
+        // collapses runs of whitespace; indentation is reattached explicitly.
+        format!("{indent}{cleaned}")
+    }
 }
 
 /// Clean one document and enforce quality thresholds.
@@ -155,7 +169,7 @@ pub fn clean_text(raw: &str, cfg: &CleanConfig) -> Result<String, RejectReason> 
         let mut line = String::with_capacity(raw_line.len());
         for c in raw_line.chars() {
             if c == '\t' {
-                line.push(' ');
+                line.push('\t');
             } else if !c.is_control() {
                 line.push(c);
             }
@@ -363,6 +377,13 @@ mod tests {
         let raw = "আমি বাংলায় গান গাই। এটি একটি ছোট বাক্য যাতে সব মাত্রা অক্ষুণ্ণ থাকবে।\nहिन्दी वाक्य में मात्राएँ और संयुक्ताक्षर सुरक्षित रहेंगे।";
         let out = clean_text(raw, &cfg_tiny()).unwrap();
         assert_eq!(out, raw);
+    }
+
+    #[test]
+    fn clean_text_preserves_code_newlines_and_indent() {
+        let raw = "def add(a, b):\n\tresult = a + b\n\treturn result\n";
+        let out = clean_text(raw, &cfg_tiny()).unwrap();
+        assert_eq!(out, "def add(a, b):\n    result = a + b\n    return result");
     }
 
     #[test]

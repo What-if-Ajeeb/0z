@@ -1,23 +1,27 @@
 use crate::normalize::normalize;
 use crate::vocab::{BpeVocab, BOS_ID, EOS_ID, FIRST_MERGE_ID, UNK_ID};
 
-/// Pre-tokenize normalized text into word chunks.
+/// Pre-tokenize normalized text into chunks.
 ///
-/// A chunk is either a word or a space followed by a word, i.e. for
-/// `"hello world"` the chunks are `"hello"` and `" world"`.
+/// A chunk is an optional whitespace run followed by a non-whitespace run:
+/// for `"hello world"` the chunks are `"hello"` and `" world"`; for
+/// `"def f():\n    return 1"` the second chunk is `"\n    return"`. Newlines
+/// and indentation stay attached to the following word so BPE can learn
+/// code-layout tokens without splitting words apart.
 pub fn pretokenize(text: &str) -> Vec<&[u8]> {
+    fn is_ws(b: u8) -> bool {
+        matches!(b, b' ' | b'\n' | b'\t' | b'\r')
+    }
     let b = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
         let start = i;
-        if b[i] == b' ' {
+        while i < b.len() && is_ws(b[i]) {
             i += 1;
-            while i < b.len() && b[i] != b' ' {
-                i += 1;
-            }
-        } else {
-            while i < b.len() && b[i] != b' ' {
+        }
+        if i < b.len() {
+            while i < b.len() && !is_ws(b[i]) {
                 i += 1;
             }
         }

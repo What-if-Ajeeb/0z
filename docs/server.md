@@ -40,8 +40,9 @@ in-repo).
   - `POST /v1/completions`: `prompt` string or `prompt_ids`, `max_tokens`,
     optional `eos` (null = default EOS); returns OpenAI-shaped choices with
     `text`, `token_ids`, `finish_reason`, `prefix_cache_hit_tokens`, `usage`.
-  - `POST /v1/chat/completions`: OpenAI-style `messages` (naive
-    `role: content` concatenation as prompt; own chat template later).
+  - `POST /v1/chat/completions`: OpenAI-style `messages` formatted as
+    `role: content` lines separated by `\n`, with a trailing `\nassistant:`
+    prefill so the model continues directly with the reply.
   - `"stream": true` on `/v1/completions` and `/v1/chat/completions` returns
     Server-Sent Events (`Content-Type: text/event-stream`, chunked transfer
     encoding): per-token `data: {...}` chunks, a final chunk with

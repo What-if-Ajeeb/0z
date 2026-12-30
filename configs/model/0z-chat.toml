@@ -1,0 +1,28 @@
+# 0z-chat — CPU chat/code demo model with the fixed tokenizer/training recipe.
+# Still a tiny toy (not 0z-v0 1.5B), with a 1024-token BPE vocab, 256 context,
+# and enough width to fit the small synthetic demo chat/code corpus.
+name = "0z-chat"
+
+[model]
+vocab_size = 1024
+d_model = 96
+n_q_heads = 6
+n_kv_heads = 2
+head_dim = 16
+unique_blocks = 2
+loops = 2
+expert_dim = 48
+shared_experts = 1
+routed_experts = 4
+top_k = 2
+context_len = 256
+tie_embeddings = true
+rms_norm_eps = 1e-5
+rope_theta = 10000.0
+
+[training]
+aux_load_balance = 0.01
+router_z_loss = 0.001
+deep_supervision = true
+residual_scale = 0.7071067811865476
+init_std = 0.02
