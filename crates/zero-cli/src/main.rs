@@ -16,6 +16,7 @@ COMMANDS:
     tokenize            BPE tokenize text (--train / --vocab)
     convert             create a .0z file from random weights
     train               CPU training loop (--config, --data/--steps, --save)
+    gpu                 show CUDA build status and device information
     help                show this help
 
 Run `0z <command> --help` (or with bad args) for command usage.
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
         "tokenize" => cmd::tokenize::run(rest),
         "convert" => cmd::convert::run(rest),
         "train" => cmd::train::run(rest),
+        "gpu" => cmd::gpu::run(rest),
         other => {
             eprintln!("unknown command: {other}\n");
             print!("{HELP}");
