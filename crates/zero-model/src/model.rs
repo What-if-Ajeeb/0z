@@ -1,7 +1,7 @@
 use zero_core::ModelConfig;
-use zero_cpu::{add_scaled, attention_last, dot, matmul, rmsnorm, rope, swiglu};
+use zero_cpu::{add_scaled, dot, matmul, rmsnorm, rope, softmax, swiglu};
 
-use crate::kvcache::KvCache;
+use crate::kvcache::KvStore;
 use crate::weights::{BlockWeights, ExpertWeights, Weights};
 use crate::ModelError;
 
@@ -35,6 +35,43 @@ fn expert_forward(x: &[f32], e: &ExpertWeights, d: usize, ff: usize, out: &mut [
     matmul(&h, &e.down, ff, d, out);
 }
 
+/// Causal single-query attention over any `KvStore` (contiguous or paged).
+#[allow(clippy::too_many_arguments)]
+fn attention_last_store<K: KvStore>(
+    q: &[f32],
+    cache: &K,
+    unique_block: usize,
+    n_q_heads: usize,
+    n_kv_heads: usize,
+    head_dim: usize,
+    seq_len: usize,
+    out: &mut [f32],
+) {
+    let group = n_q_heads / n_kv_heads;
+    let scale = 1.0 / (head_dim as f32).sqrt();
+    let mut scores = vec![0.0f32; seq_len];
+    for h in 0..n_q_heads {
+        let kv_h = h / group;
+        let qh = &q[h * head_dim..(h + 1) * head_dim];
+        for t in 0..seq_len {
+            let k = cache.key_at(unique_block, t);
+            let kh = &k[kv_h * head_dim..(kv_h + 1) * head_dim];
+            scores[t] = dot(qh, kh) * scale;
+        }
+        softmax(&mut scores);
+        let oh = &mut out[h * head_dim..(h + 1) * head_dim];
+        oh.fill(0.0);
+        for t in 0..seq_len {
+            let p = scores[t];
+            let v = cache.value_at(unique_block, t);
+            let vh = &v[kv_h * head_dim..(kv_h + 1) * head_dim];
+            for d in 0..head_dim {
+                oh[d] += p * vh[d];
+            }
+        }
+    }
+}
+
 impl Model {
     pub fn new(cfg: ModelConfig, weights: Weights) -> Self {
         Model { cfg, weights }
@@ -43,19 +80,20 @@ impl Model {
     /// Run one token through the model at absolute position `pos`.
     ///
     /// Updates the KV cache (for every unique block) and returns next-token
-    /// logits of length `vocab_size`.
-    pub fn forward_token(
+    /// logits of length `vocab_size`. Works with any [`KvStore`] implementation
+    /// (contiguous [`crate::KvCache`] or [`crate::PagedKvCache`]).
+    pub fn forward_token<K: KvStore>(
         &self,
         token: u32,
-        cache: &mut KvCache,
+        cache: &mut K,
         pos: usize,
     ) -> Result<Vec<f32>, ModelError> {
         let c = &self.cfg;
         if token >= c.vocab_size {
             return Err(ModelError::InvalidToken { token, vocab_size: c.vocab_size });
         }
-        if pos >= cache.max_seq {
-            return Err(ModelError::ContextOverflow { pos, max_seq: cache.max_seq });
+        if pos >= cache.max_seq() {
+            return Err(ModelError::ContextOverflow { pos, max_seq: cache.max_seq() });
         }
         let d = c.d_model;
         let q_dim = c.n_q_heads * c.head_dim;
@@ -94,10 +132,10 @@ impl Model {
                 rope(&mut k, c.n_kv_heads, c.head_dim, pos, c.rope_theta);
                 cache.store(u, pos, &k, &v);
 
-                attention_last(
+                attention_last_store(
                     &q,
-                    cache.keys(u),
-                    cache.values(u),
+                    cache,
+                    u,
                     c.n_q_heads,
                     c.n_kv_heads,
                     c.head_dim,
@@ -147,7 +185,7 @@ impl Model {
     }
 
     /// Number of positions currently cached (convenience).
-    pub fn cached_len(cache: &KvCache) -> usize {
-        cache.len
+    pub fn cached_len<K: KvStore>(cache: &K) -> usize {
+        cache.cached_len()
     }
 }

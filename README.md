@@ -31,7 +31,7 @@ crates/
   zero-tokenizer  own BPE tokenizer
   zero-core       Tensor, dtype, device, config, RNG
   zero-cpu        CPU kernels (NEON / AVX2)
-  zero-model      Looped MoE model, KV cache
+  zero-model      Looped MoE model, contiguous + paged KV cache, KV block format
   zero-train      autograd, AdamW, losses, data loader, trainer
   zero-infer      inference engine, sampling, quantization
   zero-gpu        CUDA backend (FFI + own kernels)
@@ -52,7 +52,9 @@ crates/
   clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config
 - **P4 prep** (done): `zero-data` pipeline (fetch/extract/clean/lang-ID/dedup/
   tokenize/pack) with CLI tools `0z-data-*`; `zero-econ` benchmark +
-  cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`)
+  cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`);
+  paged KV cache + `0ZKVBLK`/`0ZKVBAT` transfer format in `zero-model`
+  (see `docs/paged-kv.md`)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),

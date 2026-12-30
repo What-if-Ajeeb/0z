@@ -1,19 +1,32 @@
 use zero_core::Rng;
-use zero_model::{KvCache, Model, ModelError};
+use zero_model::{KvCache, KvStore, Model, ModelError, PagedKvCache};
 
 use crate::sampler::{sample, SamplerConfig};
 
-/// Stateful generation engine around a `Model` + `KvCache`.
-pub struct Engine {
+/// Stateful generation engine around a `Model` + KV store (contiguous
+/// [`KvCache`] by default, or paged [`PagedKvCache`] via `new_paged`).
+pub struct Engine<C: KvStore = KvCache> {
     pub model: Model,
-    pub cache: KvCache,
+    pub cache: C,
     pub sampler: SamplerConfig,
     rng: Rng,
 }
 
-impl Engine {
+impl Engine<KvCache> {
     pub fn new(model: Model, sampler: SamplerConfig) -> Self {
         let cache = KvCache::new(&model.cfg);
+        Engine::with_cache(model, sampler, cache)
+    }
+
+    /// Engine backed by a paged KV cache with the given page size.
+    pub fn new_paged(model: Model, sampler: SamplerConfig, block_size: usize) -> Engine<PagedKvCache> {
+        let cache = PagedKvCache::new(&model.cfg, block_size);
+        Engine::with_cache(model, sampler, cache)
+    }
+}
+
+impl<C: KvStore> Engine<C> {
+    pub fn with_cache(model: Model, sampler: SamplerConfig, cache: C) -> Self {
         let rng = Rng::new(sampler.seed);
         Engine { model, cache, sampler, rng }
     }
@@ -26,18 +39,18 @@ impl Engine {
     pub fn prefill(&mut self, prompt: &[u32]) -> Result<Vec<f32>, ModelError> {
         let mut logits = Vec::new();
         for &tok in prompt {
-            let pos = self.cache.len;
+            let pos = self.cache.cached_len();
             logits = self.model.forward_token(tok, &mut self.cache, pos)?;
-            self.cache.len += 1;
+            self.cache.set_cached_len(pos + 1);
         }
         Ok(logits)
     }
 
     /// Run one more token and return its logits.
     pub fn step(&mut self, token: u32) -> Result<Vec<f32>, ModelError> {
-        let pos = self.cache.len;
+        let pos = self.cache.cached_len();
         let logits = self.model.forward_token(token, &mut self.cache, pos)?;
-        self.cache.len += 1;
+        self.cache.set_cached_len(pos + 1);
         Ok(logits)
     }
 
@@ -59,7 +72,7 @@ impl Engine {
         let mut out = Vec::with_capacity(max_new);
 
         for _ in 0..max_new {
-            if self.cache.len >= self.cache.max_seq {
+            if self.cache.cached_len() >= self.cache.max_seq() {
                 break;
             }
             let tok = sample(&logits, &recent, &self.sampler, &mut self.rng);

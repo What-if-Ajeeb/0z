@@ -5,9 +5,13 @@
 
 pub mod kvcache;
 pub mod model;
+pub mod paged;
 pub mod weights;
 
-pub use kvcache::KvCache;
+pub use kvcache::{KvCache, KvStore};
+pub use paged::{
+    decode_kv_batch, encode_kv_batch, kv_block_size_for_model, KvBlock, KvError, PagedKvCache,
+};
 pub use model::Model;
 pub use weights::{BlockWeights, ExpertWeights, Weights};
 
