@@ -42,8 +42,13 @@ in-repo).
     request size/header validation, JSON error bodies, 404/405 handling.
   - One thread per connection, one scheduler thread; connections block until
     their generation completes (no SSE streaming yet).
+- **`disagg.rs`** — `DisaggRouter` chains `PrefillClient` + `DecodeClient`
+  (from `zero-serve`) per request and tracks stats; `Server::start_remote`
+  serves the same HTTP/JSON API from the router without loading weights.
 - **`0z-server` binary** — loads `--random` tiny config or `--model FILE.0z`
-  + `--vocab`, exposes `--addr`, sampler flags and scheduler flags.
+  + `--vocab`, exposes `--addr`, sampler flags and scheduler flags. With
+  `--prefill-addr A --decode-addr B --config FILE` it runs as a disaggregated
+  router talking to `0z-prefill` / `0z-decode` worker services.
 
 ## Tests
 
@@ -61,5 +66,6 @@ in-repo).
   kernel path (GPU) and KV copy-on-write sharing for prefix blocks are next.
 - No SSE token streaming yet; no cancellation/timeout per request beyond
   socket timeouts; no auth/rate limiting.
-- TCP `KvTransport` exists in `zero-serve` for disaggregated workers; wiring
-  the HTTP router to remote prefill/decode workers is the cluster step.
+- Remote router mode supports one prefill worker and one decode worker (no
+  replica pool/load balancing, no router-side prefix cache, no persistent
+  connection pooling). Local scheduler remains the default local backend.

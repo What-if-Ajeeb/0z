@@ -15,3 +15,4 @@ zero-tokenizer = { workspace = true }
 zero-model = { workspace = true }
 zero-infer = { workspace = true }
 zero-econ = { workspace = true }
+zero-serve = { workspace = true }

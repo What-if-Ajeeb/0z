@@ -1,6 +1,7 @@
 //! Prefill and decode workers over a `KvTransport`.
 
 use std::fmt;
+use std::sync::Arc;
 
 use zero_infer::Engine;
 use zero_model::{KvBlock, KvError, KvStore, Model, ModelError, PagedKvCache};
@@ -66,7 +67,17 @@ pub struct PrefillWorker<T: KvTransport> {
 
 impl<T: KvTransport> PrefillWorker<T> {
     pub fn new(model: Model, sampler: zero_infer::SamplerConfig, block_size: usize, transport: T) -> Self {
-        let engine = Engine::new_paged(model, sampler, block_size);
+        Self::new_shared(Arc::new(model), sampler, block_size, transport)
+    }
+
+    /// Same as [`PrefillWorker::new`] but shares an existing model via `Arc`.
+    pub fn new_shared(
+        model: Arc<Model>,
+        sampler: zero_infer::SamplerConfig,
+        block_size: usize,
+        transport: T,
+    ) -> Self {
+        let engine = Engine::from_shared_model_paged(model, sampler, block_size);
         PrefillWorker { engine, transport, block_size }
     }
 
@@ -124,7 +135,17 @@ pub struct DecodeWorker<T: KvTransport> {
 
 impl<T: KvTransport> DecodeWorker<T> {
     pub fn new(model: Model, sampler: zero_infer::SamplerConfig, block_size: usize, transport: T) -> Self {
-        let engine = Engine::new_paged(model, sampler, block_size);
+        Self::new_shared(Arc::new(model), sampler, block_size, transport)
+    }
+
+    /// Same as [`DecodeWorker::new`] but shares an existing model via `Arc`.
+    pub fn new_shared(
+        model: Arc<Model>,
+        sampler: zero_infer::SamplerConfig,
+        block_size: usize,
+        transport: T,
+    ) -> Self {
+        let engine = Engine::from_shared_model_paged(model, sampler, block_size);
         DecodeWorker { engine, transport }
     }
 

@@ -40,6 +40,32 @@ pub trait KvTransport {
   `KvBlock`s by value). Errors: `DuplicateRequest`, `NotFound`,
   `HandleMismatch`, `Corrupt`.
 
+## Remote RPC services & HTTP router
+
+`zero-serve/src/rpc.rs` adds TCP services and clients that wrap the workers:
+
+- **Prefill service** (`spawn_prefill_service(addr, Arc<Model>, sampler, block_size)`):
+  one length-prefixed binary request (`0ZPREQ` v1: request id + prompt tokens)
+  per connection; runs `PrefillWorker`, replies `0ZPRSP` with `PrefillResult`
+  metadata + encoded `0ZKVBAT` KV blocks. Errors are returned as error
+  replies. Blocks are captured in-memory via `CaptureTransport`.
+- **Decode service** (`spawn_decode_service(...)`): request `0ZDREQ` carries
+  the handle, first token, decode params, prompt tail and `0ZKVBAT` payload;
+  validates/decodes blocks, imports via `OneShotTransport`, replies `0ZDRSP`
+  with tokens or an error.
+- **Clients**: `PrefillClient::prefill(request_id, prompt)` and
+  `DecodeClient::decode(&DecodeRequest, &[KvBlock])`.
+- **Binaries**: `0z-prefill` and `0z-decode` (same model/sampler/block-size
+  flags, `--addr` to bind, default `:9101` / `:9102`).
+
+`zero-server`'s `DisaggRouter` chains prefill client → decode client per
+request (stateless, one TCP connection per RPC), tracks stats, and
+`Server::start_remote` exposes the same HTTP API backed by the router.
+`0z-server --prefill-addr A --decode-addr B --config FILE` runs as the router
+without loading model weights. End-to-end test: HTTP → remote prefill service →
+KV blocks → remote decode service → token ids, matching a single-engine greedy
+run. Three-process smoke test verified with the tiny config.
+
 ## Parity and limitations
 
 - Greedy split generation is **bit-identical** to a single `Engine::generate`
@@ -48,8 +74,11 @@ pub trait KvTransport {
 - Stochastic sampling: prefill and decode workers currently keep independent
   RNG streams; seeded exact parity would require carrying RNG state in the
   handoff.
-- In-process only: no serialization copy, no network. Next step is a
-  TCP/framed `KvTransport` (framing KV batch bytes + handle), `zero-server`
-  HTTP API with continuous batching/prefix caching, and then RDMA/multi-node.
-- No prefix-cache sharing between requests yet; every request exports its own
-  pages.
+- In-process transport moves blocks by value; `TcpTransport`/`0ZKVTX` and the
+  RPC services serialize framing the KV blocks over real TCP loopback.
+- Remote router mode opens a fresh TCP connection per RPC and has no KV
+  transport pooling, no prefix cache integration, and no retry/timeout
+  recovery beyond socket timeouts; it is single prefill service + single
+  decode service (no load balancing across replicas yet).
+- No prefix-cache sharing between requests yet in the worker/router path;
+  the local `zero-server` scheduler has an in-process block prefix cache.

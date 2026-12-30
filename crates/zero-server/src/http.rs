@@ -19,13 +19,15 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use zero_core::ModelConfig;
 use zero_econ::json::{parse_json, JsonValue};
 use zero_infer::SamplerConfig;
 use zero_model::Model;
 use zero_tokenizer::{decode, encode, BpeVocab, EOS_ID};
 
+use crate::disagg::DisaggRouter;
 use crate::scheduler::{
-    spawn_scheduler, SchedulerConfig, SchedulerHandle, SchedulerStats,
+    spawn_scheduler, Generation, SchedulerConfig, SchedulerHandle, SchedulerStats,
 };
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
@@ -128,18 +130,44 @@ impl HttpResponse {
     }
 }
 
+enum Backend {
+    Local(SchedulerHandle),
+    Remote(Arc<DisaggRouter>),
+}
+
+impl Backend {
+    fn generate(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+    ) -> Result<Generation, String> {
+        match self {
+            Backend::Local(scheduler) => scheduler.generate(prompt, max_new, eos),
+            Backend::Remote(router) => router.generate(prompt, max_new, eos),
+        }
+    }
+
+    fn stats(&self) -> SchedulerStats {
+        match self {
+            Backend::Local(scheduler) => scheduler.stats(),
+            Backend::Remote(router) => router.stats(),
+        }
+    }
+}
+
 /// Shared state used by connection threads to answer requests.
 struct AppState {
-    model: Arc<Model>,
+    cfg: ModelConfig,
     vocab: Arc<BpeVocab>,
-    scheduler: SchedulerHandle,
-    sched_cfg: SchedulerConfig,
+    backend: Backend,
+    block_size: usize,
     max_body_bytes: usize,
 }
 
 pub struct ServerHandle {
     addr: SocketAddr,
-    scheduler: SchedulerHandle,
+    scheduler: Option<SchedulerHandle>,
     stop: Arc<AtomicBool>,
 }
 
@@ -148,8 +176,9 @@ impl ServerHandle {
         self.addr
     }
 
-    pub fn scheduler(&self) -> &SchedulerHandle {
-        &self.scheduler
+    /// Present when the server runs the local scheduler backend.
+    pub fn scheduler(&self) -> Option<&SchedulerHandle> {
+        self.scheduler.as_ref()
     }
 
     pub fn shutdown(&self) {
@@ -160,7 +189,7 @@ impl ServerHandle {
 pub struct Server;
 
 impl Server {
-    /// Bind and start the scheduler + HTTP accept loop on `addr` (use
+    /// Bind and start the local scheduler + HTTP accept loop on `addr` (use
     /// `127.0.0.1:0` for an ephemeral port).
     pub fn start(
         addr: &str,
@@ -180,16 +209,68 @@ impl Server {
                 ),
             ));
         }
+        let cfg = model.cfg.clone();
+        let block_size = sched_cfg.block_size.max(1);
+        let scheduler = spawn_scheduler(Arc::clone(&model), sampler, sched_cfg);
+        let handle = Self::start_with_backend(
+            addr,
+            cfg,
+            vocab,
+            Backend::Local(scheduler.clone()),
+            block_size,
+            server_cfg,
+        )?;
+        Ok(ServerHandle { scheduler: Some(scheduler), ..handle })
+    }
+
+    /// Bind and start the HTTP accept loop backed by remote prefill/decode
+    /// worker services (no local model weights needed; only `cfg` for
+    /// `/v1/models` metadata).
+    pub fn start_remote(
+        addr: &str,
+        cfg: ModelConfig,
+        vocab: Arc<BpeVocab>,
+        router: Arc<DisaggRouter>,
+        block_size: usize,
+        server_cfg: ServerConfig,
+    ) -> std::io::Result<ServerHandle> {
+        if vocab.len() > cfg.vocab_size {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "tokenizer vocab ({}) larger than model vocab_size ({})",
+                    vocab.len(),
+                    cfg.vocab_size
+                ),
+            ));
+        }
+        Self::start_with_backend(
+            addr,
+            cfg,
+            vocab,
+            Backend::Remote(router),
+            block_size.max(1),
+            server_cfg,
+        )
+    }
+
+    fn start_with_backend(
+        addr: &str,
+        cfg: ModelConfig,
+        vocab: Arc<BpeVocab>,
+        backend: Backend,
+        block_size: usize,
+        server_cfg: ServerConfig,
+    ) -> std::io::Result<ServerHandle> {
         let listener = TcpListener::bind(addr)?;
         let local_addr = listener.local_addr()?;
         listener.set_nonblocking(true)?;
-        let scheduler = spawn_scheduler(Arc::clone(&model), sampler, sched_cfg.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(AppState {
-            model,
+            cfg,
             vocab,
-            scheduler: scheduler.clone(),
-            sched_cfg,
+            backend,
+            block_size,
             max_body_bytes: server_cfg.max_body_bytes,
         });
         let stop_thread = Arc::clone(&stop);
@@ -198,7 +279,7 @@ impl Server {
             .spawn(move || accept_loop(listener, state, stop_thread))?;
         Ok(ServerHandle {
             addr: local_addr,
-            scheduler,
+            scheduler: None,
             stop,
         })
     }
@@ -316,9 +397,9 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
         ("GET", "/health") => {
             HttpResponse::json(200, &JsonValue::Object(vec![("status".into(), JsonValue::String("ok".into()))]))
         }
-        ("GET", "/stats") => stats_response(&state.scheduler.stats()),
+        ("GET", "/stats") => stats_response(&state.backend.stats()),
         ("GET", "/v1/models") => {
-            let cfg = &state.model.cfg;
+            let cfg = &state.cfg;
             let kv_bytes_per_token =
                 2 * cfg.unique_blocks * cfg.n_kv_heads * cfg.head_dim * 4;
             HttpResponse::json(
@@ -334,7 +415,7 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
                             ("context_len".into(), JsonValue::Number(cfg.context_len as f64)),
                             ("unique_blocks".into(), JsonValue::Number(cfg.unique_blocks as f64)),
                             ("loops".into(), JsonValue::Number(cfg.loops as f64)),
-                            ("block_size".into(), JsonValue::Number(state.sched_cfg.block_size as f64)),
+                            ("block_size".into(), JsonValue::Number(state.block_size as f64)),
                             ("kv_bytes_per_token".into(), JsonValue::Number(kv_bytes_per_token as f64)),
                         ])]),
                     ),
@@ -464,12 +545,12 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             _ => return HttpResponse::error(400, "`eos` must be a token id"),
         },
     };
-    let cfg = &state.model.cfg;
+    let cfg = &state.cfg;
     let prompt_tokens = prompt.len();
     if let Some(&bad) = prompt.iter().find(|&&t| t >= cfg.vocab_size) {
         return HttpResponse::error(400, &format!("prompt token {bad} >= vocab_size {}", cfg.vocab_size));
     }
-    let gen = match state.scheduler.generate(prompt, max_tokens, eos) {
+    let gen = match state.backend.generate(prompt, max_tokens, eos) {
         Ok(g) => g,
         Err(e) => return HttpResponse::error(500, &e),
     };

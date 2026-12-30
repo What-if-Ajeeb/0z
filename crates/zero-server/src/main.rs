@@ -8,13 +8,14 @@ use zero_infer::SamplerConfig;
 use zero_model::{Model, Weights};
 use zero_server::http::ServerConfig;
 use zero_server::scheduler::SchedulerConfig;
-use zero_server::Server;
+use zero_server::{DisaggRouter, Server};
 use zero_tokenizer::BpeVocab;
 
 const USAGE: &str = "\
 usage: 0z-server (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
                   [--addr HOST:PORT] [--seed N]
                   [--temperature F] [--top-k N] [--top-p F] [--repetition-penalty F]
+                  [--prefill-addr HOST:PORT --decode-addr HOST:PORT]
                   [--block-size N] [--max-active N]
                   [--prefix-cache-entries N] [--prefix-cache-tokens N]
                   [--max-new-limit N] [--max-body-bytes N]";
@@ -40,6 +41,8 @@ fn run() -> Result<(), String> {
     let mut repetition_penalty = s.repetition_penalty;
     let mut sched = SchedulerConfig::default();
     let mut max_body_bytes = ServerConfig::default().max_body_bytes;
+    let mut prefill_addr: Option<String> = None;
+    let mut decode_addr: Option<String> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -77,6 +80,12 @@ fn run() -> Result<(), String> {
             }
             "--max-new-limit" => sched.max_new_limit = parse("--max-new-limit", &args, &mut i)?,
             "--max-body-bytes" => max_body_bytes = parse("--max-body-bytes", &args, &mut i)?,
+            "--prefill-addr" => {
+                prefill_addr = Some(parse("--prefill-addr", &args, &mut i)?);
+            }
+            "--decode-addr" => {
+                decode_addr = Some(parse("--decode-addr", &args, &mut i)?);
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -85,6 +94,49 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if prefill_addr.is_some() || decode_addr.is_some() {
+        let (Some(prefill_addr), Some(decode_addr)) = (prefill_addr, decode_addr) else {
+            return Err("--prefill-addr and --decode-addr must be given together".into());
+        };
+        let cfg = if let Some(path) = &model_path {
+            let file = ModelFile::open(path).map_err(|e| format!("model load failed: {e}"))?;
+            ModelConfig::from_toml_str(&file.config).map_err(|e| e.to_string())?
+        } else {
+            let src = std::fs::read_to_string(&config_path)
+                .map_err(|e| format!("cannot read config {config_path}: {e}"))?;
+            ModelConfig::from_toml_str(&src).map_err(|e| e.to_string())?
+        };
+        let vocab = match &vocab_path {
+            Some(path) => BpeVocab::load(path).map_err(|e| format!("vocab load failed: {e}"))?,
+            None => BpeVocab::base(),
+        };
+        let prefill: std::net::SocketAddr = prefill_addr
+            .parse()
+            .map_err(|_| format!("invalid --prefill-addr: {prefill_addr}"))?;
+        let decode: std::net::SocketAddr = decode_addr
+            .parse()
+            .map_err(|_| format!("invalid --decode-addr: {decode_addr}"))?;
+        let router = Arc::new(DisaggRouter::new(prefill, decode));
+        let block_size = sched.block_size;
+        let handle = Server::start_remote(
+            &addr,
+            cfg,
+            Arc::new(vocab),
+            router,
+            block_size,
+            ServerConfig { max_body_bytes },
+        )
+        .map_err(|e| format!("failed to start server on {addr}: {e}"))?;
+        println!(
+            "0z-server (disagg router) listening on http://{} -> prefill {} decode {} (block_size={block_size})",
+            handle.addr(),
+            prefill,
+            decode
+        );
+        loop {
+            std::thread::park();
+        }
+    }
     let model = if let Some(path) = &model_path {
         let file = ModelFile::open(path).map_err(|e| format!("model load failed: {e}"))?;
         let cfg = ModelConfig::from_toml_str(&file.config).map_err(|e| e.to_string())?;

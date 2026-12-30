@@ -20,6 +20,7 @@
 //! exact seeded parity were required).
 
 pub mod protocol;
+pub mod rpc;
 pub mod transport;
 pub mod worker;
 
@@ -28,6 +29,10 @@ pub use protocol::{
     KV_FRAME_HEADER_LEN, KV_FRAME_MAGIC, KV_FRAME_VERSION,
 };
 pub use transport::{InProcessTransport, KvTransport, TcpTransport};
+pub use rpc::{
+    spawn_decode_service, spawn_prefill_service, CaptureTransport, DecodeClient, OneShotTransport,
+    PrefillClient, ServiceHandle,
+};
 pub use worker::{
     DecodeRequest, DecodeResult, DecodeWorker, PrefillResult, PrefillWorker, ServeError,
 };
