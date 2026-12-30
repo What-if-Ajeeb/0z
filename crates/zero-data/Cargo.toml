@@ -5,3 +5,25 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+zero-format = { workspace = true }
+zero-tokenizer = { workspace = true }
+
+[[bin]]
+name = "0z-data-fetch"
+path = "src/bin/fetch.rs"
+
+[[bin]]
+name = "0z-data-extract"
+path = "src/bin/extract.rs"
+
+[[bin]]
+name = "0z-data-clean"
+path = "src/bin/clean.rs"
+
+[[bin]]
+name = "0z-data-tok"
+path = "src/bin/tok.rs"
+
+[[bin]]
+name = "0z-data-pack"
+path = "src/bin/pack.rs"

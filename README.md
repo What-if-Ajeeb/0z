@@ -49,6 +49,8 @@ crates/
 - **P2** (done, reference fp32 CPU): tape autograd for the full looped MoE graph,
   CE + load-balance + router z-loss + deep supervision per loop, AdamW with grad
   clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config
+- **P4 prep** (done): `zero-data` pipeline (fetch/extract/clean/lang-ID/dedup/
+  tokenize/pack) with CLI tools `0z-data-*`
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),
@@ -89,6 +91,14 @@ $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
            --lr 0.003 --save /tmp/tiny-trained.0z
 $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
            --steps 20 --seq-len 8 --save /tmp/tiny-trained.0z
+
+# data pipeline (own tokenizer -> .0zdata shards; see docs/dataset.md)
+$BIN tokenize --train 280 --save /tmp/tiny.0ztok "some corpus text ..."
+# (build crate binaries with: cargo build -p zero-data --bins)
+0z-data-extract --input raw/ --out docs.0zdocs
+0z-data-clean --input docs.0zdocs --out clean.0zdocs
+0z-data-tok --input clean.0zdocs --vocab /tmp/tiny.0ztok --out /tmp/shards
+0z-data-pack --out-dir /tmp/packed --tokens-per-shard 1000000 /tmp/shards/train-*.0zdata
 
 # GPU training (build with `--features zero-gpu/cuda` and an NVIDIA GPU)
 $BIN train-gpu --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \

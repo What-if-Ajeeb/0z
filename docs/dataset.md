@@ -33,7 +33,35 @@ Small validation corpus first: ~1–2B tokens (English 70%, Bangla 15%, Devanaga
 5. **Normalize** — Unicode NFC, careful handling of Bangla/Devanagari conjuncts
 6. **Dedup** — exact hash + MinHash near-dedup
 7. **Tokenize** — own BPE, packed `.0zdata` shards (u16 token IDs)
-8. **Split** — train/val, eval decontamination
+8. **Split** — deterministic train/val by document hash, eval decontamination
+
+## Implemented pipeline (`crates/zero-data`)
+
+Pure Rust (std + own crates). Intermediate documents use a small length-prefixed
+`.0zdocs` stream format (`record.rs`). Binaries:
+
+```sh
+# manifest lines: `source [TAB dest]` (local file/dir, or plain http:// URL)
+0z-data-fetch   --manifest manifest.txt --out staged/
+0z-data-extract --input staged/ --out docs.0zdocs        # HTML->text, skips binary
+0z-data-clean   --input docs.0zdocs --out clean.0zdocs   # lang ID, quality, exact+MinHash dedup
+0z-data-tok     --input clean.0zdocs --vocab tok.0ztok --out shards/ \
+                --tokens-per-shard 1000000 --val-permille 10
+0z-data-pack    --out-dir packed/ --name train --tokens-per-shard 1000000 shards/train-*.0zdata
+```
+
+Libraries:
+
+- `langid`: deterministic Unicode-range script counts; 25% Bangla/Devanagari
+  letter share classifies bn/hi, code-marker density classifies code, else en.
+- `clean`: conservative whitespace/control normalization preserving Bangla and
+  Devanagari combining marks; URL/email/phone stripping; min chars/words,
+  symbol/digit ratio, line repetition filters; simple HTML-to-text with entity
+  decoding.
+- `dedup`: 128-bit normalized-text exact dedup + MinHash LSH (128 hashes, 32
+  bands, 5-word shingles default) with exact Jaccard verification.
+- `tokenize`: own BPE (`<|bos|>`/`<|eos|>` optional), deterministic val split
+  by FNV hash permille, `.0zdata` u16 shard packing and re-sharding.
 
 ## Storage
 
