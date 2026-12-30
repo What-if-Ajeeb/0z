@@ -6,6 +6,8 @@ pub mod econ;
 pub mod generate;
 pub mod gpu;
 pub mod inspect;
+pub mod swebench;
+pub mod swebench_tasks;
 pub mod tokenize;
 pub mod train;
 pub mod train_gpu;

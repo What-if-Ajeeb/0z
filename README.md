@@ -65,8 +65,9 @@ crates/
   token-streamed decode RPC (`0ZDSTM`/`0ZDTKN`) with early-stop cancellation;
   SSE token streaming (`stream: true`) with incremental UTF-8 decoding and
   client-disconnect cancellation; `0z-harness` simulated-user concurrent HTTP
-  test suite; embedded **0z Web** UI at `GET /` (chat with streaming + stop
-  and localStorage sessions, browser harness tab, live status tab)
+  test suite; `0z swe-bench` executable 56-task Rust/Python/JS/C repair benchmark
+  (see `docs/swe-bench.md`); embedded **0z Web** UI at `GET /` (chat with
+  streaming + stop and localStorage sessions, browser harness tab, live status tab)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),
@@ -126,6 +127,10 @@ cargo build -p zero-server --bins
 # open http://localhost:8080/ in a browser (Chat / Harness / Status)
 target/debug/0z-harness --base http://127.0.0.1:8080 --users 4 --requests 4 \
   --prompt "0z is a" --max-tokens 12
+
+# executable SWE repair benchmark (see docs/swe-bench.md)
+$BIN swe-bench --self-test
+$BIN swe-bench --base http://127.0.0.1:8080 --out /tmp/swe_bench_report.json
 
 # benchmark + cluster economics (no GPU needed; see docs/economics.md)
 $BIN bench --random --config configs/model/0z-tiny.toml --prompt-tokens 16 \

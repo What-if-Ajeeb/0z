@@ -18,6 +18,7 @@ COMMANDS:
     train               CPU training loop (--config, --data/--steps, --save)
     train-gpu           CUDA training loop via zero-gpu kernels (--config, --device)
     bench               measure single-stream prefill/decode throughput (JSON report)
+    swe-bench           executable SWE benchmark against a live HTTP server
     econ                cluster economics + P:D split from a bench report
     gpu                 show CUDA build status and device information
     help                show this help
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
         "train-gpu" => cmd::train_gpu::run(rest),
         "gpu" => cmd::gpu::run(rest),
         "bench" => cmd::bench::run(rest),
+        "swe-bench" => cmd::swebench::run(rest),
         "econ" => cmd::econ::run(rest),
         other => {
             eprintln!("unknown command: {other}\n");

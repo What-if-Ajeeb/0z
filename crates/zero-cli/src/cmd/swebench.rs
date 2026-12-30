@@ -1,0 +1,838 @@
+//! `0z swe-bench` — executable, self-contained SWE-style benchmark.
+//!
+//! Sends each task issue to a live 0z HTTP server, extracts the proposed code
+//! from the model reply, then actually compiles/runs it against hidden tests
+//! using the local `rustc`, `python3`, `node` and `gcc` toolchains. A task
+//! passes only when the executed test program exits cleanly and prints the
+//! pass marker.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use zero_econ::json::{parse_json, JsonValue};
+
+use super::swebench_tasks::TASKS;
+
+const USAGE: &str = "\
+usage: 0z swe-bench [--base URL] [--filter TEXT] [--language LANG]
+                    [--category CAT] [--max-tokens N] [--timeout-sec N]
+                    [--json] [--out FILE] [--verbose] [--list] [--self-test]
+
+Runs the built-in executable SWE benchmark against a live 0z server.
+  --base URL       server base URL (default http://127.0.0.1:8080)
+  --filter TEXT    only tasks whose id/prompt contains TEXT (case-insensitive)
+  --language LANG  rust | python | javascript | c
+  --category CAT   feature | bugfix | edge-case | algorithm
+  --max-tokens N   completion budget per task (default 64)
+  --timeout-sec N  HTTP timeout in seconds (default 30)
+  --json           emit JSON report on stdout
+  --out FILE       also write JSON report to FILE
+  --verbose        print prompt/reply/code/test failure details
+  --list           list selected tasks and exit
+  --self-test      validate the benchmark by running reference solutions
+                   (does not need a server)";
+
+const MARKER: &str = "__SWEBENCH_OK__";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    Rust,
+    Python,
+    JavaScript,
+    C,
+}
+
+impl Lang {
+    pub fn name(self) -> &'static str {
+        match self {
+            Lang::Rust => "rust",
+            Lang::Python => "python",
+            Lang::JavaScript => "javascript",
+            Lang::C => "c",
+        }
+    }
+}
+
+pub struct Task {
+    pub id: &'static str,
+    pub lang: Lang,
+    pub category: &'static str,
+    pub prompt: &'static str,
+    pub solution: &'static str,
+    pub test: &'static str,
+}
+
+struct Opts {
+    base: String,
+    filter: Option<String>,
+    language: Option<String>,
+    category: Option<String>,
+    max_tokens: usize,
+    timeout: Duration,
+    json: bool,
+    out: Option<String>,
+    verbose: bool,
+    list: bool,
+    self_test: bool,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts {
+            base: "http://127.0.0.1:8080".into(),
+            filter: None,
+            language: None,
+            category: None,
+            max_tokens: 64,
+            timeout: Duration::from_secs(30),
+            json: false,
+            out: None,
+            verbose: false,
+            list: false,
+            self_test: false,
+        }
+    }
+}
+
+fn jstr(s: &str) -> JsonValue {
+    JsonValue::String(s.to_string())
+}
+
+fn jnum(n: f64) -> JsonValue {
+    JsonValue::Number(n)
+}
+
+fn jobj(fields: Vec<(&str, JsonValue)>) -> JsonValue {
+    JsonValue::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+fn parse_base(base: &str) -> Result<String, String> {
+    let rest = base
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("only http:// URLs are supported, got {base}"))?;
+    let host = rest.split('/').next().unwrap_or("").trim();
+    if host.is_empty() {
+        return Err(format!("invalid base URL: {base}"));
+    }
+    Ok(host.to_string())
+}
+
+fn build_http_request(host: &str, method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
+    let body = body.unwrap_or("");
+    format!(
+        "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes()
+}
+
+fn http_request(
+    host: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    timeout: Duration,
+) -> Result<(u16, Vec<u8>), String> {
+    let mut stream = TcpStream::connect(host).map_err(|e| format!("connect {host}: {e}"))?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| format!("set read timeout: {e}"))?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|e| format!("set write timeout: {e}"))?;
+    let req = build_http_request(host, method, path, body);
+    stream
+        .write_all(&req)
+        .map_err(|e| format!("write {path}: {e}"))?;
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|e| format!("read {path}: {e}"))?;
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| "malformed HTTP response (no header terminator)".to_string())?;
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let body_raw = &raw[split + 4..];
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().ok_or_else(|| "empty HTTP response".to_string())?;
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| format!("bad status line: {status_line}"))?
+        .parse::<u16>()
+        .map_err(|_| format!("bad status code in: {status_line}"))?;
+    let mut chunked = false;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("transfer-encoding")
+                && v.to_ascii_lowercase().contains("chunked")
+            {
+                chunked = true;
+            }
+        }
+    }
+    let body_bytes = if chunked {
+        decode_chunked(body_raw)?
+    } else {
+        body_raw.to_vec()
+    };
+    Ok((status, body_bytes))
+}
+
+fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    loop {
+        let pos = rest
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or_else(|| "missing chunk-size line".to_string())?;
+        let line = std::str::from_utf8(&rest[..pos]).map_err(|e| e.to_string())?;
+        let size_hex = line.split(';').next().unwrap_or(line).trim();
+        let size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| format!("invalid chunk size {size_hex:?}"))?;
+        rest = &rest[pos + 2..];
+        if size == 0 {
+            break;
+        }
+        if rest.len() < size + 2 {
+            return Err("truncated chunked body".into());
+        }
+        out.extend_from_slice(&rest[..size]);
+        rest = &rest[size + 2..];
+    }
+    Ok(out)
+}
+
+fn health_ok(host: &str, timeout: Duration) -> bool {
+    matches!(http_request(host, "GET", "/health", None, timeout), Ok((200, _)))
+}
+
+fn chat_request(
+    host: &str,
+    prompt: &str,
+    max_tokens: usize,
+    timeout: Duration,
+) -> Result<(String, Option<u64>), String> {
+    let body = jobj(vec![
+        (
+            "messages",
+            JsonValue::Array(vec![jobj(vec![
+                ("role", jstr("user")),
+                ("content", jstr(prompt)),
+            ])]),
+        ),
+        ("max_tokens", jnum(max_tokens as f64)),
+        ("stream", JsonValue::Bool(false)),
+    ])
+    .to_json_string();
+    let (status, bytes) = http_request(host, "POST", "/v1/chat/completions", Some(&body), timeout)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let parsed = parse_json(&text).map_err(|e| format!("invalid JSON response: {e}; body={:?}", &text[..text.len().min(200)]))?;
+    if status != 200 {
+        return Err(format!("HTTP {status}: {}", text.chars().take(240).collect::<String>()));
+    }
+    let content = parsed
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|c| c.as_str())
+        .ok_or_else(|| "response missing choices[0].message.content".to_string())?
+        .to_string();
+    let tokens = parsed
+        .get("usage")
+        .and_then(|u| u.get("completion_tokens"))
+        .and_then(|t| t.as_u64());
+    Ok((content, tokens))
+}
+
+fn strip_role(text: &str) -> String {
+    let t = text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '?' | '!' | '.' | ','));
+    if t.get(..10).map(|p| p.eq_ignore_ascii_case("assistant:")).unwrap_or(false) {
+        t[10..].trim_start().to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn is_lang_label(s: &str) -> bool {
+    matches!(
+        s.to_ascii_lowercase().as_str(),
+        "rust" | "rs" | "python" | "py" | "javascript" | "js" | "node" | "c" | "h"
+    )
+}
+
+fn lang_matches(lang: Lang, label: &str) -> bool {
+    match (lang, label) {
+        (Lang::Rust, "rust" | "rs") => true,
+        (Lang::Python, "python" | "py") => true,
+        (Lang::JavaScript, "javascript" | "js" | "node") => true,
+        (Lang::C, "c" | "h") => true,
+        _ => false,
+    }
+}
+
+/// Extract a code block from a model reply, supporting both normal fenced
+/// blocks and single-line fences produced by tokenizers that collapse newlines.
+fn extract_code(reply: &str, lang: Lang) -> Option<String> {
+    let clean = strip_role(reply);
+    let mut blocks: Vec<(Option<String>, String)> = Vec::new();
+    let mut pos = 0usize;
+    while let Some(open_rel) = clean[pos..].find("```") {
+        let after = pos + open_rel + 3;
+        let Some(close_rel) = clean[after..].find("```") else {
+            break;
+        };
+        let close = after + close_rel;
+        let mut inner = clean[after..close].trim().to_string();
+        let mut info: Option<String> = None;
+        if !inner.is_empty() {
+            if let Some(nl) = inner.find('\n') {
+                let first = inner[..nl].trim();
+                if !first.is_empty() && first.split_whitespace().count() == 1 && is_lang_label(first) {
+                    info = Some(first.to_ascii_lowercase());
+                    inner = inner[nl + 1..].trim_start().to_string();
+                }
+            } else if let Some(sp) = inner.find(char::is_whitespace) {
+                let first = &inner[..sp];
+                if is_lang_label(first) {
+                    info = Some(first.to_ascii_lowercase());
+                    inner = inner[sp..].trim_start().to_string();
+                }
+            } else if is_lang_label(&inner) {
+                info = Some(inner.to_ascii_lowercase());
+                inner.clear();
+            }
+        }
+        blocks.push((info, inner));
+        pos = close + 3;
+    }
+    if !blocks.is_empty() {
+        let matching = blocks.iter().position(|(info, code)| {
+            !code.is_empty()
+                && info
+                    .as_deref()
+                    .map(|l| lang_matches(lang, l))
+                    .unwrap_or(true)
+        });
+        if let Some(i) = matching {
+            return Some(blocks[i].1.clone());
+        }
+        if let Some((_, code)) = blocks.into_iter().find(|(_, c)| !c.is_empty()) {
+            return Some(code);
+        }
+    }
+    let fallback = clean.trim();
+    if fallback.is_empty() {
+        None
+    } else {
+        Some(fallback.to_string())
+    }
+}
+
+fn build_source(task: &Task, code: &str) -> (String, &'static str) {
+    match task.lang {
+        Lang::Python => (
+            format!("{code}\n{}\nprint(\"{MARKER}\")\n", task.test),
+            "main.py",
+        ),
+        Lang::JavaScript => (
+            format!(
+                "{code}\nconst __assert = require('assert');\n{}\nconsole.log('{MARKER}');\n",
+                task.test
+            ),
+            "main.js",
+        ),
+        Lang::Rust => (
+            format!(
+                "{code}\nfn main() {{\n{}\nprintln!(\"{MARKER}\");\n}}\n",
+                task.test
+            ),
+            "main.rs",
+        ),
+        Lang::C => (
+            format!(
+                "#include <stdio.h>\n#include <assert.h>\n{code}\nint main(void) {{\n{}\nputs(\"{MARKER}\");\nreturn 0;\n}}\n",
+                task.test
+            ),
+            "main.c",
+        ),
+    }
+}
+
+fn run_cmd(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn {:?}: {e}", cmd.get_program()))?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                return child
+                    .wait_with_output()
+                    .map_err(|e| format!("wait output: {e}"));
+            }
+            Ok(None) => {
+                if start.elapsed() > timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("timed out after {} ms", timeout.as_millis()));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(format!("wait: {e}")),
+        }
+    }
+}
+
+fn excerpt(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let raw = if !stderr.trim().is_empty() {
+        stderr.trim().to_string()
+    } else {
+        stdout.trim().to_string()
+    };
+    raw.chars().take(600).collect()
+}
+
+fn compile_error(out: &Output) -> String {
+    format!("compile failed: {}", excerpt(out))
+}
+
+fn run_code(task: &Task, code: &str, timeout: Duration) -> Result<(), String> {
+    let workdir = std::env::temp_dir().join(format!(
+        "0z-swebench-{}-{}",
+        std::process::id(),
+        task.id
+    ));
+    if workdir.exists() {
+        let _ = std::fs::remove_dir_all(&workdir);
+    }
+    std::fs::create_dir_all(&workdir).map_err(|e| format!("mkdir {:?}: {e}", workdir))?;
+    let (source, filename) = build_source(task, code);
+    let src_path: PathBuf = workdir.join(filename);
+    if let Err(e) = std::fs::write(&src_path, source) {
+        let _ = std::fs::remove_dir_all(&workdir);
+        return Err(format!("write {:?}: {e}", src_path));
+    }
+    let result = run_code_inner(task, &workdir, filename, timeout);
+    let _ = std::fs::remove_dir_all(&workdir);
+    result
+}
+
+fn run_code_inner(
+    task: &Task,
+    workdir: &Path,
+    filename: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    let compile_timeout = timeout.max(Duration::from_secs(15));
+    match task.lang {
+        Lang::Python => {
+            let mut cmd = Command::new("python3");
+            cmd.arg("-I").arg(filename).current_dir(workdir);
+            let out = run_cmd(cmd, timeout)?;
+            check_run(task, &out)
+        }
+        Lang::JavaScript => {
+            let mut cmd = Command::new("node");
+            cmd.arg(filename).current_dir(workdir);
+            let out = run_cmd(cmd, timeout)?;
+            check_run(task, &out)
+        }
+        Lang::Rust => {
+            let mut c = Command::new("rustc");
+            c.args(["--edition=2021", filename, "-o", "prog"]).current_dir(workdir);
+            let build = run_cmd(c, compile_timeout)?;
+            if !build.status.success() {
+                return Err(compile_error(&build));
+            }
+            let mut run = Command::new("./prog");
+            run.current_dir(workdir);
+            let out = run_cmd(run, timeout)?;
+            check_run(task, &out)
+        }
+        Lang::C => {
+            let mut c = Command::new("gcc");
+            c.args(["-std=c11", filename, "-o", "prog", "-lm"]).current_dir(workdir);
+            let build = run_cmd(c, compile_timeout)?;
+            if !build.status.success() {
+                return Err(compile_error(&build));
+            }
+            let mut run = Command::new("./prog");
+            run.current_dir(workdir);
+            let out = run_cmd(run, timeout)?;
+            check_run(task, &out)
+        }
+    }
+}
+
+fn check_run(task: &Task, out: &Output) -> Result<(), String> {
+    if !out.status.success() {
+        return Err(format!("test failed ({}): {}", task.id, excerpt(out)));
+    }
+    if !String::from_utf8_lossy(&out.stdout).contains(MARKER) {
+        return Err(format!("pass marker missing: {}", excerpt(out)));
+    }
+    Ok(())
+}
+
+struct TaskResult {
+    task: &'static Task,
+    passed: bool,
+    duration_ms: f64,
+    completion_tokens: Option<u64>,
+    reply: String,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+fn select_tasks(opts: &Opts) -> Vec<&'static Task> {
+    let filt = opts.filter.as_ref().map(|s| s.to_ascii_lowercase());
+    let lang = opts.language.as_ref().map(|s| s.to_ascii_lowercase());
+    let cat = opts.category.as_ref().map(|s| s.to_ascii_lowercase());
+    TASKS
+        .iter()
+        .filter(|t| {
+            if let Some(f) = &filt {
+                if !t.id.to_ascii_lowercase().contains(f)
+                    && !t.prompt.to_ascii_lowercase().contains(f)
+                {
+                    return false;
+                }
+            }
+            if let Some(l) = &lang {
+                if t.lang.name() != l.as_str() {
+                    return false;
+                }
+            }
+            if let Some(c) = &cat {
+                if t.category != c.as_str() {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Stat {
+    passed: usize,
+    total: usize,
+}
+
+fn json_stats(map: &BTreeMap<&'static str, Stat>) -> JsonValue {
+    JsonValue::Array(
+        map.iter()
+            .map(|(k, st)| {
+                jobj(vec![
+                    ("name", jstr(k)),
+                    ("passed", jnum(st.passed as f64)),
+                    ("total", jnum(st.total as f64)),
+                    (
+                        "score",
+                        jnum(if st.total == 0 {
+                            0.0
+                        } else {
+                            st.passed as f64 / st.total as f64
+                        }),
+                    ),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn build_report(opts: &Opts, results: &[TaskResult]) -> JsonValue {
+    let total = results.len();
+    let passed = results.iter().filter(|r| r.passed).count();
+    let mut by_lang: BTreeMap<&'static str, Stat> = BTreeMap::new();
+    let mut by_cat: BTreeMap<&'static str, Stat> = BTreeMap::new();
+    for r in results {
+        let le = by_lang.entry(r.task.lang.name()).or_default();
+        le.total += 1;
+        le.passed += usize::from(r.passed);
+        let ce = by_cat.entry(r.task.category).or_default();
+        ce.total += 1;
+        ce.passed += usize::from(r.passed);
+    }
+    let tasks_json = results
+        .iter()
+        .map(|r| {
+            jobj(vec![
+                ("id", jstr(r.task.id)),
+                ("language", jstr(r.task.lang.name())),
+                ("category", jstr(r.task.category)),
+                ("passed", JsonValue::Bool(r.passed)),
+                ("duration_ms", jnum(r.duration_ms)),
+                (
+                    "completion_tokens",
+                    r.completion_tokens
+                        .map(|n| jnum(n as f64))
+                        .unwrap_or(JsonValue::Null),
+                ),
+                ("prompt", jstr(r.task.prompt)),
+                ("reply", jstr(&r.reply)),
+                (
+                    "code",
+                    r.code.as_deref().map(jstr).unwrap_or(JsonValue::Null),
+                ),
+                (
+                    "error",
+                    r.error.as_deref().map(jstr).unwrap_or(JsonValue::Null),
+                ),
+            ])
+        })
+        .collect();
+    jobj(vec![
+        ("benchmark", jstr("0z-swe-bench")),
+        ("version", jstr("1")),
+        ("base", jstr(&opts.base)),
+        ("total", jnum(total as f64)),
+        ("passed", jnum(passed as f64)),
+        (
+            "score",
+            jnum(if total == 0 { 0.0 } else { passed as f64 / total as f64 }),
+        ),
+        ("by_language", json_stats(&by_lang)),
+        ("by_category", json_stats(&by_cat)),
+        ("tasks", JsonValue::Array(tasks_json)),
+    ])
+}
+
+fn short_error(err: &str) -> String {
+    let first = err.lines().next().unwrap_or(err).trim();
+    first.chars().take(140).collect()
+}
+
+fn run_live(opts: &Opts, tasks: &[&'static Task]) -> i32 {
+    let host = match parse_base(&opts.base) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("{e}\n{USAGE}");
+            return 2;
+        }
+    };
+    if !health_ok(&host, opts.timeout) {
+        eprintln!("cannot reach 0z server at {} (GET /health failed)", opts.base);
+        return 2;
+    }
+    if !opts.json {
+        println!(
+            "0z swe-bench: {} task(s) against {}",
+            tasks.len(),
+            opts.base
+        );
+    }
+    let mut results = Vec::with_capacity(tasks.len());
+    for &task in tasks {
+        let start = Instant::now();
+        let (reply, tokens, error, code) = match chat_request(
+            &host,
+            task.prompt,
+            opts.max_tokens,
+            opts.timeout,
+        ) {
+            Ok((reply, tokens)) => {
+                let code = extract_code(&reply, task.lang);
+                match &code {
+                    Some(c) => match run_code(task, c, Duration::from_secs(5)) {
+                        Ok(()) => (reply, tokens, None, code),
+                        Err(e) => (reply, tokens, Some(e), code),
+                    },
+                    None => (
+                        reply,
+                        tokens,
+                        Some("no code found in model reply".to_string()),
+                        code,
+                    ),
+                }
+            }
+            Err(e) => (String::new(), None, Some(e), None),
+        };
+        let passed = error.is_none();
+        let duration_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let r = TaskResult {
+            task,
+            passed,
+            duration_ms,
+            completion_tokens: tokens,
+            reply,
+            code,
+            error,
+        };
+        if !opts.json {
+            let status = if passed { "PASS" } else { "FAIL" };
+            let toks = r
+                .completion_tokens
+                .map(|n| format!("{n} tok"))
+                .unwrap_or_else(|| "- tok".into());
+            let tail = r
+                .error
+                .as_deref()
+                .map(|e| format!(" — {}", short_error(e)))
+                .unwrap_or_default();
+            println!(
+                "[{status}] {:<24} {:<10} {:<10} {:>5}ms {:>8}{}",
+                task.id,
+                task.lang.name(),
+                task.category,
+                duration_ms.round() as u64,
+                toks,
+                tail
+            );
+            if opts.verbose {
+                println!("  prompt: {}", task.prompt);
+                println!("  reply:  {:?}", r.reply);
+                if let Some(c) = &r.code {
+                    println!("  code:   {:?}", c);
+                }
+                if let Some(e) = &r.error {
+                    println!("  error:  {e}");
+                }
+            }
+        }
+        results.push(r);
+    }
+
+    let mut by_lang: BTreeMap<&'static str, Stat> = BTreeMap::new();
+    let mut by_cat: BTreeMap<&'static str, Stat> = BTreeMap::new();
+    for r in &results {
+        let le = by_lang.entry(r.task.lang.name()).or_default();
+        le.total += 1;
+        le.passed += usize::from(r.passed);
+        let ce = by_cat.entry(r.task.category).or_default();
+        ce.total += 1;
+        ce.passed += usize::from(r.passed);
+    }
+    let total = results.len();
+    let passed = results.iter().filter(|r| r.passed).count();
+    let report = build_report(opts, &results);
+    let report_json = report.to_json_string();
+    if let Some(path) = &opts.out {
+        if let Err(e) = std::fs::write(path, format!("{report_json}\n")) {
+            eprintln!("cannot write {path}: {e}");
+            return 1;
+        }
+    }
+    if opts.json {
+        println!("{report_json}");
+    } else {
+        println!("=== BY LANGUAGE ===");
+        for (name, st) in &by_lang {
+            println!("{:<10} {}/{}", name, st.passed, st.total);
+        }
+        println!("=== BY CATEGORY ===");
+        for (name, st) in &by_cat {
+            println!("{:<10} {}/{}", name, st.passed, st.total);
+        }
+        let pct = if total == 0 {
+            0.0
+        } else {
+            passed as f64 * 100.0 / total as f64
+        };
+        println!("=== SUMMARY ===");
+        println!("TOTAL {passed}/{total} ({pct:.1}%)");
+        if let Some(path) = &opts.out {
+            println!("report: {path}");
+        }
+    }
+    0
+}
+
+fn run_self_test(_opts: &Opts, tasks: &[&'static Task]) -> i32 {
+    let mut passed = 0usize;
+    for &task in tasks {
+        match run_code(task, task.solution, Duration::from_secs(10)) {
+            Ok(()) => {
+                passed += 1;
+                println!("[PASS] {} (reference solution)", task.id);
+            }
+            Err(e) => println!("[FAIL] {} (reference solution): {e}", task.id),
+        }
+    }
+    println!(
+        "self-test: {passed}/{} reference solutions passed",
+        tasks.len()
+    );
+    if passed == tasks.len() {
+        0
+    } else {
+        1
+    }
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let mut opts = Opts::default();
+    let fail = |msg: &str| -> i32 {
+        eprintln!("{msg}\n{USAGE}");
+        2
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let val = |i: &mut usize| -> String {
+            *i += 1;
+            if *i >= args.len() {
+                eprintln!("missing value for {flag}\n{USAGE}");
+                std::process::exit(2);
+            }
+            args[*i].clone()
+        };
+        match flag {
+            "--base" => opts.base = val(&mut i),
+            "--filter" | "--id" => opts.filter = Some(val(&mut i)),
+            "--language" | "--lang" => opts.language = Some(val(&mut i)),
+            "--category" | "--cat" => opts.category = Some(val(&mut i)),
+            "--max-tokens" => {
+                opts.max_tokens = match val(&mut i).parse() {
+                    Ok(v) if v > 0 => v,
+                    _ => return fail("invalid --max-tokens"),
+                };
+            }
+            "--timeout-sec" => {
+                opts.timeout = match val(&mut i).parse::<u64>() {
+                    Ok(v) if v > 0 => Duration::from_secs(v),
+                    _ => return fail("invalid --timeout-sec"),
+                };
+            }
+            "--json" => opts.json = true,
+            "--out" => opts.out = Some(val(&mut i)),
+            "--verbose" | "-v" => opts.verbose = true,
+            "--list" => opts.list = true,
+            "--self-test" => opts.self_test = true,
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return 0;
+            }
+            other => return fail(&format!("unknown argument: {other}")),
+        }
+        i += 1;
+    }
+
+    let tasks = select_tasks(&opts);
+    if tasks.is_empty() {
+        eprintln!("no tasks matched the selected filters");
+        return 2;
+    }
+    if opts.list {
+        for t in &tasks {
+            println!("{:<24} {:<10} {:<10} {}", t.id, t.lang.name(), t.category, t.prompt);
+        }
+        return 0;
+    }
+    if opts.self_test {
+        return run_self_test(&opts, &tasks);
+    }
+    run_live(&opts, &tasks)
+}
