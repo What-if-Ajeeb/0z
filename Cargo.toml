@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/zero-format",
+    "crates/zero-tokenizer",
+    "crates/zero-core",
+    "crates/zero-cpu",
+    "crates/zero-model",
+    "crates/zero-train",
+    "crates/zero-infer",
+    "crates/zero-gpu",
+    "crates/zero-dist",
+    "crates/zero-data",
+    "crates/zero-cli",
+    "crates/zero-server",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["0z contributors"]
+
+[workspace.dependencies]
+zero-format = { path = "crates/zero-format" }
+zero-tokenizer = { path = "crates/zero-tokenizer" }
+zero-core = { path = "crates/zero-core" }
+zero-cpu = { path = "crates/zero-cpu" }
+zero-model = { path = "crates/zero-model" }
+zero-train = { path = "crates/zero-train" }
+zero-infer = { path = "crates/zero-infer" }
+zero-gpu = { path = "crates/zero-gpu" }
+zero-dist = { path = "crates/zero-dist" }
+zero-data = { path = "crates/zero-data" }
+zero-server = { path = "crates/zero-server" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+[profile.bench]
+opt-level = 3
+lto = "thin"

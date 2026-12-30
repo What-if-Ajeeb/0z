@@ -1,0 +1,11 @@
+[package]
+name = "zero-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "0z-server"
+path = "src/main.rs"
+
+[dependencies]

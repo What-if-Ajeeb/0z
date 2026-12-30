@@ -1,0 +1,84 @@
+use crate::normalize::normalize;
+use crate::vocab::{BpeVocab, BOS_ID, EOS_ID, FIRST_MERGE_ID, UNK_ID};
+
+/// Pre-tokenize normalized text into word chunks.
+///
+/// A chunk is either a word or a space followed by a word, i.e. for
+/// `"hello world"` the chunks are `"hello"` and `" world"`.
+pub fn pretokenize(text: &str) -> Vec<&[u8]> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        if b[i] == b' ' {
+            i += 1;
+            while i < b.len() && b[i] != b' ' {
+                i += 1;
+            }
+        } else {
+            while i < b.len() && b[i] != b' ' {
+                i += 1;
+            }
+        }
+        out.push(&b[start..i]);
+    }
+    out
+}
+
+/// Apply BPE merges to one pre-tokenized chunk.
+fn encode_chunk(chunk: &[u8], vocab: &BpeVocab) -> Vec<u32> {
+    let mut ids: Vec<u32> = chunk.iter().map(|&b| b as u32).collect();
+    while ids.len() >= 2 {
+        let mut best: Option<(u32, usize)> = None;
+        for i in 0..ids.len() - 1 {
+            if let Some(&r) = vocab.rank.get(&(ids[i], ids[i + 1])) {
+                if best.map_or(true, |(br, _)| r < br) {
+                    best = Some((r, i));
+                }
+            }
+        }
+        match best {
+            Some((r, i)) => {
+                ids[i] = FIRST_MERGE_ID + r;
+                ids.remove(i + 1);
+            }
+            None => break,
+        }
+    }
+    ids
+}
+
+/// Encode text into token ids. Does not add BOS/EOS.
+pub fn encode(text: &str, vocab: &BpeVocab) -> Vec<u32> {
+    let norm = normalize(text);
+    let mut out = Vec::new();
+    for chunk in pretokenize(&norm) {
+        out.extend_from_slice(&encode_chunk(chunk, vocab));
+    }
+    out
+}
+
+/// Encode text and wrap with BOS/EOS.
+pub fn encode_with_specials(text: &str, vocab: &BpeVocab) -> Vec<u32> {
+    let mut out = Vec::with_capacity(text.len() / 3 + 2);
+    out.push(BOS_ID);
+    out.extend(encode(text, vocab));
+    out.push(EOS_ID);
+    out
+}
+
+/// Decode token ids back to text. Special tokens are skipped, invalid ids become U+FFFD.
+pub fn decode(ids: &[u32], vocab: &BpeVocab) -> String {
+    let mut bytes = Vec::new();
+    for &id in ids {
+        if id == BOS_ID || id == EOS_ID || id == UNK_ID {
+            continue;
+        }
+        match vocab.token_bytes(id) {
+            Some(t) => bytes.extend_from_slice(t),
+            None => bytes.extend_from_slice("\u{FFFD}".as_bytes()),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}

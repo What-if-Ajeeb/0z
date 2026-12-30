@@ -1,0 +1,18 @@
+# Target language / source mix for 0z-v0 pretraining
+name = "v0-mix"
+
+[shares]
+english_text = 0.42
+english_code = 0.15
+bangla = 0.16
+devanagari = 0.12
+english_web = 0.10
+instructions_identity_translation = 0.05
+
+[limits]
+min_doc_chars = 200
+max_doc_chars = 200000
+min_avg_words_per_line = 3.0
+max_symbol_ratio = 0.25
+max_bullet_ratio = 0.3
+min_stopword_ratio = 0.0

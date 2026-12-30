@@ -1,0 +1,67 @@
+use zero_format::{
+    DataShard, DataShardWriter, Dtype, FormatError, ModelFile, ModelWriter, ShardDtype,
+};
+
+fn sample_model() -> Vec<u8> {
+    let mut w = ModelWriter::new("[model]\nname = \"test\"\n");
+    let a: Vec<u8> = (0..64u8).collect();
+    let b: Vec<u8> = (0..32u8).map(|i| i * 3).collect();
+    w.add_tensor("embed.weight", Dtype::F32, &[4, 4], 0, a);
+    w.add_tensor("block.0.norm", Dtype::Bf16, &[2, 4], 0, b);
+    w.finish().unwrap()
+}
+
+#[test]
+fn model_roundtrip() {
+    let bytes = sample_model();
+    let f = ModelFile::parse(&bytes).unwrap();
+    assert_eq!(f.version, 1);
+    assert!(f.config.contains("name = \"test\""));
+    assert_eq!(f.tensors.len(), 2);
+
+    let emb = f.tensor_desc("embed.weight").unwrap();
+    assert_eq!(emb.dtype, Dtype::F32);
+    assert_eq!(emb.shape, vec![4, 4]);
+    assert_eq!(emb.numel(), 16);
+    assert_eq!(f.tensor_bytes("embed.weight").unwrap(), &(0..64u8).collect::<Vec<_>>()[..]);
+
+    let norm = f.tensor_bytes("block.0.norm").unwrap();
+    assert_eq!(norm.len(), 32);
+    assert_eq!(norm[1], 3);
+
+    assert!(matches!(f.tensor_bytes("missing"), Err(FormatError::TensorNotFound(_))));
+}
+
+#[test]
+fn bad_magic_rejected() {
+    let mut bytes = sample_model();
+    bytes[0] = b'X';
+    assert!(matches!(ModelFile::parse(&bytes), Err(FormatError::BadMagic { .. })));
+}
+
+#[test]
+fn truncated_file_rejected() {
+    let bytes = sample_model();
+    assert!(ModelFile::parse(&bytes[..20]).is_err());
+    let cut = &bytes[..bytes.len() - 5];
+    assert!(ModelFile::parse(cut).is_err());
+}
+
+#[test]
+fn shard_u16_roundtrip() {
+    let mut w = DataShardWriter::new(48000);
+    assert_eq!(w.dtype(), ShardDtype::U16);
+    w.extend(&[1, 2, 3, 48000 - 1, 0]);
+    let bytes = w.finish().unwrap();
+    let s = DataShard::parse(&bytes).unwrap();
+    assert_eq!(s.vocab_size, 48000);
+    assert_eq!(s.token_count, 5);
+    assert_eq!(s.tokens(), vec![1, 2, 3, 47999, 0]);
+}
+
+#[test]
+fn shard_rejects_out_of_vocab() {
+    let mut w = DataShardWriter::new(300);
+    w.push(300);
+    assert!(w.finish().is_err());
+}

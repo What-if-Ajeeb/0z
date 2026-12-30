@@ -1,0 +1,17 @@
+/target
+
+/data/raw/*
+/data/processed/*
+/data/tokenized/*
+/data/eval/*
+!/data/**/.gitkeep
+
+/checkpoints/*
+!/checkpoints/.gitkeep
+
+*.0z
+*.0zdata
+*.bin
+*.safetensors
+*.log
+.DS_Store

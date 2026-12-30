@@ -1,0 +1,63 @@
+# 0z — Synthetic Intelligence
+
+0z is a from-scratch, weight-shared **Looped MoE** language model together with its own
+Rust training and inference engine. No PyTorch, no third-party ML runtime.
+
+## Target model: 0z-v0 (1.5B)
+
+| Item | Value |
+|---|---|
+| Type | Decoder-only, weight-shared looped MoE |
+| Unique blocks (U) | 6 |
+| Loops (L) | 2 (effective depth 12) |
+| d_model / heads | 2048 / 16 Q heads, 4 KV heads (GQA), head_dim 128 |
+| Positional | RoPE, RMSNorm |
+| MoE FFN | 1 shared + 32 routed experts, top-2, expert dim 1024, SwiGLU |
+| Tokenizer | own BPE, vocab 48k (Bangla + Devanagari + English + code) |
+| Context | 2048–4096 |
+| Regularization | load-balance aux loss + router z-loss |
+| Loop training | deep supervision per loop + loop-index embedding |
+| Total / active params | ~1.41B / ~274M per pass |
+
+## Languages
+
+English, Bangla (বাংলা), Hindi / Devanagari (हिन्दी).
+
+## Workspace
+
+```
+crates/
+  zero-format     .0z weight format + .0zdata shard format
+  zero-tokenizer  own BPE tokenizer
+  zero-core       Tensor, dtype, device, config, RNG
+  zero-cpu        CPU kernels (NEON / AVX2)
+  zero-model      Looped MoE model, KV cache
+  zero-train      autograd, AdamW, losses, data loader, trainer
+  zero-infer      inference engine, sampling, quantization
+  zero-gpu        CUDA backend (FFI + own kernels)
+  zero-dist       DP / EP collectives
+  zero-data       dataset pipeline (fetch, extract, clean, dedup, tokenize, pack)
+  zero-cli        CLI (chat, generate, inspect, tokenize, convert, train)
+  zero-server     HTTP API (later)
+```
+
+## Status
+
+- **P0** (in progress): workspace scaffold, `.0z` format, BPE tokenizer, core primitives
+- P1: fp32 CPU forward + KV cache + sampling
+- P2: CPU autograd + AdamW + gradient check
+- P3: CUDA backend, bf16, deep supervision, multi-GPU
+- P4: 1.5B pretrain (~30B tokens, 8×A100/H100)
+- P5: Q4/int8 quantization + NEON (Termux / Android)
+- P6: Vulkan GPU inference (optional), HTTP server
+
+## Build
+
+```sh
+cargo build --workspace
+cargo test --workspace
+```
+
+## License
+
+Apache-2.0

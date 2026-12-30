@@ -1,0 +1,62 @@
+# Dataset sources — all collected in-house, license-checked
+name = "0z-sources"
+
+[[source]]
+id = "wiki-bn"
+kind = "wiki_dump"
+lang = "bn"
+url = "https://dumps.wikimedia.org/bnwiki/latest/"
+license = "CC-BY-SA-4.0"
+
+[[source]]
+id = "wikisource-bn"
+kind = "wiki_dump"
+lang = "bn"
+url = "https://dumps.wikimedia.org/bnwikisource/latest/"
+license = "CC-BY-SA-4.0"
+
+[[source]]
+id = "wiki-hi"
+kind = "wiki_dump"
+lang = "hi"
+url = "https://dumps.wikimedia.org/hiwiki/latest/"
+license = "CC-BY-SA-4.0"
+
+[[source]]
+id = "wiki-en"
+kind = "wiki_dump"
+lang = "en"
+url = "https://dumps.wikimedia.org/enwiki/latest/"
+license = "CC-BY-SA-4.0"
+
+[[source]]
+id = "cc-bn"
+kind = "common_crawl"
+lang = "bn"
+
+[[source]]
+id = "cc-hi"
+kind = "common_crawl"
+lang = "hi"
+
+[[source]]
+id = "cc-en"
+kind = "common_crawl"
+lang = "en"
+
+[[source]]
+id = "code-permissive"
+kind = "code"
+lang = "code"
+license = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"]
+
+[[source]]
+id = "stackexchange"
+kind = "stackexchange_dump"
+license = "CC-BY-SA-4.0"
+
+[[source]]
+id = "gutenberg"
+kind = "gutenberg"
+lang = "en"
+license = "public-domain"
