@@ -107,7 +107,7 @@ impl BenchReport {
         let prefill_tps = prompt_tokens as f64 / prefill_elapsed.as_secs_f64();
         let decode_tps = decode_tokens as f64 / decode_elapsed.as_secs_f64();
         let kv_bytes_per_token =
-            2.0 * cfg.unique_blocks as f64 * cfg.n_kv_heads as f64 * cfg.head_dim as f64 * 4.0;
+            2.0 * cfg.effective_depth() as f64 * cfg.n_kv_heads as f64 * cfg.head_dim as f64 * 4.0;
 
         Ok(BenchReport {
             prompt_tokens,

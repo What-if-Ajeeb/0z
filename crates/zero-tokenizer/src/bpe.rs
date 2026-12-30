@@ -59,6 +59,17 @@ pub fn encode(text: &str, vocab: &BpeVocab) -> Vec<u32> {
     out
 }
 
+/// Encode a prompt for autoregressive generation: prepend BOS (when the
+/// vocabulary has it) but not EOS, since the model should continue the text.
+pub fn encode_prompt(text: &str, vocab: &BpeVocab) -> Vec<u32> {
+    let mut out = Vec::with_capacity(text.len() / 3 + 1);
+    if vocab.len() > BOS_ID {
+        out.push(BOS_ID);
+    }
+    out.extend(encode(text, vocab));
+    out
+}
+
 /// Encode text and wrap with BOS/EOS.
 pub fn encode_with_specials(text: &str, vocab: &BpeVocab) -> Vec<u32> {
     let mut out = Vec::with_capacity(text.len() / 3 + 2);

@@ -15,7 +15,7 @@ pub mod normalize;
 pub mod trainer;
 pub mod vocab;
 
-pub use bpe::{decode, encode, encode_with_specials, pretokenize};
+pub use bpe::{decode, encode, encode_prompt, encode_with_specials, pretokenize};
 pub use normalize::normalize;
 pub use trainer::BpeTrainer;
 pub use vocab::{BpeVocab, TokenizerError, BOS_ID, EOS_ID, FIRST_MERGE_ID, UNK_ID};

@@ -4,24 +4,30 @@
 //! it uses a small synthetic repeating token pattern (useful as a smoke test).
 
 use zero_core::{ModelConfig, Rng};
+use zero_format::ModelFile;
 use zero_model::Weights;
 use zero_train::{AdamWConfig, TokenData, Trainer};
 
 const USAGE: &str = "\
 usage: 0z train --config FILE [--data FILE.0zdata] [--steps N] [--seq-len N]
                 [--lr F] [--weight-decay F] [--grad-clip F] [--seed N]
-                [--save FILE.0z] [--log-every N]";
+                [--resume FILE.0z] [--save FILE.0z] [--save-every N] [--log-every N]
+                [--by-doc] [--stride N]";
 
 pub(crate) struct Args {
     pub(crate) config: Option<String>,
     pub(crate) data: Option<String>,
     pub(crate) steps: u64,
     pub(crate) seq_len: usize,
+    pub(crate) stride: usize,
+    pub(crate) by_doc: bool,
     pub(crate) lr: f32,
     pub(crate) weight_decay: f32,
     pub(crate) grad_clip: f32,
     pub(crate) seed: u64,
     pub(crate) save: Option<String>,
+    pub(crate) save_every: u64,
+    pub(crate) resume: Option<String>,
     pub(crate) log_every: u64,
     pub(crate) device: usize,
     pub(crate) checkpoint: bool,
@@ -34,11 +40,15 @@ impl Default for Args {
             data: None,
             steps: 10,
             seq_len: 16,
+            stride: 0,
+            by_doc: false,
             lr: 3e-4,
             weight_decay: 0.1,
             grad_clip: 1.0,
             seed: 42,
             save: None,
+            save_every: 0,
+            resume: None,
             log_every: 1,
             device: 0,
             checkpoint: true,
@@ -70,6 +80,15 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
                     .parse()
                     .map_err(|_| format!("invalid value for {flag}"))?;
             }
+            "--stride" => {
+                a.stride = value(args, &mut i, flag)?
+                    .parse()
+                    .map_err(|_| format!("invalid value for {flag}"))?;
+            }
+            "--by-doc" => {
+                a.by_doc = true;
+                i += 1;
+            }
             "--lr" => {
                 a.lr = value(args, &mut i, flag)?
                     .parse()
@@ -91,6 +110,12 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
                     .map_err(|_| format!("invalid value for {flag}"))?;
             }
             "--save" => a.save = Some(value(args, &mut i, flag)?.clone()),
+            "--save-every" => {
+                a.save_every = value(args, &mut i, flag)?
+                    .parse()
+                    .map_err(|_| format!("invalid value for {flag}"))?;
+            }
+            "--resume" => a.resume = Some(value(args, &mut i, flag)?.clone()),
             "--log-every" => {
                 a.log_every = value(args, &mut i, flag)?
                     .parse()
@@ -116,6 +141,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     }
     if a.log_every == 0 {
         return Err("--log-every must be > 0".into());
+    }
+    if a.save_every > 0 && a.save.is_none() {
+        return Err("--save-every requires --save FILE.0z".into());
     }
     Ok(a)
 }
@@ -183,7 +211,7 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         synthetic_tokens(cfg.vocab_size, a.seq_len, a.steps)
     };
-    if tokens.len() < a.seq_len + 1 {
+    if !a.by_doc && tokens.len() < a.seq_len + 1 {
         eprintln!(
             "not enough tokens: need at least {} (seq_len + 1), have {}",
             a.seq_len + 1,
@@ -193,7 +221,32 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     let mut rng = Rng::new(a.seed);
-    let weights = Weights::random(&cfg, &mut rng);
+    let weights = if let Some(path) = &a.resume {
+        match std::fs::read(path) {
+            Ok(bytes) => match ModelFile::parse(&bytes) {
+                Ok(file) => match Weights::from_model_file_with_config(&file, &cfg) {
+                    Ok(w) => {
+                        println!("resumed weights from {path}");
+                        w
+                    }
+                    Err(e) => {
+                        eprintln!("cannot load resume weights {path}: {e}");
+                        return 1;
+                    }
+                },
+                Err(e) => {
+                    eprintln!("cannot parse resume file {path}: {e}");
+                    return 1;
+                }
+            },
+            Err(e) => {
+                eprintln!("cannot read resume file {path}: {e}");
+                return 1;
+            }
+        }
+    } else {
+        Weights::random(&cfg, &mut rng)
+    };
     let opt_cfg = AdamWConfig {
         lr: a.lr,
         weight_decay: a.weight_decay,
@@ -202,26 +255,79 @@ pub fn run(args: &[String]) -> i32 {
     };
     let mut trainer = Trainer::new(cfg.clone(), weights, opt_cfg);
 
-    let windows = (tokens.len() - 1) / a.seq_len; // windows in data
+    // Document-aligned examples: split the token stream at EOS and train
+    // each document from BOS to EOS so prompt/answer pairs stay intact.
+    let doc_pairs: Vec<(Vec<u32>, Vec<u32>)> = if a.by_doc {
+        const EOS_ID: u32 = 257;
+        let mut pairs = Vec::new();
+        let mut doc: Vec<u32> = Vec::new();
+        let flush = |doc: &mut Vec<u32>, pairs: &mut Vec<(Vec<u32>, Vec<u32>)>| {
+            if doc.len() >= 2 {
+                for chunk in doc.chunks(cfg.context_len + 1) {
+                    if chunk.len() >= 2 {
+                        pairs.push((chunk[..chunk.len() - 1].to_vec(), chunk[1..].to_vec()));
+                    }
+                }
+            }
+            doc.clear();
+        };
+        for &tok in &tokens {
+            doc.push(tok);
+            if tok == EOS_ID {
+                flush(&mut doc, &mut pairs);
+            }
+        }
+        flush(&mut doc, &mut pairs);
+        if pairs.is_empty() {
+            eprintln!("--by-doc found no documents (no EOS-separated docs in data)");
+            return 1;
+        }
+        pairs
+    } else {
+        Vec::new()
+    };
+
+    let windows = if a.by_doc {
+        doc_pairs.len()
+    } else if a.stride > 0 {
+        let stride = a.stride.min(a.seq_len);
+        (tokens.len() - 1 - a.seq_len) / stride + 1
+    } else {
+        (tokens.len() - 1) / a.seq_len
+    };
+    let stride = if a.stride > 0 { a.stride.min(a.seq_len) } else { a.seq_len };
     let max_start = tokens.len() - a.seq_len - 1;
     let mut start = 0usize;
+    let mut doc_idx = 0usize;
+    let mut tokens_seen = 0usize;
     let mut first_loss = None;
     let mut last_loss = 0.0f32;
     let mut last_norm = 0.0f32;
 
     for step in 1..=a.steps {
-        // Sliding windows over the shard; wrap around at the end.
-        if start > max_start {
-            start = 0;
-        }
-        let input = tokens[start..start + a.seq_len].to_vec();
-        let targets = tokens[start + 1..start + 1 + a.seq_len].to_vec();
-        start += a.seq_len;
-        if start > max_start {
-            start = 0;
-        }
+        let (input, targets): (Vec<u32>, Vec<u32>) = if a.by_doc {
+            if doc_idx >= doc_pairs.len() {
+                doc_idx = 0;
+            }
+            let pair = doc_pairs[doc_idx].clone();
+            doc_idx += 1;
+            pair
+        } else {
+            // Sliding windows over the shard; wrap around at the end.
+            if start > max_start {
+                start = 0;
+            }
+            let input = tokens[start..start + a.seq_len].to_vec();
+            let targets = tokens[start + 1..start + 1 + a.seq_len].to_vec();
+            start += stride;
+            if start > max_start {
+                start = 0;
+            }
+            (input, targets)
+        };
 
         let stats = trainer.train_step(&input, &targets);
+        tokens_seen += stats.tokens;
         if first_loss.is_none() {
             first_loss = Some(stats.loss);
         }
@@ -233,12 +339,21 @@ pub fn run(args: &[String]) -> i32 {
                 a.steps, stats.loss, stats.grad_norm, stats.tokens
             );
         }
+        if a.save_every > 0 && step % a.save_every == 0 && step != a.steps {
+            if let Some(path) = &a.save {
+                if let Err(e) = save_model(&trainer.weights, &trainer.cfg, path) {
+                    eprintln!("checkpoint save failed: {e}");
+                    return 1;
+                }
+                println!("saved checkpoint to {path} at step {step}");
+            }
+        }
     }
 
     println!(
         "done: steps={} tokens_seen={} first_loss={:.4} last_loss={:.4} grad_norm={:.3} data_windows={}",
         a.steps,
-        a.steps as usize * a.seq_len,
+        tokens_seen,
         first_loss.unwrap_or(0.0),
         last_loss,
         last_norm,
@@ -246,22 +361,19 @@ pub fn run(args: &[String]) -> i32 {
     );
 
     if let Some(path) = &a.save {
-        let writer = trainer
-            .weights
-            .to_model_writer(&trainer.cfg, &trainer.cfg.to_toml());
-        match writer.finish() {
-            Ok(bytes) => match std::fs::write(path, bytes) {
-                Ok(()) => println!("saved model to {path}"),
-                Err(e) => {
-                    eprintln!("cannot write {path}: {e}");
-                    return 1;
-                }
-            },
-            Err(e) => {
-                eprintln!("serialize failed: {e}");
-                return 1;
-            }
+        if let Err(e) = save_model(&trainer.weights, &trainer.cfg, path) {
+            eprintln!("cannot write {path}: {e}");
+            return 1;
         }
+        println!("saved model to {path}");
     }
     0
+}
+
+fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Result<(), String> {
+    let writer = weights.to_model_writer(cfg, &cfg.to_toml());
+    let bytes = writer.finish().map_err(|e| format!("serialize failed: {e}"))?;
+    let tmp = format!("{path}.tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }

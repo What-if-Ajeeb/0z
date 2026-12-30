@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, Write};
 
-use zero_tokenizer::{decode, encode, EOS_ID};
+use zero_tokenizer::{decode, encode_prompt, EOS_ID};
 
 use super::common::{load_engine, parse_model_args};
 
@@ -55,7 +55,7 @@ pub fn run(args: &[String]) -> i32 {
         if text == "exit" || text == "quit" {
             break;
         }
-        let prompt_ids = encode(text, &vocab);
+        let prompt_ids = encode_prompt(text, &vocab);
         match engine.generate(&prompt_ids, a.max_new, eos, |_| {}) {
             Ok(out) => {
                 let reply = decode(&out, &vocab);

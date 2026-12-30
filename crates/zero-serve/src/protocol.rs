@@ -11,7 +11,7 @@ pub struct KvHandle {
     /// Number of prompt tokens whose KV is contained in the blocks.
     pub token_count: usize,
     pub block_size: usize,
-    pub unique_blocks: usize,
+    pub kv_layers: usize,
     pub n_kv_heads: usize,
     pub head_dim: usize,
     pub num_blocks: usize,
@@ -22,7 +22,7 @@ impl KvHandle {
         request_id: u64,
         token_count: usize,
         block_size: usize,
-        unique_blocks: usize,
+        kv_layers: usize,
         n_kv_heads: usize,
         head_dim: usize,
     ) -> Self {
@@ -35,7 +35,7 @@ impl KvHandle {
             request_id,
             token_count,
             block_size,
-            unique_blocks,
+            kv_layers,
             n_kv_heads,
             head_dim,
             num_blocks,
@@ -52,7 +52,7 @@ impl KvHandle {
             request_id,
             token_count,
             block_size,
-            cfg.unique_blocks,
+            cfg.effective_depth(),
             cfg.n_kv_heads,
             cfg.head_dim,
         )
@@ -87,7 +87,7 @@ impl std::error::Error for TransportError {}
 /// shape dims, block count, full non-final blocks, token count == sum filled.
 pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), TransportError> {
     if handle.block_size == 0
-        || handle.unique_blocks == 0
+        || handle.kv_layers == 0
         || handle.n_kv_heads == 0
         || handle.head_dim == 0
     {
@@ -109,18 +109,18 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
     for (i, b) in blocks.iter().enumerate() {
         b.validate().map_err(|e| TransportError::Corrupt(format!("block {i}: {e}")))?;
         if b.block_size != handle.block_size
-            || b.unique_blocks != handle.unique_blocks
+            || b.kv_layers != handle.kv_layers
             || b.n_kv_heads != handle.n_kv_heads
             || b.head_dim != handle.head_dim
         {
             return Err(TransportError::HandleMismatch(format!(
                 "block {i} dims {}/{}/{}/{} != handle {}/{}/{}/{}",
                 b.block_size,
-                b.unique_blocks,
+                b.kv_layers,
                 b.n_kv_heads,
                 b.head_dim,
                 handle.block_size,
-                handle.unique_blocks,
+                handle.kv_layers,
                 handle.n_kv_heads,
                 handle.head_dim
             )));
@@ -167,7 +167,7 @@ fn frame_read_u64(bytes: &[u8], at: usize) -> u64 {
 
 /// Encode one KV transfer as a self-contained `0ZKVTX` frame:
 /// `magic(8) version(u32) request_id(u64) token_count(u32) block_size(u32)
-///  unique_blocks(u32) n_kv_heads(u32) head_dim(u32) num_blocks(u32)
+///  kv_layers(u32) n_kv_heads(u32) head_dim(u32) num_blocks(u32)
 ///  payload_len(u32) payload(encoded 0ZKVBAT batch)`.
 pub fn encode_transfer_frame(
     handle: &KvHandle,
@@ -187,7 +187,7 @@ pub fn encode_transfer_frame(
     out.extend_from_slice(&handle.request_id.to_le_bytes());
     push_u32(&mut out, u32_ok(handle.token_count, "token_count")?);
     push_u32(&mut out, u32_ok(handle.block_size, "block_size")?);
-    push_u32(&mut out, u32_ok(handle.unique_blocks, "unique_blocks")?);
+    push_u32(&mut out, u32_ok(handle.kv_layers, "kv_layers")?);
     push_u32(&mut out, u32_ok(handle.n_kv_heads, "n_kv_heads")?);
     push_u32(&mut out, u32_ok(handle.head_dim, "head_dim")?);
     push_u32(&mut out, u32_ok(handle.num_blocks, "num_blocks")?);
@@ -221,7 +221,7 @@ pub fn decode_transfer_frame(bytes: &[u8]) -> Result<(KvHandle, Vec<KvBlock>), T
     let request_id = frame_read_u64(bytes, 12);
     let token_count = frame_read_u32(bytes, 20) as usize;
     let block_size = frame_read_u32(bytes, 24) as usize;
-    let unique_blocks = frame_read_u32(bytes, 28) as usize;
+    let kv_layers = frame_read_u32(bytes, 28) as usize;
     let n_kv_heads = frame_read_u32(bytes, 32) as usize;
     let head_dim = frame_read_u32(bytes, 36) as usize;
     let num_blocks = frame_read_u32(bytes, 40) as usize;
@@ -241,7 +241,7 @@ pub fn decode_transfer_frame(bytes: &[u8]) -> Result<(KvHandle, Vec<KvBlock>), T
         request_id,
         token_count,
         block_size,
-        unique_blocks,
+        kv_layers,
         n_kv_heads,
         head_dim,
         num_blocks,

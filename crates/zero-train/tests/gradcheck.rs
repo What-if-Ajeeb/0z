@@ -172,34 +172,41 @@ fn gradcheck_two_blocks_and_untied_head() {
     assert!(checked > 50);
 }
 
-/// With a single block, a single loop and aux losses disabled, training CE
-/// must equal the average CE of the inference forward pass token by token.
+/// With aux losses disabled and deep supervision off, training CE must equal
+/// the inference forward pass token by token, including for looped and
+/// multi-block models (each loop needs its own KV cache layer).
 #[test]
 fn training_ce_matches_inference_forward() {
-    let cfg = ModelConfig::from_toml_str(&cfg_str(1, 1, false, true)).unwrap();
-    let mut rng = Rng::new(77);
-    let weights = Weights::random(&cfg, &mut rng);
     let input = [1u32, 4, 2, 7, 0];
     let targets = [4u32, 2, 7, 0, 5];
+    for (blocks, loops, deep) in [(1, 1, true), (1, 2, false), (2, 1, true), (2, 2, false)] {
+        let mut src = cfg_str(blocks, loops, false, true);
+        if !deep {
+            src = src.replace("deep_supervision = true", "deep_supervision = false");
+        }
+        let cfg = ModelConfig::from_toml_str(&src).unwrap();
+        let mut rng = Rng::new(77);
+        let weights = Weights::random(&cfg, &mut rng);
 
-    let graph_loss = eval_loss(&cfg, &weights, &input, &targets);
+        let graph_loss = eval_loss(&cfg, &weights, &input, &targets);
 
-    let model = Model::new(cfg.clone(), weights.clone());
-    let mut cache = KvCache::with_capacity(&cfg, 16);
-    let v = cfg.vocab_size as usize;
-    let mut ce = 0.0f32;
-    for (pos, (&tok, &tgt)) in input.iter().zip(&targets).enumerate() {
-        let logits = model.forward_token(tok, &mut cache, pos).unwrap();
-        cache.len += 1;
-        let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let sum: f32 = logits.iter().map(|x| (x - max).exp()).sum();
-        ce -= ((logits[tgt as usize] - max) - sum.ln()) / input.len() as f32;
-        assert_eq!(logits.len(), v);
+        let model = Model::new(cfg.clone(), weights.clone());
+        let mut cache = KvCache::with_capacity(&cfg, 16);
+        let v = cfg.vocab_size as usize;
+        let mut ce = 0.0f32;
+        for (pos, (&tok, &tgt)) in input.iter().zip(&targets).enumerate() {
+            let logits = model.forward_token(tok, &mut cache, pos).unwrap();
+            cache.len += 1;
+            let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            let sum: f32 = logits.iter().map(|x| (x - max).exp()).sum();
+            ce -= ((logits[tgt as usize] - max) - sum.ln()) / input.len() as f32;
+            assert_eq!(logits.len(), v);
+        }
+        assert!(
+            (graph_loss - ce).abs() < 2e-4,
+            "blocks={blocks} loops={loops} deep={deep}: graph CE {graph_loss} != inference CE {ce}"
+        );
     }
-    assert!(
-        (graph_loss - ce).abs() < 2e-4,
-        "graph CE {graph_loss} != inference CE {ce}"
-    );
 }
 
 #[test]

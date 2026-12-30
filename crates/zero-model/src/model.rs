@@ -40,7 +40,7 @@ fn expert_forward(x: &[f32], e: &ExpertWeights, d: usize, ff: usize, out: &mut [
 fn attention_last_store<K: KvStore>(
     q: &[f32],
     cache: &K,
-    unique_block: usize,
+    layer: usize,
     n_q_heads: usize,
     n_kv_heads: usize,
     head_dim: usize,
@@ -54,7 +54,7 @@ fn attention_last_store<K: KvStore>(
         let kv_h = h / group;
         let qh = &q[h * head_dim..(h + 1) * head_dim];
         for t in 0..seq_len {
-            let k = cache.key_at(unique_block, t);
+            let k = cache.key_at(layer, t);
             let kh = &k[kv_h * head_dim..(kv_h + 1) * head_dim];
             scores[t] = dot(qh, kh) * scale;
         }
@@ -63,7 +63,7 @@ fn attention_last_store<K: KvStore>(
         oh.fill(0.0);
         for t in 0..seq_len {
             let p = scores[t];
-            let v = cache.value_at(unique_block, t);
+            let v = cache.value_at(layer, t);
             let vh = &v[kv_h * head_dim..(kv_h + 1) * head_dim];
             for d in 0..head_dim {
                 oh[d] += p * vh[d];
@@ -119,6 +119,9 @@ impl Model {
         for u in 0..c.unique_blocks {
             let b: &BlockWeights = &self.weights.blocks[u];
             for l in 0..c.loops {
+                // Each (unique block, loop) pair has its own KV layer: with
+                // loops > 1 the looped block produces different K/V per loop.
+                let layer = u * c.loops + l;
                 // Loop index embedding.
                 let le = &self.weights.loop_embed[l * d..(l + 1) * d];
                 add_scaled(&mut x, le, 1.0);
@@ -130,12 +133,12 @@ impl Model {
                 matmul(&h, &b.wv, d, kv_dim, &mut v);
                 rope(&mut q, c.n_q_heads, c.head_dim, pos, c.rope_theta);
                 rope(&mut k, c.n_kv_heads, c.head_dim, pos, c.rope_theta);
-                cache.store(u, pos, &k, &v);
+                cache.store(layer, pos, &k, &v);
 
                 attention_last_store(
                     &q,
                     cache,
-                    u,
+                    layer,
                     c.n_q_heads,
                     c.n_kv_heads,
                     c.head_dim,

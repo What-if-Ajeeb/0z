@@ -96,7 +96,11 @@ fn kv_block_serialization_roundtrip_and_validation() {
 
     let bytes = block.to_bytes();
     assert_eq!(bytes.len(), KvBlock::estimated_bytes(2, 2, 4, 3));
-    assert_eq!(kv_block_size_for_model(&load_tiny(), 3), KvBlock::estimated_bytes(2, 2, 16, 3));
+    let tiny = load_tiny();
+    assert_eq!(
+        kv_block_size_for_model(&tiny, 3),
+        KvBlock::estimated_bytes(tiny.effective_depth(), 2, 16, 3)
+    );
     let back = KvBlock::from_bytes(&bytes).unwrap();
     assert_eq!(back, block);
 
@@ -145,9 +149,9 @@ fn paged_cache_reset_import_errors_and_capacity() {
     assert_eq!(cache.num_logical_blocks(), 0);
 
     // Import validates dims and fill ordering.
-    let mut b1 = KvBlock::new(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, 4);
+    let mut b1 = KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4);
     b1.filled = 4;
-    let mut b2 = KvBlock::new(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, 4);
+    let mut b2 = KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4);
     b2.filled = 2;
     cache.import_blocks(&[b1.clone(), b2.clone()]).unwrap();
     assert_eq!(cache.cached_len(), 6);
@@ -162,8 +166,8 @@ fn paged_cache_reset_import_errors_and_capacity() {
     let mut b_wrong = b1.clone();
     b_wrong.block_size = 3;
     let per = 3 * cfg.n_kv_heads * cfg.head_dim;
-    b_wrong.keys = vec![0.0; cfg.unique_blocks * per];
-    b_wrong.values = vec![0.0; cfg.unique_blocks * per];
+    b_wrong.keys = vec![0.0; cfg.effective_depth() * per];
+    b_wrong.values = vec![0.0; cfg.effective_depth() * per];
     b_wrong.filled = 3;
     assert!(matches!(
         cache.import_blocks(&[b_wrong]),

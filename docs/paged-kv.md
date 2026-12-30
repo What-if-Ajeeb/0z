@@ -28,12 +28,12 @@ magic:          8 bytes  b"0ZKVBLK\0"
 version:        u32      1
 dtype:          u32      0 = f32 (bf16/fp16 reserved codes)
 block_size:     u32
-unique_blocks:  u32
+kv_layers:      u32      unique_blocks * loops
 n_kv_heads:     u32
 head_dim:       u32
 filled:         u32      valid slots (<= block_size)
 checksum:       u64      FNV-1a 64 over payload
-payload:        keys [f32; unique_blocks * block_size * kv_dim]
+payload:        keys [f32; kv_layers * block_size * kv_dim]
                 then values (same count), little-endian f32
 ```
 
@@ -42,9 +42,10 @@ payload:        keys [f32; unique_blocks * block_size * kv_dim]
 - `encode_kv_batch` / `decode_kv_batch`: envelope `0ZKVBAT` v1:
   `magic(8) version(u32) count(u32)` + complete KV block records; validates
   consistent block dims.
-- KV bytes per token for the target model (U=6, 4 KV heads, head_dim 128,
-  f32): `2 * 6 * 4 * 128 * 4 = 24,576` bytes/token (~12.6 MiB for a 512-token
-  prompt).
+- KV bytes per token for the target model (U=6, loops=2, 4 KV heads,
+  head_dim 128, f32): `2 * (6 * 2) * 4 * 128 * 4 = 49,152` bytes/token
+  (~25.2 MiB for a 512-token prompt). Looped blocks keep a distinct KV layer
+  per `(unique block, loop)` because each loop computes different K/V states.
 
 ## Current limitations / next
 

@@ -107,6 +107,11 @@ $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
            --lr 0.003 --save /tmp/tiny-trained.0z
 $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
            --steps 20 --seq-len 8 --save /tmp/tiny-trained.0z
+# document-aligned mode keeps each BOS..EOS document intact (good for chat
+# prompt/answer pairs); --resume/--save-every support long CPU runs
+# $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
+#            --steps 5000 --by-doc --resume /tmp/tiny-trained.0z \
+#            --save /tmp/tiny-trained.0z --save-every 1000
 
 # data pipeline (own tokenizer -> .0zdata shards; see docs/dataset.md)
 $BIN tokenize --train 280 --save /tmp/tiny.0ztok "some corpus text ..."

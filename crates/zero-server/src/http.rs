@@ -27,7 +27,7 @@ use zero_core::ModelConfig;
 use zero_econ::json::{parse_json, JsonValue};
 use zero_infer::SamplerConfig;
 use zero_model::Model;
-use zero_tokenizer::{decode, encode, BpeVocab, BOS_ID, EOS_ID, UNK_ID};
+use zero_tokenizer::{decode, encode, encode_prompt, BpeVocab, BOS_ID, EOS_ID, UNK_ID};
 
 use crate::disagg::DisaggRouter;
 use crate::scheduler::{
@@ -480,7 +480,7 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
         ("GET", "/v1/models") => {
             let cfg = &state.cfg;
             let kv_bytes_per_token =
-                2 * cfg.unique_blocks * cfg.n_kv_heads * cfg.head_dim * 4;
+                2 * cfg.effective_depth() * cfg.n_kv_heads * cfg.head_dim * 4;
             HttpResponse::json(
                 200,
                 &JsonValue::Object(vec![
@@ -604,14 +604,14 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             text.push_str(": ");
             text.push_str(content);
         }
-        encode(&text, &state.vocab)
+        encode_prompt(&text, &state.vocab)
     } else if v.get("prompt_ids").is_some() {
         match parse_id_array(&v, "prompt_ids") {
             Ok(ids) => ids,
             Err(e) => return HttpResponse::error(400, &e),
         }
     } else if let Some(text) = v.get("prompt").and_then(|p| p.as_str()) {
-        encode(text, &state.vocab)
+        encode_prompt(text, &state.vocab)
     } else {
         return HttpResponse::error(400, "provide string `prompt` or array `prompt_ids`");
     };

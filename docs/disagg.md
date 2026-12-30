@@ -33,7 +33,7 @@ pub trait KvTransport {
 ```
 
 - `KvHandle`: `request_id`, `token_count`, `block_size`, model KV dims
-  (`unique_blocks`, `n_kv_heads`, `head_dim`), `num_blocks`.
+  (`kv_layers = unique_blocks * loops`, `n_kv_heads`, `head_dim`), `num_blocks`.
 - `validate_transfer`: checks block count, shape dims, all non-final blocks
   full, and `sum(filled) == token_count`.
 - `InProcessTransport::pair()`: shared FIFO map keyed by request id (moves

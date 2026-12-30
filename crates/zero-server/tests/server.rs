@@ -11,7 +11,7 @@ use zero_model::{Model, Weights};
 use zero_server::http::{Server, ServerConfig};
 use zero_server::scheduler::{spawn_scheduler, SchedulerConfig};
 use zero_server::PrefixCache;
-use zero_tokenizer::{decode, encode, BpeVocab, EOS_ID};
+use zero_tokenizer::{decode, encode, encode_prompt, BpeVocab, EOS_ID};
 
 fn tiny_model(seed: u64) -> Model {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
@@ -242,7 +242,7 @@ fn http_server_endpoints_and_errors() {
         .map(|x| x.as_u64().unwrap() as u32)
         .collect();
     let mut engine = Engine::new(tiny_model(31), greedy(31));
-    let prompt_ids = encode("hi", &vocab);
+    let prompt_ids = encode_prompt("hi", &vocab);
     let expected = engine.generate(&prompt_ids, 4, Some(EOS_ID), |_| {}).unwrap();
     assert_eq!(ids, expected);
 

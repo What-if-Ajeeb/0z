@@ -34,7 +34,7 @@ timing both with `Instant`. Reported fields:
 - `decode_ms`, `decode_tokens_per_sec`, `tpot_ms` (ms per decode token)
 - model dimensions (`unique_blocks`, `loops`, `d_model`, `vocab_size`,
   `n_kv_heads`, `head_dim`) and `kv_bytes_per_token`
-  (`2 * unique_blocks * n_kv_heads * head_dim * 4` at fp32)
+  (`2 * unique_blocks * loops * n_kv_heads * head_dim * 4` at fp32)
 
 Current numbers come from the CPU fp32 reference engine; on CUDA builds the
 same report format will measure GPU engines later.

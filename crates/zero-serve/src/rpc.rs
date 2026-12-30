@@ -142,7 +142,7 @@ fn put_handle(out: &mut Vec<u8>, h: &KvHandle) {
     put_u64(out, h.request_id);
     put_u32(out, h.token_count as u32);
     put_u32(out, h.block_size as u32);
-    put_u32(out, h.unique_blocks as u32);
+    put_u32(out, h.kv_layers as u32);
     put_u32(out, h.n_kv_heads as u32);
     put_u32(out, h.head_dim as u32);
     put_u32(out, h.num_blocks as u32);
@@ -221,7 +221,7 @@ impl<'a> Reader<'a> {
             request_id: self.u64()?,
             token_count: self.u32()? as usize,
             block_size: self.u32()? as usize,
-            unique_blocks: self.u32()? as usize,
+            kv_layers: self.u32()? as usize,
             n_kv_heads: self.u32()? as usize,
             head_dim: self.u32()? as usize,
             num_blocks: self.u32()? as usize,

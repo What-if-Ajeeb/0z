@@ -23,7 +23,7 @@ fn bench_roundtrip_and_econ_on_tiny_model() {
     assert!(bench.prefill_tokens_per_sec > 0.0);
     assert!(bench.decode_tokens_per_sec > 0.0);
     assert_eq!(bench.unique_blocks, 2);
-    assert_eq!(bench.kv_bytes_per_token, 2.0 * 2.0 * 2.0 * 16.0 * 4.0);
+    assert_eq!(bench.kv_bytes_per_token, 2.0 * 4.0 * 2.0 * 16.0 * 4.0);
 
     let json = bench.to_json().to_json_string();
     let parsed = parse_json(&json).unwrap();

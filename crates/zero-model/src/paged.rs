@@ -11,12 +11,12 @@
 //! version:        u32      1
 //! dtype:          u32      0 = f32 (bf16/fp16 reserved)
 //! block_size:     u32
-//! unique_blocks:  u32
+//! kv_layers:      u32
 //! n_kv_heads:     u32
 //! head_dim:       u32
 //! filled:         u32      valid token slots in this block (<= block_size)
 //! checksum:       u64      FNV-1a 64 of payload
-//! payload:        [f32; unique_blocks * block_size * n_kv_heads * head_dim] keys
+//! payload:        [f32; kv_layers * block_size * n_kv_heads * head_dim] keys
 //!                 followed by the same count of values, each little-endian
 //! ```
 //!
@@ -86,27 +86,27 @@ fn read_u64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
 }
 
-/// One KV page: `block_size` token slots for every unique block and both K/V.
+/// One KV page: `block_size` token slots for every KV layer (`kv_layers * loops`) and both K/V.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KvBlock {
     pub block_size: usize,
-    pub unique_blocks: usize,
+    pub kv_layers: usize,
     pub n_kv_heads: usize,
     pub head_dim: usize,
     /// Number of valid token slots (0..=block_size).
     pub filled: usize,
-    /// Layout: `[unique_blocks][block_size * kv_dim]`, row-major positions.
+    /// Layout: `[kv_layers][block_size * kv_dim]`, row-major positions.
     pub keys: Vec<f32>,
     pub values: Vec<f32>,
 }
 
 impl KvBlock {
-    pub fn new(unique_blocks: usize, n_kv_heads: usize, head_dim: usize, block_size: usize) -> Self {
+    pub fn new(kv_layers: usize, n_kv_heads: usize, head_dim: usize, block_size: usize) -> Self {
         let per_layer = block_size * n_kv_heads * head_dim;
-        let total = unique_blocks * per_layer;
+        let total = kv_layers * per_layer;
         KvBlock {
             block_size,
-            unique_blocks,
+            kv_layers,
             n_kv_heads,
             head_dim,
             filled: 0,
@@ -129,7 +129,7 @@ impl KvBlock {
 
     /// Position slice inside unique block `block` at slot `slot`.
     pub fn key_at(&self, block: usize, slot: usize) -> &[f32] {
-        assert!(block < self.unique_blocks);
+        assert!(block < self.kv_layers);
         assert!(slot < self.block_size);
         let kv_dim = self.kv_dim();
         let base = block * self.block_size * kv_dim + slot * kv_dim;
@@ -137,7 +137,7 @@ impl KvBlock {
     }
 
     pub fn value_at(&self, block: usize, slot: usize) -> &[f32] {
-        assert!(block < self.unique_blocks);
+        assert!(block < self.kv_layers);
         assert!(slot < self.block_size);
         let kv_dim = self.kv_dim();
         let base = block * self.block_size * kv_dim + slot * kv_dim;
@@ -149,7 +149,7 @@ impl KvBlock {
         let kv_dim = self.kv_dim();
         assert_eq!(k.len(), kv_dim);
         assert_eq!(v.len(), kv_dim);
-        assert!(block < self.unique_blocks);
+        assert!(block < self.kv_layers);
         assert!(slot < self.block_size);
         let per_layer = self.block_size * kv_dim;
         let base = block * per_layer + slot * kv_dim;
@@ -166,7 +166,7 @@ impl KvBlock {
         let kv_dim = self.kv_dim();
         let per_layer = self.block_size * kv_dim;
         let start = self.filled * kv_dim;
-        for u in 0..self.unique_blocks {
+        for u in 0..self.kv_layers {
             let base = u * per_layer;
             self.keys[base + start..base + per_layer].fill(0.0);
             self.values[base + start..base + per_layer].fill(0.0);
@@ -174,7 +174,7 @@ impl KvBlock {
     }
 
     pub fn validate(&self) -> Result<(), KvError> {
-        if self.block_size == 0 || self.unique_blocks == 0 || self.n_kv_heads == 0 || self.head_dim == 0 {
+        if self.block_size == 0 || self.kv_layers == 0 || self.n_kv_heads == 0 || self.head_dim == 0 {
             return Err(KvError::ShapeMismatch("zero dimension in KV block".into()));
         }
         if self.filled > self.block_size {
@@ -183,7 +183,7 @@ impl KvBlock {
                 self.filled, self.block_size
             )));
         }
-        let expected = self.unique_blocks * self.block_size * self.kv_dim();
+        let expected = self.kv_layers * self.block_size * self.kv_dim();
         if self.keys.len() != expected || self.values.len() != expected {
             return Err(KvError::ShapeMismatch(format!(
                 "expected {expected} floats per K/V, got {} / {}",
@@ -202,7 +202,7 @@ impl KvBlock {
         out.extend_from_slice(&KV_FORMAT_VERSION.to_le_bytes());
         out.extend_from_slice(&KV_DTYPE_F32.to_le_bytes());
         out.extend_from_slice(&(self.block_size as u32).to_le_bytes());
-        out.extend_from_slice(&(self.unique_blocks as u32).to_le_bytes());
+        out.extend_from_slice(&(self.kv_layers as u32).to_le_bytes());
         out.extend_from_slice(&(self.n_kv_heads as u32).to_le_bytes());
         out.extend_from_slice(&(self.head_dim as u32).to_le_bytes());
         out.extend_from_slice(&(self.filled as u32).to_le_bytes());
@@ -235,19 +235,19 @@ impl KvBlock {
             return Err(KvError::UnsupportedDtype(dtype));
         }
         let block_size = read_u32(bytes, 16) as usize;
-        let unique_blocks = read_u32(bytes, 20) as usize;
+        let kv_layers = read_u32(bytes, 20) as usize;
         let n_kv_heads = read_u32(bytes, 24) as usize;
         let head_dim = read_u32(bytes, 28) as usize;
         let filled = read_u32(bytes, 32) as usize;
         let checksum = read_u64(bytes, 36);
 
-        if block_size == 0 || unique_blocks == 0 || n_kv_heads == 0 || head_dim == 0 {
+        if block_size == 0 || kv_layers == 0 || n_kv_heads == 0 || head_dim == 0 {
             return Err(KvError::ShapeMismatch("zero dimension in KV header".into()));
         }
         if filled > block_size {
             return Err(KvError::Corrupt(format!("filled {filled} > block_size {block_size}")));
         }
-        let floats = unique_blocks
+        let floats = kv_layers
             .checked_mul(block_size)
             .and_then(|v| v.checked_mul(n_kv_heads))
             .and_then(|v| v.checked_mul(head_dim))
@@ -277,7 +277,7 @@ impl KvBlock {
         Ok((
             KvBlock {
                 block_size,
-                unique_blocks,
+                kv_layers,
                 n_kv_heads,
                 head_dim,
                 filled,
@@ -300,12 +300,12 @@ impl KvBlock {
     }
 
     pub fn estimated_bytes(
-        unique_blocks: usize,
+        kv_layers: usize,
         n_kv_heads: usize,
         head_dim: usize,
         block_size: usize,
     ) -> usize {
-        KV_HEADER_LEN + 2 * unique_blocks * block_size * n_kv_heads * head_dim * 4
+        KV_HEADER_LEN + 2 * kv_layers * block_size * n_kv_heads * head_dim * 4
     }
 }
 
@@ -344,7 +344,7 @@ pub fn decode_kv_batch(bytes: &[u8]) -> Result<Vec<KvBlock>, KvError> {
         if let Some(first) = out.first() {
             let b: &KvBlock = first;
             if block.block_size != b.block_size
-                || block.unique_blocks != b.unique_blocks
+                || block.kv_layers != b.kv_layers
                 || block.n_kv_heads != b.n_kv_heads
                 || block.head_dim != b.head_dim
             {
@@ -385,7 +385,7 @@ pub struct PagedKvCache {
     pub len: usize,
     pub n_kv_heads: usize,
     pub head_dim: usize,
-    pub unique_blocks: usize,
+    pub kv_layers: usize,
     pub block_size: usize,
     pages: Vec<Page>,
     free: Vec<usize>,
@@ -402,7 +402,8 @@ impl PagedKvCache {
         assert!(block_size > 0, "block_size must be > 0");
         let kv_dim = cfg.n_kv_heads * cfg.head_dim;
         let per_layer = block_size * kv_dim;
-        let total = cfg.unique_blocks * per_layer;
+        let kv_layers = cfg.effective_depth();
+        let total = kv_layers * per_layer;
         let max_blocks = (max_seq + block_size - 1) / block_size;
         // Pre-allocate capacity lazily? Keep pool sized to max_blocks up front
         // so capacity checks are simple and pages are reused without churn.
@@ -415,7 +416,7 @@ impl PagedKvCache {
             len: 0,
             n_kv_heads: cfg.n_kv_heads,
             head_dim: cfg.head_dim,
-            unique_blocks: cfg.unique_blocks,
+            kv_layers,
             block_size,
             pages,
             free,
@@ -502,7 +503,7 @@ impl PagedKvCache {
             }
             let mut block = KvBlock {
                 block_size: self.block_size,
-                unique_blocks: self.unique_blocks,
+                kv_layers: self.kv_layers,
                 n_kv_heads: self.n_kv_heads,
                 head_dim: self.head_dim,
                 filled: valid,
@@ -525,23 +526,23 @@ impl PagedKvCache {
         }
         let kv_dim = self.kv_dim();
         let per_layer = self.block_size * kv_dim;
-        let expected = self.unique_blocks * per_layer;
+        let expected = self.kv_layers * per_layer;
         let mut total_tokens = 0usize;
         for (i, b) in blocks.iter().enumerate() {
             b.validate()?;
             if b.block_size != self.block_size
-                || b.unique_blocks != self.unique_blocks
+                || b.kv_layers != self.kv_layers
                 || b.n_kv_heads != self.n_kv_heads
                 || b.head_dim != self.head_dim
             {
                 return Err(KvError::ShapeMismatch(format!(
                     "block {i} dims ({}/{}/{}/{}) do not match cache ({}/{}/{}/{})",
                     b.block_size,
-                    b.unique_blocks,
+                    b.kv_layers,
                     b.n_kv_heads,
                     b.head_dim,
                     self.block_size,
-                    self.unique_blocks,
+                    self.kv_layers,
                     self.n_kv_heads,
                     self.head_dim
                 )));
@@ -613,7 +614,7 @@ impl KvStore for PagedKvCache {
 
     fn store(&mut self, block: usize, pos: usize, k: &[f32], v: &[f32]) {
         debug_assert!(pos < self.max_seq);
-        debug_assert!(block < self.unique_blocks);
+        debug_assert!(block < self.kv_layers);
         let kv_dim = self.kv_dim();
         debug_assert_eq!(k.len(), kv_dim);
         debug_assert_eq!(v.len(), kv_dim);
@@ -659,5 +660,5 @@ impl KvStore for PagedKvCache {
 
 /// Detect whether a KV block/cache shape is compatible with `cfg`.
 pub fn kv_block_size_for_model(cfg: &ModelConfig, block_size: usize) -> usize {
-    KvBlock::estimated_bytes(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, block_size)
+    KvBlock::estimated_bytes(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, block_size)
 }

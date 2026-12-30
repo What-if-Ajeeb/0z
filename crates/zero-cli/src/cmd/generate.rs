@@ -1,6 +1,6 @@
 //! `0z generate` — raw completion with a real `.0z` model or a random tiny model.
 
-use zero_tokenizer::{decode, encode, EOS_ID};
+use zero_tokenizer::{decode, encode_prompt, EOS_ID};
 
 use super::common::{load_engine, parse_model_args};
 
@@ -33,7 +33,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    let prompt_ids = encode(&prompt, &vocab);
+    let prompt_ids = encode_prompt(&prompt, &vocab);
     let eos = if vocab.len() > EOS_ID { Some(EOS_ID) } else { None };
     let out = match engine.generate(&prompt_ids, a.max_new, eos, |_| {}) {
         Ok(v) => v,

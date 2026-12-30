@@ -24,8 +24,8 @@ fn forward_shapes_and_finite() {
     assert_eq!(logits.len(), model.cfg.vocab_size as usize);
     assert!(logits.iter().all(|v| v.is_finite()));
     // KV cache was written for every unique block.
-    for u in 0..model.cfg.unique_blocks {
-        assert!(cache.keys(u).iter().take(cache.kv_dim()).any(|&v| v != 0.0));
+    for layer in 0..model.cfg.effective_depth() {
+        assert!(cache.keys(layer).iter().take(cache.kv_dim()).any(|&v| v != 0.0));
     }
 }
 

@@ -129,9 +129,9 @@ fn transport_roundtrip_and_errors() {
     let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let (mut a, mut b) = InProcessTransport::pair();
     let blocks = vec![
-        KvBlock::new(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, 4),
+        KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4),
         {
-            let mut b = KvBlock::new(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, 4);
+            let mut b = KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4);
             b.filled = 2;
             b
         },
@@ -195,10 +195,10 @@ fn tcp_transport_roundtrip_and_frame_validation() {
     use zero_serve::{decode_transfer_frame, encode_transfer_frame, TcpTransport};
     let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let make = || {
-        let mut b = KvBlock::new(cfg.unique_blocks, cfg.n_kv_heads, cfg.head_dim, 4);
+        let mut b = KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4);
         b.filled = 4;
         for pos in 0..4 {
-            for u in 0..cfg.unique_blocks {
+            for u in 0..cfg.effective_depth() {
                 let k: Vec<f32> = (0..cfg.n_kv_heads * cfg.head_dim)
                     .map(|i| (pos * 7 + u * 3 + i) as f32 * 0.125)
                     .collect();
