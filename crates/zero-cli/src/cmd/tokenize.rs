@@ -10,6 +10,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut vocab_path: Option<String> = None;
     let mut train_size: Option<u32> = None;
     let mut save_path: Option<String> = None;
+    let mut input_path: Option<String> = None;
     let mut text_parts: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -45,6 +46,14 @@ pub fn run(args: &[String]) -> i32 {
                 save_path = Some(v.clone());
                 i += 2;
             }
+            "--input" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("missing value for --input\n{USAGE}");
+                    return 2;
+                };
+                input_path = Some(v.clone());
+                i += 2;
+            }
             other if other.starts_with("--") => {
                 eprintln!("unknown flag: {other}\n{USAGE}");
                 return 2;
@@ -56,6 +65,15 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
+    if let Some(path) = &input_path {
+        match std::fs::read_to_string(path) {
+            Ok(s) => text_parts.push(s),
+            Err(e) => {
+                eprintln!("cannot read {path}: {e}");
+                return 1;
+            }
+        }
+    }
     if text_parts.is_empty() {
         eprintln!("{USAGE}");
         return 2;
