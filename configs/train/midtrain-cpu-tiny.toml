@@ -1,0 +1,33 @@
+# Tiny CPU mid-training recipe (schema/smoke reference; override paths with
+# --data/--val-data/--resume on the command line for local experiments).
+model_config = "configs/model/0z-tiny.toml"
+
+[run]
+name = "0z-tiny-midtrain"
+stage = "midtrain"
+device = "cpu"
+seed = 42
+resume = "checkpoints/0z-tiny-debug/0z-tiny-debug-final.0z"
+
+[data]
+shards = ["data/tokenized/v0-tiny"]
+seq_len = 128
+batch_size = 2
+grad_accum = 1
+shuffle = true
+
+[optim]
+name = "adamw"
+lr = 1e-4
+min_lr = 1e-5
+warmup_steps = 20
+max_steps = 200
+weight_decay = 0.1
+beta1 = 0.9
+beta2 = 0.95
+grad_clip = 1.0
+
+[log]
+every = 10
+checkpoint_every = 100
+checkpoint_dir = "checkpoints/0z-tiny-midtrain"

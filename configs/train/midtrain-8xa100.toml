@@ -1,0 +1,41 @@
+# 0z-v0 1.5B mid-training: continued pretraining on curated high-quality mix.
+# Resumes from the pretraining checkpoint (weights + AdamW `.opt` sidecar);
+# use a fresh optimizer sidecar after changing data mix/context length via
+# --no-checkpoint if desired.
+model_config = "configs/model/0z-v0-1.5b.toml"
+
+[run]
+name = "0z-v0-1.5b-midtrain"
+stage = "midtrain"
+device = "cuda"
+seed = 42
+resume = "checkpoints/0z-v0-1.5b-pretrain/0z-v0-1.5b-pretrain-final.0z"
+
+[data]
+shards = ["data/tokenized/v0-midtrain"]
+seq_len = 4096
+batch_size = 8
+grad_accum = 4
+shuffle = true
+
+[parallel]
+data_parallel = 8
+expert_parallel = 8
+
+[optim]
+name = "adamw"
+lr = 1e-4
+min_lr = 1e-5
+warmup_steps = 500
+max_steps = 50000
+weight_decay = 0.1
+beta1 = 0.9
+beta2 = 0.95
+grad_clip = 1.0
+bf16 = true
+grad_checkpointing = true
+
+[log]
+every = 50
+checkpoint_every = 500
+checkpoint_dir = "checkpoints/0z-v0-1.5b-midtrain"

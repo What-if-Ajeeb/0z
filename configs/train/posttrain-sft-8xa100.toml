@@ -1,0 +1,43 @@
+# 0z-v0 1.5B post-training: supervised fine-tuning (SFT) on instruction/chat
+# JSONL (directory of `.jsonl` files; `messages`/`prompt+response`/
+# `instruction+input+output` shapes). Loss is masked to assistant replies and
+# uses the exact serving chat template from zero-tokenizer::chat.
+model_config = "configs/model/0z-v0-1.5b.toml"
+
+[run]
+name = "0z-v0-1.5b-posttrain"
+stage = "posttrain"
+device = "cuda"
+seed = 42
+resume = "checkpoints/0z-v0-1.5b-midtrain/0z-v0-1.5b-midtrain-final.0z"
+
+[data]
+shards = ["data/processed/sft/v0"]
+vocab = "data/tokenized/v0.0ztok"
+seq_len = 4096
+batch_size = 4
+grad_accum = 4
+shuffle = true
+
+[parallel]
+data_parallel = 8
+expert_parallel = 8
+
+[optim]
+name = "adamw"
+lr = 5e-5
+min_lr = 5e-6
+warmup_steps = 200
+max_steps = 3000
+weight_decay = 0.05
+beta1 = 0.9
+beta2 = 0.95
+grad_clip = 1.0
+bf16 = true
+grad_checkpointing = true
+
+[log]
+every = 20
+eval_every = 200
+checkpoint_every = 200
+checkpoint_dir = "checkpoints/0z-v0-1.5b-posttrain"

@@ -63,6 +63,18 @@ Libraries:
 - `tokenize`: own BPE (`<|bos|>`/`<|eos|>` optional), deterministic val split
   by FNV hash permille, `.0zdata` u16 shard packing and re-sharding.
 
+## Training/instruction data
+
+- Pretraining/mid-training consume tokenized `.0zdata` shards (or directories)
+  concatenated in sorted order; `0z train --stage pretrain|midtrain` handles
+  window/document sampling, shuffling, validation and checkpoints.
+- Post-training/fine-tuning consume JSONL instruction/chat records
+  (`messages`, `prompt`+`response`, `user`+`assistant`, or
+  `instruction`+`input`+`output`). They are tokenized with the model's own
+  `.0ztok` and masked using the exact serving chat template; see
+  `docs/training.md`. Tokenized chat shards can also be used with
+  `--stage posttrain --vocab FILE.0ztok` (auto document-aligned + prompt mask).
+
 ## Storage
 
 30B tokens ≈ 60 GB as `u16` in `.0zdata` shards; memmapped during training.

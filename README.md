@@ -50,7 +50,11 @@ crates/
   CLI `tokenize` / `generate` / `chat` / `convert` (random tiny model for smoke tests)
 - **P2** (done, reference fp32 CPU): tape autograd for the full looped MoE graph,
   CE + load-balance + router z-loss + deep supervision per loop, AdamW with grad
-  clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config
+  clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config;
+  staged pipeline (`pretrain` / `midtrain` / `posttrain` SFT / `finetune`) with
+  recipes, multi-shard loading, shuffled windows, masked chat JSONL loader,
+  batch/grad accumulation, shared serving/SFT chat template, checkpoint/AdamW
+  resume and held-out eval — see `docs/training.md`
 - **P4 prep** (done): `zero-data` pipeline (fetch/extract/clean/lang-ID/dedup/
   tokenize/pack) with CLI tools `0z-data-*`; `zero-econ` benchmark +
   cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`);
@@ -110,16 +114,17 @@ $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
            --lr 0.003 --save /tmp/tiny-trained.0z
 $BIN train --config configs/model/0z-tiny.toml --data /tmp/tiny.0zdata \
            --steps 20 --seq-len 8 --save /tmp/tiny-trained.0z
-# document-aligned mode keeps each BOS..EOS document intact (good for chat
-# prompt/answer pairs); --shuffle shuffles docs per epoch, --mask-prompt with
-# --vocab trains loss only on the assistant reply, --lr-min/--warmup enable
-# cosine decay, --val-data/--eval-every evaluate held-out loss, and checkpoints
-# write an AdamW `.opt` sidecar restored by --resume
-# $BIN train --config configs/model/0z-chat.toml --data /tmp/train.0zdata \
-#            --steps 5000 --by-doc --shuffle --vocab /tmp/demo.0ztok --mask-prompt \
-#            --lr 0.001 --lr-min 0.00005 --warmup 500 --val-data /tmp/val.0zdata \
-#            --eval-every 1000 --resume /tmp/tiny-trained.0z \
-#            --save /tmp/tiny-trained.0z --save-every 1000
+# staged pipeline: pretrain -> midtrain -> posttrain (SFT JSONL) -> finetune
+# (see docs/training.md for all stages, JSONL shapes, recipes and fixes;
+# --train-config consumes configs/train/*.toml; --data accepts shards/dirs/JSONL;
+# --shuffle also shuffles pretrain windows; --batch-size/--grad-accum average
+# token-weighted gradients per update; --val-data/--eval-every report held-out
+# loss and .0z + .opt sidecars resume optimizer state/global step)
+$BIN train --config configs/model/0z-chat.toml --stage posttrain \
+           --data /tmp/sft_train.jsonl --val-data /tmp/sft_val.jsonl \
+           --vocab /tmp/demo.0ztok --resume /tmp/mid.0z --save /tmp/sft.0z \
+           --steps 400 --seq-len 256 --lr 0.0001 --eval-every 100
+# full 8xA100 stage recipes: configs/train/{pretrain,midtrain,posttrain-sft,finetune}-8xa100.toml
 
 # data pipeline (own tokenizer -> .0zdata shards; see docs/dataset.md)
 $BIN tokenize --train 280 --save /tmp/tiny.0ztok "some corpus text ..."

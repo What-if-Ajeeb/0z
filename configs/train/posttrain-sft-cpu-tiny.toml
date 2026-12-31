@@ -1,0 +1,33 @@
+# Tiny CPU post-training (SFT) recipe on instruction/chat JSONL.
+model_config = "configs/model/0z-tiny.toml"
+
+[run]
+name = "0z-tiny-posttrain"
+stage = "posttrain"
+device = "cpu"
+seed = 42
+resume = "checkpoints/0z-tiny-midtrain/0z-tiny-midtrain-final.0z"
+
+[data]
+shards = ["data/processed/sft/v0-tiny"]
+vocab = "data/tokenized/tiny.0ztok"
+seq_len = 128
+batch_size = 2
+grad_accum = 1
+shuffle = true
+
+[optim]
+name = "adamw"
+lr = 5e-5
+min_lr = 5e-6
+warmup_steps = 20
+max_steps = 200
+weight_decay = 0.05
+beta1 = 0.9
+beta2 = 0.95
+grad_clip = 1.0
+
+[log]
+every = 10
+checkpoint_every = 100
+checkpoint_dir = "checkpoints/0z-tiny-posttrain"

@@ -69,3 +69,113 @@ pub fn normalize(text: &str) -> String {
     let joined = out_lines.join("\n");
     joined.trim().to_string()
 }
+
+
+/// Normalize text while carrying a per-byte mark (e.g. supervised target
+/// spans) through whitespace collapsing, tab expansion and trimming.
+///
+/// `marks` must have the same byte length as `text`; the returned mark vector
+/// has one entry per byte of the normalized output. The normalized text is
+/// byte-for-byte identical to [`normalize`].
+pub fn normalize_marked(text: &str, marks: &[bool]) -> (String, Vec<bool>) {
+    assert_eq!(text.len(), marks.len(), "normalize_marked: marks length mismatch");
+
+    // Convert to (char, marked) pairs. A character is marked if any of its
+    // UTF-8 bytes is marked.
+    let mut chars: Vec<(char, bool)> = Vec::new();
+    for (i, ch) in text.char_indices() {
+        let end = i + ch.len_utf8();
+        let m = marks[i..end].iter().any(|&b| b);
+        chars.push((ch, m));
+    }
+
+    // CRLF / CR -> LF, drop zero-width formatting characters.
+    let mut cleaned: Vec<(char, bool)> = Vec::with_capacity(chars.len());
+    let mut it = chars.into_iter().peekable();
+    while let Some((ch, m)) = it.next() {
+        match ch {
+            '\r' => {
+                let next_is_lf = matches!(it.peek(), Some(('\n', _)));
+                if next_is_lf {
+                    if let Some((_, m2)) = it.next() {
+                        cleaned.push(('\n', m || m2));
+                    }
+                } else {
+                    cleaned.push(('\n', m));
+                }
+            }
+            '\u{200B}' | '\u{FEFF}' => {}
+            _ => cleaned.push((ch, m)),
+        }
+    }
+
+    let mut out: Vec<(char, bool)> = Vec::with_capacity(cleaned.len());
+    let mut i = 0usize;
+    while i < cleaned.len() {
+        let start = i;
+        while i < cleaned.len() && cleaned[i].0 != '\n' {
+            i += 1;
+        }
+        let line = &cleaned[start..i];
+
+        let mut out_line: Vec<(char, bool)> = Vec::with_capacity(line.len());
+        let mut j = 0usize;
+        // Leading indentation: spaces kept, tabs expanded to 4 spaces.
+        while j < line.len() {
+            match line[j].0 {
+                ' ' => {
+                    out_line.push((' ', line[j].1));
+                    j += 1;
+                }
+                '\t' => {
+                    for _ in 0..4 {
+                        out_line.push((' ', line[j].1));
+                    }
+                    j += 1;
+                }
+                _ => break,
+            }
+        }
+        // Remaining horizontal/unicode whitespace collapses to a single space
+        // that is emitted before the next real character (trailing dropped).
+        let mut pending: Option<bool> = None;
+        while j < line.len() {
+            let (ch, m) = line[j];
+            j += 1;
+            let is_space = ch.is_whitespace() || ch == '\u{200B}' || ch == '\u{FEFF}';
+            if is_space {
+                pending = Some(pending.unwrap_or(false) || m);
+            } else {
+                if let Some(pm) = pending.take() {
+                    out_line.push((' ', pm));
+                }
+                out_line.push((ch, m));
+            }
+        }
+        out.extend(out_line);
+
+        if i < cleaned.len() {
+            // Preserve the newline and its mark (newlines inside assistant
+            // replies are supervised targets).
+            out.push(cleaned[i]);
+            i += 1;
+        }
+    }
+
+    // `joined.trim()` equivalent, preserving marks on kept whitespace.
+    let is_ws = |c: char| c.is_whitespace();
+    while out.first().map_or(false, |&(c, _)| is_ws(c)) {
+        out.remove(0);
+    }
+    while out.last().map_or(false, |&(c, _)| is_ws(c)) {
+        out.pop();
+    }
+
+    let mut text_out = String::new();
+    let mut marks_out = Vec::new();
+    for (ch, m) in out {
+        text_out.push(ch);
+        marks_out.extend(std::iter::repeat(m).take(ch.len_utf8()));
+    }
+    (text_out, marks_out)
+}

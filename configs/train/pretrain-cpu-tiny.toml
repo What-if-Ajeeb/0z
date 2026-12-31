@@ -3,6 +3,7 @@ model_config = "configs/model/0z-tiny.toml"
 
 [run]
 name = "0z-tiny-debug"
+stage = "pretrain"
 device = "cpu"
 seed = 42
 

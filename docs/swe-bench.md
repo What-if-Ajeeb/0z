@@ -50,8 +50,9 @@ Options: `--base URL`, `--filter TEXT`, `--language rust|python|javascript|c`,
 ## Current demo result
 
 Run against the live tiny demo model (`configs/model/0z-chat.toml`, d_model 96,
-~287k params, 1024-token vocab, context 256) on 2026-12-31, with HTTP
-`"temperature": 0` now actually honored:
+~287k params, 1024-token vocab, context 256; replay-mixed fine-tuned
+`demo-v3` per `docs/training.md`) on 2026-12-31, with HTTP
+`"temperature": 0` actually honored:
 
 | Slice | Pass |
 | --- | --- |

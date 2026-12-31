@@ -146,3 +146,104 @@ fn vocab_serialization_roundtrip() {
     assert_eq!(encode("বাংলা ভাষা", &loaded), encode("বাংলা ভাষা", &vocab));
     assert_eq!(decode(&encode("hello world", &loaded), &loaded), "hello world");
 }
+
+#[test]
+fn normalize_marked_matches_normalize_and_preserves_marks() {
+    use zero_tokenizer::normalize::normalize_marked;
+    let samples = [
+        "  a\t b\r\nc  ",
+        "বাংলা   ভাষা",
+        "def f():\n\tif x:\n\t\treturn 1  \n\n    y  = 2",
+        "user: hi\nassistant: Hello!\nuser: नमस्ते\nassistant: नमस्ते!",
+    ];
+    for s in samples {
+        let (norm, marks) = normalize_marked(s, &vec![false; s.len()]);
+        assert_eq!(norm, normalize(s), "normalize_marked drift for {s:?}");
+        assert!(marks.iter().all(|&m| !m));
+    }
+    // Mark a reply span (including its newline/code indentation) and check the
+    // normalized output keeps marks on those bytes only.
+    let s = "user: q\nassistant: line1\n\tline2";
+    let reply_start = s.find(" line1").unwrap() + 1;
+    let mut marks = vec![false; s.len()];
+    marks[reply_start..].fill(true);
+    let (norm, nm) = normalize_marked(s, &marks);
+    assert_eq!(norm, normalize(s));
+    let out_reply = norm.find("line1").unwrap();
+    assert!(nm[out_reply..].iter().all(|&m| m));
+    let q_end = norm.find(" q").unwrap() + 2;
+    assert!(nm[..q_end].iter().all(|&m| !m));
+}
+
+#[test]
+fn chat_template_prompt_and_sft_mask_match_serving() {
+    use zero_tokenizer::{
+        chat_prompt_text, chat_sft_text, encode_chat_prompt, encode_chat_sft, encode_marked,
+        encode_prompt, ChatMessage,
+    };
+    let mut t = BpeTrainer::new(340);
+    for s in [
+        "user: Hi\nassistant: Hello! I am 0z.",
+        "user: कैसे हो?\nassistant: मैं ठीक हूँ!",
+        "user: write code\nassistant: ```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```",
+    ] {
+        t.feed(s);
+    }
+    for line in CORPUS {
+        t.feed(line);
+    }
+    let vocab = t.train();
+
+    let one_turn = vec![
+        ChatMessage::new("user", "write code"),
+        ChatMessage::new("assistant", "```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```"),
+    ];
+    let prompt_msgs = &one_turn[..1];
+    assert_eq!(chat_prompt_text(prompt_msgs), "user: write code\nassistant:");
+    assert_eq!(
+        encode_chat_prompt(prompt_msgs, &vocab),
+        encode_prompt(&chat_prompt_text(prompt_msgs), &vocab)
+    );
+    assert_eq!(
+        chat_sft_text(&one_turn),
+        "user: write code\nassistant: ```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```"
+    );
+
+    let (tokens, mask) = encode_chat_sft(&one_turn, &vocab).unwrap();
+    assert_eq!(tokens.len(), mask.len());
+    assert_eq!(tokens[0], BOS_ID);
+    assert_eq!(*tokens.last().unwrap(), EOS_ID);
+    assert_eq!(*mask.last().unwrap(), 1.0);
+
+    // Prompt prefix is byte-for-byte identical to serving prompt encoding, and
+    // every prompt token is masked out of the loss.
+    let prompt = encode_chat_prompt(prompt_msgs, &vocab);
+    assert_eq!(&tokens[..prompt.len()], prompt.as_slice());
+    assert!(mask[..prompt.len()].iter().all(|&m| m == 0.0));
+    assert!(mask[prompt.len()..].iter().all(|&m| m == 1.0));
+
+    // Token stream equals encoding the full normalized conversation plus EOS.
+    let body: Vec<u32> = tokens[1..tokens.len() - 1].to_vec();
+    assert_eq!(decode(&body, &vocab), normalize(&chat_sft_text(&one_turn)));
+
+    // Multi-turn: only assistant content spans are supervised.
+    let multi = vec![
+        ChatMessage::new("user", "Hi"),
+        ChatMessage::new("assistant", "Hello!"),
+        ChatMessage::new("user", "नमस्ते"),
+        ChatMessage::new("assistant", "नमस्ते!"),
+    ];
+    let (mt, mm) = encode_chat_sft(&multi, &vocab).unwrap();
+    assert_eq!(mt.len(), mm.len());
+    let text = chat_sft_text(&multi);
+    assert_eq!(decode(&mt[1..mt.len() - 1], &vocab), normalize(&text));
+    // Find a prompt-only token (the first user message) and check mask is 0.
+    let (_, marked) = encode_marked(&text, &vec![false; text.len()], &vocab);
+    let _ = marked;
+    assert_eq!(mm[0], 0.0);
+    assert!(mm.iter().filter(|&&m| m == 1.0).count() >= 4);
+
+    // Invalid examples are rejected.
+    assert!(encode_chat_sft(&[ChatMessage::new("user", "hi")], &vocab).is_err());
+    assert!(encode_chat_sft(&[ChatMessage::new("user", "hi"), ChatMessage::new("assistant", "  ")], &vocab).is_err());
+}

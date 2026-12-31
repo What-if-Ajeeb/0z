@@ -97,3 +97,34 @@ pub fn decode(ids: &[u32], vocab: &BpeVocab) -> String {
     }
     String::from_utf8_lossy(&bytes).into_owned()
 }
+
+/// Encode text while assigning a 0/1 mask to each produced token based on
+/// marked input byte spans (e.g. assistant reply targets for SFT).
+///
+/// The token stream is identical to [`encode`] on the same input; only the
+/// marks are propagated through normalization. A token is marked 1 when any
+/// byte of its normalized byte span is marked.
+pub fn encode_marked(text: &str, marks: &[bool], vocab: &BpeVocab) -> (Vec<u32>, Vec<f32>) {
+    let (norm, norm_marks) = crate::normalize::normalize_marked(text, marks);
+    let base = norm.as_ptr() as usize;
+    let mut out_ids = Vec::new();
+    let mut out_mask = Vec::new();
+    for chunk in pretokenize(&norm) {
+        let chunk_start = chunk.as_ptr() as usize - base;
+        let ids = encode_chunk(chunk, vocab);
+        let mut pos = chunk_start;
+        for id in ids {
+            let len = vocab.token_bytes(id).map(|b| b.len()).unwrap_or(0);
+            let end = (pos + len).min(norm.len());
+            let marked = if pos < end && end <= norm_marks.len() {
+                norm_marks[pos..end].iter().any(|&m| m)
+            } else {
+                false
+            };
+            out_mask.push(if marked { 1.0 } else { 0.0 });
+            out_ids.push(id);
+            pos = end;
+        }
+    }
+    (out_ids, out_mask)
+}

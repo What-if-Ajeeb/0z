@@ -1,0 +1,41 @@
+# 0z-v0 1.5B fine-tuning: task/domain instruction data from the post-trained
+# checkpoint. Same masked SFT objective, lower LR and a short cosine schedule;
+# saves the final model for serving/quantization.
+model_config = "configs/model/0z-v0-1.5b.toml"
+
+[run]
+name = "0z-v0-1.5b-finetune"
+stage = "finetune"
+device = "cuda"
+seed = 42
+resume = "checkpoints/0z-v0-1.5b-posttrain/0z-v0-1.5b-posttrain-final.0z"
+
+[data]
+shards = ["data/processed/finetune/v0"]
+vocab = "data/tokenized/v0.0ztok"
+seq_len = 4096
+batch_size = 2
+grad_accum = 4
+shuffle = true
+
+[parallel]
+data_parallel = 8
+expert_parallel = 8
+
+[optim]
+name = "adamw"
+lr = 2e-5
+min_lr = 2e-6
+warmup_steps = 100
+max_steps = 1000
+weight_decay = 0.05
+beta1 = 0.9
+beta2 = 0.95
+grad_clip = 1.0
+bf16 = true
+grad_checkpointing = true
+
+[log]
+every = 20
+checkpoint_every = 100
+checkpoint_dir = "checkpoints/0z-v0-1.5b-finetune"

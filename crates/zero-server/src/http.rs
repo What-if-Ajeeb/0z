@@ -688,25 +688,16 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         let Some(msgs) = v.get("messages").and_then(|m| m.as_array()) else {
             return HttpResponse::error(400, "missing array field `messages`");
         };
-        let mut text = String::new();
-        let mut last_role = "";
-        for (i, m) in msgs.iter().enumerate() {
+        let mut chat_msgs = Vec::with_capacity(msgs.len());
+        for m in msgs {
             let content = m.get("content").and_then(|c| c.as_str()).unwrap_or("");
             let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-            last_role = role;
-            if i > 0 {
-                text.push('\n');
-            }
-            text.push_str(role);
-            text.push_str(": ");
-            text.push_str(content);
+            chat_msgs.push(zero_tokenizer::ChatMessage::new(role, content));
         }
-        // Prefill the assistant role marker so the model starts directly at
-        // the answer instead of having to generate the role label itself.
-        if !msgs.is_empty() && last_role != "assistant" {
-            text.push_str("\nassistant:");
-        }
-        encode_prompt(&text, &state.vocab)
+        // Shared template with SFT data prep: roles joined by newlines, and
+        // the assistant role marker prefilled (no trailing space) so the
+        // model starts directly at the reply.
+        zero_tokenizer::encode_chat_prompt(&chat_msgs, &state.vocab)
     } else if v.get("prompt_ids").is_some() {
         match parse_id_array(&v, "prompt_ids") {
             Ok(ids) => ids,

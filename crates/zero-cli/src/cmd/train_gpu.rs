@@ -6,9 +6,9 @@
 
 use zero_core::{ModelConfig, Rng};
 use zero_model::Weights;
-use zero_train::{AdamWConfig, DeviceTrainer, GpuBackend, TokenData};
+use zero_train::{AdamWConfig, DeviceTrainer, GpuBackend};
 
-use super::train::{parse, synthetic_tokens, Args};
+use super::train::{load_shard_tokens, parse, resolve_files, synthetic_tokens, Args};
 
 const USAGE: &str = "\
 usage: 0z train-gpu --config FILE [--data FILE.0zdata] [--steps N] [--seq-len N]
@@ -40,17 +40,18 @@ fn run_inner(a: Args) -> i32 {
         return 2;
     }
 
-    let tokens: Vec<u32> = if let Some(path) = &a.data {
-        match TokenData::open(path) {
-            Ok(d) => {
-                if d.tokens.iter().any(|&t| t >= cfg.vocab_size) {
-                    eprintln!("data contains token ids >= model vocab_size {}", cfg.vocab_size);
-                    return 1;
-                }
-                d.tokens
-            }
+    let tokens: Vec<u32> = if !a.data.is_empty() {
+        let (files, _) = match resolve_files(&a.data, "train") {
+            Ok(v) => v,
             Err(e) => {
-                eprintln!("cannot load data {path}: {e}");
+                eprintln!("{e}");
+                return 1;
+            }
+        };
+        match load_shard_tokens(&files, &cfg) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("{e}");
                 return 1;
             }
         }

@@ -11,11 +11,13 @@
 //! a sharded/parallel trainer will replace it for the 30B-token corpus.
 
 pub mod bpe;
+pub mod chat;
 pub mod normalize;
 pub mod trainer;
 pub mod vocab;
 
-pub use bpe::{decode, encode, encode_prompt, encode_with_specials, pretokenize};
+pub use bpe::{decode, encode, encode_marked, encode_prompt, encode_with_specials, pretokenize};
+pub use chat::{chat_prompt_text, chat_sft_text, encode_chat_prompt, encode_chat_sft, ChatMessage};
 pub use normalize::normalize;
 pub use trainer::BpeTrainer;
 pub use vocab::{BpeVocab, TokenizerError, BOS_ID, EOS_ID, FIRST_MERGE_ID, UNK_ID};

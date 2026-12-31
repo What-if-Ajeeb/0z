@@ -1,0 +1,33 @@
+# Tiny CPU fine-tuning recipe (task/domain SFT from the post-trained checkpoint).
+model_config = "configs/model/0z-tiny.toml"
+
+[run]
+name = "0z-tiny-finetune"
+stage = "finetune"
+device = "cpu"
+seed = 42
+resume = "checkpoints/0z-tiny-posttrain/0z-tiny-posttrain-final.0z"
+
+[data]
+shards = ["data/processed/finetune/v0-tiny"]
+vocab = "data/tokenized/tiny.0ztok"
+seq_len = 128
+batch_size = 1
+grad_accum = 1
+shuffle = true
+
+[optim]
+name = "adamw"
+lr = 2e-5
+min_lr = 2e-6
+warmup_steps = 10
+max_steps = 100
+weight_decay = 0.05
+beta1 = 0.9
+beta2 = 0.95
+grad_clip = 1.0
+
+[log]
+every = 10
+checkpoint_every = 50
+checkpoint_dir = "checkpoints/0z-tiny-finetune"
