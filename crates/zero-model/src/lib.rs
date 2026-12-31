@@ -11,7 +11,8 @@ pub mod weights;
 pub use kvcache::{KvCache, KvStore};
 pub use model::Model;
 pub use paged::{
-    decode_kv_batch, encode_kv_batch, kv_block_size_for_model, KvBlock, KvError, PagedKvCache,
+    decode_kv_batch, encode_kv_batch, kv_block_size_for_model, try_encode_kv_batch, KvBlock,
+    KvError, PagedKvCache,
 };
 pub use weights::{BlockWeights, ExpertWeights, Weights};
 

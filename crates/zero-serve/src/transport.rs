@@ -57,12 +57,19 @@ impl InProcessTransport {
     }
 
     pub fn pending(&self) -> usize {
-        self.bus.lock().unwrap().order.len()
+        self.bus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .order
+            .len()
     }
 
     /// Inspect the queued handle for `request_id` without removing it.
     pub fn peek_handle(&self, request_id: u64) -> Option<KvHandle> {
-        let bus = self.bus.lock().unwrap();
+        let bus = self
+            .bus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         bus.entries.get(&request_id).map(|(h, _)| h.clone())
     }
 }
@@ -74,7 +81,10 @@ impl KvTransport for InProcessTransport {
         blocks: Vec<KvBlock>,
     ) -> Result<(), TransportError> {
         validate_transfer(handle, &blocks)?;
-        let mut bus = self.bus.lock().unwrap();
+        let mut bus = self
+            .bus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if bus.entries.contains_key(&handle.request_id) {
             return Err(TransportError::DuplicateRequest(handle.request_id));
         }
@@ -85,7 +95,10 @@ impl KvTransport for InProcessTransport {
     }
 
     fn recv_blocks(&mut self, handle: &KvHandle) -> Result<Vec<KvBlock>, TransportError> {
-        let mut bus = self.bus.lock().unwrap();
+        let mut bus = self
+            .bus
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some((stored_handle, blocks)) = bus.entries.remove(&handle.request_id) else {
             return Err(TransportError::NotFound(handle.request_id));
         };
@@ -115,9 +128,14 @@ pub struct TcpTransport {
     pending: Option<(KvHandle, Vec<KvBlock>)>,
 }
 
+const MAX_FRAME_PAYLOAD: usize = 1 << 30;
+const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
 impl TcpTransport {
     pub fn from_stream(stream: TcpStream) -> Self {
         let _ = stream.set_nodelay(true);
+        let _ = stream.set_read_timeout(Some(DEFAULT_IO_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(DEFAULT_IO_TIMEOUT));
         TcpTransport {
             stream,
             pending: None,
@@ -211,18 +229,24 @@ impl KvTransport for TcpTransport {
             )));
         }
         let payload_len = u32::from_le_bytes(header[44..48].try_into().unwrap()) as usize;
-        const MAX_FRAME_PAYLOAD: usize = 1 << 30;
         if payload_len > MAX_FRAME_PAYLOAD {
             return Err(TransportError::Corrupt(format!(
                 "KV frame payload {payload_len} exceeds limit {MAX_FRAME_PAYLOAD}"
             )));
         }
-        let mut frame = Vec::with_capacity(KV_FRAME_HEADER_LEN + payload_len);
+        // Grow only as bytes actually arrive instead of reserving up to the
+        // untrusted length prefix immediately.
+        let mut frame = Vec::with_capacity(KV_FRAME_HEADER_LEN + payload_len.min(64 * 1024));
         frame.extend_from_slice(&header);
-        frame.resize(KV_FRAME_HEADER_LEN + payload_len, 0);
-        self.stream
-            .read_exact(&mut frame[KV_FRAME_HEADER_LEN..])
+        let read = (&mut self.stream)
+            .take(payload_len as u64)
+            .read_to_end(&mut frame)
             .map_err(|e| TransportError::Io(format!("reading frame payload: {e}")))?;
+        if read != payload_len || frame.len() != KV_FRAME_HEADER_LEN + payload_len {
+            return Err(TransportError::Corrupt(format!(
+                "truncated KV frame payload: expected {payload_len}, got {read}"
+            )));
+        }
         let (received_handle, blocks) = decode_transfer_frame(&frame)?;
         if &received_handle != handle {
             self.pending = Some((received_handle, blocks));

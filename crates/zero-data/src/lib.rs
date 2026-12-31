@@ -16,6 +16,7 @@
 pub mod clean;
 pub mod dedup;
 pub mod fetch;
+pub mod fsutil;
 pub mod langid;
 pub mod record;
 pub mod tokenize;

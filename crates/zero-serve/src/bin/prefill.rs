@@ -6,11 +6,13 @@ use zero_core::{ModelConfig, Rng};
 use zero_format::ModelFile;
 use zero_infer::SamplerConfig;
 use zero_model::{Model, Weights};
-use zero_serve::spawn_prefill_service;
+use zero_serve::{spawn_prefill_service_with_config, RpcConfig};
 
 const USAGE: &str = "usage: 0z-prefill (--random [--config FILE] | --model FILE.0z)
                      [--addr HOST:PORT] [--block-size N] [--seed N]
-                     [--temperature F] [--top-k N] [--top-p F] [--repetition-penalty F]";
+                     [--temperature F] [--top-k N] [--top-p F] [--repetition-penalty F]
+                     [--max-message-bytes N] [--max-connections N]
+                     [--io-timeout-secs N] [--message-deadline-secs N]";
 
 fn main() {
     if let Err(e) = run() {
@@ -27,6 +29,7 @@ fn run() -> Result<(), String> {
     let mut config_path = "configs/model/0z-tiny.toml".to_string();
     let mut addr = "127.0.0.1:9101".to_string();
     let mut block_size = 16usize;
+    let mut rpc = RpcConfig::default();
     let mut seed = s.seed;
     let mut temperature = s.temperature;
     let mut top_k = s.top_k;
@@ -68,6 +71,34 @@ fn run() -> Result<(), String> {
                     .parse()
                     .map_err(|_| "bad repetition penalty")?
             }
+            "--max-message-bytes" => {
+                rpc.max_message_bytes = val(&mut i, "--max-message-bytes")?
+                    .parse()
+                    .map_err(|_| "bad max message bytes")?
+            }
+            "--max-connections" => {
+                rpc.max_connections = val(&mut i, "--max-connections")?
+                    .parse()
+                    .map_err(|_| "bad max connections")?
+            }
+            "--io-timeout-secs" => {
+                let secs: u64 = val(&mut i, "--io-timeout-secs")?
+                    .parse()
+                    .map_err(|_| "bad io timeout")?;
+                if secs == 0 {
+                    return Err("--io-timeout-secs must be > 0".into());
+                }
+                rpc.io_timeout = std::time::Duration::from_secs(secs);
+            }
+            "--message-deadline-secs" => {
+                let secs: u64 = val(&mut i, "--message-deadline-secs")?
+                    .parse()
+                    .map_err(|_| "bad message deadline")?;
+                if secs == 0 {
+                    return Err("--message-deadline-secs must be > 0".into());
+                }
+                rpc.message_deadline = std::time::Duration::from_secs(secs);
+            }
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -98,8 +129,12 @@ fn run() -> Result<(), String> {
         seed,
     };
     sampler.validate()?;
-    let handle = spawn_prefill_service(&addr, Arc::new(model), sampler, block_size)
-        .map_err(|e| format!("failed to bind {addr}: {e}"))?;
+    if rpc.max_connections == 0 || rpc.max_message_bytes == 0 {
+        return Err("--max-connections and --max-message-bytes must be > 0".into());
+    }
+    let handle =
+        spawn_prefill_service_with_config(&addr, Arc::new(model), sampler, block_size, rpc)
+            .map_err(|e| format!("failed to bind {addr}: {e}"))?;
     println!(
         "0z-prefill listening on {} (block_size={block_size})",
         handle.addr()

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::BYTE_TOKENS;
 
@@ -129,12 +131,17 @@ impl BpeVocab {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, TokenizerError> {
         let mut off = 0usize;
         let read_u32 = |off: &mut usize| -> Result<u32, TokenizerError> {
-            if *off + 4 > bytes.len() {
-                return Err(TokenizerError::InvalidFormat("truncated".into()));
-            }
-            let v = u32::from_le_bytes(bytes[*off..*off + 4].try_into().unwrap());
-            *off += 4;
-            Ok(v)
+            let end = off
+                .checked_add(4)
+                .ok_or_else(|| TokenizerError::InvalidFormat("offset overflow".into()))?;
+            let slice = bytes
+                .get(*off..end)
+                .ok_or_else(|| TokenizerError::InvalidFormat("truncated".into()))?;
+            let arr: [u8; 4] = slice
+                .try_into()
+                .map_err(|_| TokenizerError::InvalidFormat("truncated".into()))?;
+            *off = end;
+            Ok(u32::from_le_bytes(arr))
         };
 
         if bytes.len() < 8 || bytes[0..8] != TOKEN_FILE_MAGIC {
@@ -210,12 +217,88 @@ impl BpeVocab {
     }
 
     pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> std::io::Result<()> {
-        std::fs::write(path, self.to_bytes())
+        let path = path.as_ref();
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let name = path
+            .file_name()
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid tokenizer path")
+            })?
+            .to_string_lossy();
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let mut last_err = None;
+        for _ in 0..16 {
+            let tmp = dir.join(format!(
+                ".{name}.tmp.{}.{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(mut file) => {
+                    let result = (|| -> std::io::Result<()> {
+                        file.write_all(&self.to_bytes())?;
+                        file.sync_all()?;
+                        drop(file);
+                        std::fs::rename(&tmp, path)
+                    })();
+                    if let Err(e) = result {
+                        let _ = std::fs::remove_file(&tmp);
+                        return Err(e);
+                    }
+                    return Ok(());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last_err = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "could not allocate temporary tokenizer file",
+            )
+        }))
     }
 
     pub fn load<P: AsRef<std::path::Path>>(path: P) -> Result<Self, TokenizerError> {
         let bytes =
             std::fs::read(path).map_err(|e| TokenizerError::InvalidFormat(e.to_string()))?;
         Self::from_bytes(&bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_is_atomic_and_replaces_existing_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "0z-vocab-save-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vocab.0ztok");
+        std::fs::write(&path, b"old").unwrap();
+        let vocab = BpeVocab::base();
+        vocab.save(&path).unwrap();
+        assert_eq!(BpeVocab::load(&path).unwrap().to_bytes(), vocab.to_bytes());
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name() != "vocab.0ztok")
+            .count();
+        assert_eq!(leftovers, 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

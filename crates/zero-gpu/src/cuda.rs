@@ -131,8 +131,7 @@ impl CudaLib {
     fn load() -> Result<Self, GpuError> {
         let mut handle: *mut c_void = std::ptr::null_mut();
         let mut last_err = String::new();
-        for candidate in ["libcuda.so.1", "libcuda.so"] {
-            let c_name = CString::new(candidate).unwrap();
+        for c_name in [c"libcuda.so.1", c"libcuda.so"] {
             unsafe {
                 dlerror();
                 handle = dlopen(c_name.as_ptr(), RTLD_NOW);
@@ -475,14 +474,16 @@ impl CudaDevice {
 
     /// Allocate device memory and upload an f32 slice.
     pub fn alloc_f32(&self, data: &[f32]) -> Result<DeviceBuffer, GpuError> {
-        let buf = self.alloc(data.len() * 4)?;
+        let bytes = Self::byte_len(data.len(), 4, "alloc_f32")?;
+        let buf = self.alloc(bytes)?;
         buf.copy_from_f32(data)?;
         Ok(buf)
     }
 
     /// Allocate device memory and upload an i32 slice.
     pub fn alloc_i32(&self, data: &[i32]) -> Result<DeviceBuffer, GpuError> {
-        let buf = self.alloc(data.len() * 4)?;
+        let bytes = Self::byte_len(data.len(), 4, "alloc_i32")?;
+        let buf = self.alloc(bytes)?;
         buf.copy_from_i32(data)?;
         Ok(buf)
     }
@@ -557,8 +558,33 @@ impl CudaDevice {
         }
     }
 
-    fn grid_1d(n: usize) -> (u32, u32, u32) {
-        (n.div_ceil(256).max(1) as u32, 1, 1)
+    fn byte_len(count: usize, elem_bytes: usize, what: &str) -> Result<usize, GpuError> {
+        count
+            .checked_mul(elem_bytes)
+            .ok_or_else(|| GpuError::InvalidArgument(format!("{what}: size overflow")))
+    }
+
+    fn require_elems(
+        buf: &DeviceBuffer,
+        count: usize,
+        elem_bytes: usize,
+        what: &str,
+    ) -> Result<(), GpuError> {
+        let need = Self::byte_len(count, elem_bytes, what)?;
+        Self::require_bytes(buf, need, what)
+    }
+
+    fn as_i32(v: usize, what: &str) -> Result<i32, GpuError> {
+        i32::try_from(v).map_err(|_| GpuError::InvalidArgument(format!("{what} exceeds i32 range")))
+    }
+
+    fn as_u32(v: usize, what: &str) -> Result<u32, GpuError> {
+        u32::try_from(v).map_err(|_| GpuError::InvalidArgument(format!("{what} exceeds u32 range")))
+    }
+
+    fn grid_1d(n: usize) -> Result<(u32, u32, u32), GpuError> {
+        let blocks = n.div_ceil(256).max(1);
+        Ok((Self::as_u32(blocks, "grid_1d")?, 1, 1))
     }
 
     /// Cast f32 -> bf16 elementwise: `y[0..n] = bf16(x[0..n])`.
@@ -568,11 +594,13 @@ impl CudaDevice {
         y: &DeviceBuffer,
         n: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, n * 4, "cast_f32_to_bf16 x")?;
-        Self::require_bytes(y, n * 2, "cast_f32_to_bf16 y")?;
+        Self::require_elems(x, n, 4, "cast_f32_to_bf16 x")?;
+        Self::require_elems(y, n, 2, "cast_f32_to_bf16 y")?;
         let mut args = KernelArgs::new();
-        args.ptr(x).ptr(y).i32(n as i32);
-        args.launch(self, "cast_f32_to_bf16", Self::grid_1d(n), (256, 1, 1), 0)
+        args.ptr(x)
+            .ptr(y)
+            .i32(Self::as_i32(n, "cast_f32_to_bf16 n")?);
+        args.launch(self, "cast_f32_to_bf16", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// Cast bf16 -> f32 elementwise.
@@ -582,11 +610,13 @@ impl CudaDevice {
         y: &DeviceBuffer,
         n: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, n * 2, "cast_bf16_to_f32 x")?;
-        Self::require_bytes(y, n * 4, "cast_bf16_to_f32 y")?;
+        Self::require_elems(x, n, 2, "cast_bf16_to_f32 x")?;
+        Self::require_elems(y, n, 4, "cast_bf16_to_f32 y")?;
         let mut args = KernelArgs::new();
-        args.ptr(x).ptr(y).i32(n as i32);
-        args.launch(self, "cast_bf16_to_f32", Self::grid_1d(n), (256, 1, 1), 0)
+        args.ptr(x)
+            .ptr(y)
+            .i32(Self::as_i32(n, "cast_bf16_to_f32 n")?);
+        args.launch(self, "cast_bf16_to_f32", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// f32 GEMM: `C[M,N] = op(A) @ op(B)` (+ C when `accum`).
@@ -608,20 +638,33 @@ impl CudaDevice {
                 "gemm_f32 dimensions must be > 0".into(),
             ));
         }
-        Self::require_bytes(a, m * k * 4, "gemm_f32 A")?;
-        Self::require_bytes(b, k * n * 4, "gemm_f32 B")?;
-        Self::require_bytes(c, m * n * 4, "gemm_f32 C")?;
+        let mk = m
+            .checked_mul(k)
+            .ok_or_else(|| GpuError::InvalidArgument("gemm_f32: M*K overflow".into()))?;
+        let kn = k
+            .checked_mul(n)
+            .ok_or_else(|| GpuError::InvalidArgument("gemm_f32: K*N overflow".into()))?;
+        let mn = m
+            .checked_mul(n)
+            .ok_or_else(|| GpuError::InvalidArgument("gemm_f32: M*N overflow".into()))?;
+        Self::require_elems(a, mk, 4, "gemm_f32 A")?;
+        Self::require_elems(b, kn, 4, "gemm_f32 B")?;
+        Self::require_elems(c, mn, 4, "gemm_f32 C")?;
         let mut args = KernelArgs::new();
         args.ptr(a)
             .ptr(b)
             .ptr(c)
-            .i32(m as i32)
-            .i32(n as i32)
-            .i32(k as i32)
+            .i32(Self::as_i32(m, "gemm_f32 M")?)
+            .i32(Self::as_i32(n, "gemm_f32 N")?)
+            .i32(Self::as_i32(k, "gemm_f32 K")?)
             .i32(trans_a as i32)
             .i32(trans_b as i32)
             .i32(accum as i32);
-        let grid = (n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1);
+        let grid = (
+            Self::as_u32(n.div_ceil(16), "gemm_f32 grid x")?,
+            Self::as_u32(m.div_ceil(16), "gemm_f32 grid y")?,
+            1,
+        );
         args.launch(self, "gemm_f32", grid, (16, 16, 1), 0)
     }
 
@@ -644,20 +687,33 @@ impl CudaDevice {
                 "gemm_bf16 dimensions must be > 0".into(),
             ));
         }
-        Self::require_bytes(a, m * k * 2, "gemm_bf16 A")?;
-        Self::require_bytes(b, k * n * 2, "gemm_bf16 B")?;
-        Self::require_bytes(c, m * n * 2, "gemm_bf16 C")?;
+        let mk = m
+            .checked_mul(k)
+            .ok_or_else(|| GpuError::InvalidArgument("gemm_bf16: M*K overflow".into()))?;
+        let kn = k
+            .checked_mul(n)
+            .ok_or_else(|| GpuError::InvalidArgument("gemm_bf16: K*N overflow".into()))?;
+        let mn = m
+            .checked_mul(n)
+            .ok_or_else(|| GpuError::InvalidArgument("gemm_bf16: M*N overflow".into()))?;
+        Self::require_elems(a, mk, 2, "gemm_bf16 A")?;
+        Self::require_elems(b, kn, 2, "gemm_bf16 B")?;
+        Self::require_elems(c, mn, 2, "gemm_bf16 C")?;
         let mut args = KernelArgs::new();
         args.ptr(a)
             .ptr(b)
             .ptr(c)
-            .i32(m as i32)
-            .i32(n as i32)
-            .i32(k as i32)
+            .i32(Self::as_i32(m, "gemm_bf16 M")?)
+            .i32(Self::as_i32(n, "gemm_bf16 N")?)
+            .i32(Self::as_i32(k, "gemm_bf16 K")?)
             .i32(trans_a as i32)
             .i32(trans_b as i32)
             .i32(accum as i32);
-        let grid = (n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1);
+        let grid = (
+            Self::as_u32(n.div_ceil(16), "gemm_bf16 grid x")?,
+            Self::as_u32(m.div_ceil(16), "gemm_bf16 grid y")?,
+            1,
+        );
         args.launch(self, "gemm_bf16", grid, (16, 16, 1), 0)
     }
 
@@ -672,17 +728,26 @@ impl CudaDevice {
         cols: usize,
         eps: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, rows * cols * 4, "rmsnorm x")?;
-        Self::require_bytes(w, cols * 4, "rmsnorm w")?;
-        Self::require_bytes(y, rows * cols * 4, "rmsnorm y")?;
+        let elems = rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("rmsnorm: rows*cols overflow".into()))?;
+        Self::require_elems(x, elems, 4, "rmsnorm x")?;
+        Self::require_elems(w, cols, 4, "rmsnorm w")?;
+        Self::require_elems(y, elems, 4, "rmsnorm y")?;
         let mut args = KernelArgs::new();
         args.ptr(x)
             .ptr(w)
             .ptr(y)
-            .i32(rows as i32)
-            .i32(cols as i32)
+            .i32(Self::as_i32(rows, "rmsnorm rows")?)
+            .i32(Self::as_i32(cols, "rmsnorm cols")?)
             .f32(eps);
-        args.launch(self, "rmsnorm_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "rmsnorm_f32",
+            (Self::as_u32(rows, "rmsnorm grid")?, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// SwiGLU elementwise: `out = silu(gate) * up`.
@@ -693,12 +758,15 @@ impl CudaDevice {
         out: &DeviceBuffer,
         n: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(gate, n * 4, "swiglu gate")?;
-        Self::require_bytes(up, n * 4, "swiglu up")?;
-        Self::require_bytes(out, n * 4, "swiglu out")?;
+        Self::require_elems(gate, n, 4, "swiglu gate")?;
+        Self::require_elems(up, n, 4, "swiglu up")?;
+        Self::require_elems(out, n, 4, "swiglu out")?;
         let mut args = KernelArgs::new();
-        args.ptr(gate).ptr(up).ptr(out).i32(n as i32);
-        args.launch(self, "swiglu_f32", Self::grid_1d(n), (256, 1, 1), 0)
+        args.ptr(gate)
+            .ptr(up)
+            .ptr(out)
+            .i32(Self::as_i32(n, "swiglu n")?);
+        args.launch(self, "swiglu_f32", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// In-place `dst += scale * src`.
@@ -709,11 +777,14 @@ impl CudaDevice {
         scale: f32,
         n: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(dst, n * 4, "add_scaled dst")?;
-        Self::require_bytes(src, n * 4, "add_scaled src")?;
+        Self::require_elems(dst, n, 4, "add_scaled dst")?;
+        Self::require_elems(src, n, 4, "add_scaled src")?;
         let mut args = KernelArgs::new();
-        args.ptr(dst).ptr(src).f32(scale).i32(n as i32);
-        args.launch(self, "add_scaled_f32", Self::grid_1d(n), (256, 1, 1), 0)
+        args.ptr(dst)
+            .ptr(src)
+            .f32(scale)
+            .i32(Self::as_i32(n, "add_scaled n")?);
+        args.launch(self, "add_scaled_f32", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// In-place RoPE for `rows` tokens starting at absolute position `pos_offset`.
@@ -727,15 +798,25 @@ impl CudaDevice {
         pos_offset: usize,
         theta: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, rows * n_heads * head_dim * 4, "rope x")?;
+        let elems = rows
+            .checked_mul(n_heads)
+            .and_then(|v| v.checked_mul(head_dim))
+            .ok_or_else(|| GpuError::InvalidArgument("rope: size overflow".into()))?;
+        Self::require_elems(x, elems, 4, "rope x")?;
         let mut args = KernelArgs::new();
         args.ptr(x)
-            .i32(rows as i32)
-            .i32(n_heads as i32)
-            .i32(head_dim as i32)
-            .i32(pos_offset as i32)
+            .i32(Self::as_i32(rows, "rope rows")?)
+            .i32(Self::as_i32(n_heads, "rope n_heads")?)
+            .i32(Self::as_i32(head_dim, "rope head_dim")?)
+            .i32(Self::as_i32(pos_offset, "rope pos_offset")?)
             .f32(theta);
-        args.launch(self, "rope_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "rope_f32",
+            (Self::as_u32(rows, "rope grid")?, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     // ---- Backward / training kernel wrappers ---- //
@@ -753,21 +834,30 @@ impl CudaDevice {
         cols: usize,
         eps: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, rows * cols * 4, "rmsnorm_bwd x")?;
-        Self::require_bytes(w, cols * 4, "rmsnorm_bwd w")?;
-        Self::require_bytes(dy, rows * cols * 4, "rmsnorm_bwd dy")?;
-        Self::require_bytes(dx, rows * cols * 4, "rmsnorm_bwd dx")?;
-        Self::require_bytes(dw, cols * 4, "rmsnorm_bwd dw")?;
+        let elems = rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("rmsnorm_bwd: rows*cols overflow".into()))?;
+        Self::require_elems(x, elems, 4, "rmsnorm_bwd x")?;
+        Self::require_elems(w, cols, 4, "rmsnorm_bwd w")?;
+        Self::require_elems(dy, elems, 4, "rmsnorm_bwd dy")?;
+        Self::require_elems(dx, elems, 4, "rmsnorm_bwd dx")?;
+        Self::require_elems(dw, cols, 4, "rmsnorm_bwd dw")?;
         let mut args = KernelArgs::new();
         args.ptr(x)
             .ptr(w)
             .ptr(dy)
             .ptr(dx)
             .ptr(dw)
-            .i32(rows as i32)
-            .i32(cols as i32)
+            .i32(Self::as_i32(rows, "rmsnorm_bwd rows")?)
+            .i32(Self::as_i32(cols, "rmsnorm_bwd cols")?)
             .f32(eps);
-        args.launch(self, "rmsnorm_bwd_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "rmsnorm_bwd_f32",
+            (Self::as_u32(rows, "rmsnorm_bwd grid")?, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// RoPE backward (inverse rotation), out-of-place.
@@ -782,17 +872,27 @@ impl CudaDevice {
         pos_offset: usize,
         theta: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(dy, rows * n_heads * head_dim * 4, "rope_bwd dy")?;
-        Self::require_bytes(dx, rows * n_heads * head_dim * 4, "rope_bwd dx")?;
+        let elems = rows
+            .checked_mul(n_heads)
+            .and_then(|v| v.checked_mul(head_dim))
+            .ok_or_else(|| GpuError::InvalidArgument("rope_bwd: size overflow".into()))?;
+        Self::require_elems(dy, elems, 4, "rope_bwd dy")?;
+        Self::require_elems(dx, elems, 4, "rope_bwd dx")?;
         let mut args = KernelArgs::new();
         args.ptr(dy)
             .ptr(dx)
-            .i32(rows as i32)
-            .i32(n_heads as i32)
-            .i32(head_dim as i32)
-            .i32(pos_offset as i32)
+            .i32(Self::as_i32(rows, "rope_bwd rows")?)
+            .i32(Self::as_i32(n_heads, "rope_bwd n_heads")?)
+            .i32(Self::as_i32(head_dim, "rope_bwd head_dim")?)
+            .i32(Self::as_i32(pos_offset, "rope_bwd pos_offset")?)
             .f32(theta);
-        args.launch(self, "rope_bwd_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "rope_bwd_f32",
+            (Self::as_u32(rows, "rope_bwd grid")?, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// SwiGLU backward: writes `dgate` and `dup`.
@@ -806,19 +906,19 @@ impl CudaDevice {
         dup: &DeviceBuffer,
         n: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(gate, n * 4, "swiglu_bwd gate")?;
-        Self::require_bytes(up, n * 4, "swiglu_bwd up")?;
-        Self::require_bytes(dout, n * 4, "swiglu_bwd dout")?;
-        Self::require_bytes(dgate, n * 4, "swiglu_bwd dgate")?;
-        Self::require_bytes(dup, n * 4, "swiglu_bwd dup")?;
+        Self::require_elems(gate, n, 4, "swiglu_bwd gate")?;
+        Self::require_elems(up, n, 4, "swiglu_bwd up")?;
+        Self::require_elems(dout, n, 4, "swiglu_bwd dout")?;
+        Self::require_elems(dgate, n, 4, "swiglu_bwd dgate")?;
+        Self::require_elems(dup, n, 4, "swiglu_bwd dup")?;
         let mut args = KernelArgs::new();
         args.ptr(gate)
             .ptr(up)
             .ptr(dout)
             .ptr(dgate)
             .ptr(dup)
-            .i32(n as i32);
-        args.launch(self, "swiglu_bwd_f32", Self::grid_1d(n), (256, 1, 1), 0)
+            .i32(Self::as_i32(n, "swiglu_bwd n")?);
+        args.launch(self, "swiglu_bwd_f32", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// Causal GQA attention forward.
@@ -839,27 +939,44 @@ impl CudaDevice {
                 "attention: invalid t / head counts".into(),
             ));
         }
-        let q_dim = n_q * head_dim;
-        let kv_dim = n_kv * head_dim;
-        Self::require_bytes(q, t * q_dim * 4, "attention_fwd q")?;
-        Self::require_bytes(k, t * kv_dim * 4, "attention_fwd k")?;
-        Self::require_bytes(v, t * kv_dim * 4, "attention_fwd v")?;
-        Self::require_bytes(out, t * q_dim * 4, "attention_fwd out")?;
+        let q_dim = n_q
+            .checked_mul(head_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_fwd: q_dim overflow".into()))?;
+        let kv_dim = n_kv
+            .checked_mul(head_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_fwd: kv_dim overflow".into()))?;
+        let q_elems = t
+            .checked_mul(q_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_fwd: q size overflow".into()))?;
+        let kv_elems = t
+            .checked_mul(kv_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_fwd: kv size overflow".into()))?;
+        Self::require_elems(q, q_elems, 4, "attention_fwd q")?;
+        Self::require_elems(k, kv_elems, 4, "attention_fwd k")?;
+        Self::require_elems(v, kv_elems, 4, "attention_fwd v")?;
+        Self::require_elems(out, q_elems, 4, "attention_fwd out")?;
+        let shared = Self::byte_len(t, 4, "attention_fwd shared_mem")?;
+        let shared = u32::try_from(shared)
+            .map_err(|_| GpuError::InvalidArgument("attention_fwd: shared_mem overflow".into()))?;
         let mut args = KernelArgs::new();
         args.ptr(q)
             .ptr(k)
             .ptr(v)
             .ptr(out)
-            .i32(t as i32)
-            .i32(n_q as i32)
-            .i32(n_kv as i32)
-            .i32(head_dim as i32);
+            .i32(Self::as_i32(t, "attention_fwd t")?)
+            .i32(Self::as_i32(n_q, "attention_fwd n_q")?)
+            .i32(Self::as_i32(n_kv, "attention_fwd n_kv")?)
+            .i32(Self::as_i32(head_dim, "attention_fwd head_dim")?);
         args.launch(
             self,
             "attention_fwd_f32",
-            (n_q as u32, t as u32, 1),
+            (
+                Self::as_u32(n_q, "attention_fwd grid x")?,
+                Self::as_u32(t, "attention_fwd grid y")?,
+                1,
+            ),
             (256, 1, 1),
-            (t * 4) as u32,
+            shared,
         )
     }
 
@@ -886,18 +1003,36 @@ impl CudaDevice {
                 "attention_bwd: invalid t / head counts".into(),
             ));
         }
-        let q_dim = n_q * head_dim;
-        let kv_dim = n_kv * head_dim;
-        Self::require_bytes(q, t * q_dim * 4, "attention_bwd q")?;
-        Self::require_bytes(k, t * kv_dim * 4, "attention_bwd k")?;
-        Self::require_bytes(v, t * kv_dim * 4, "attention_bwd v")?;
-        Self::require_bytes(out, t * q_dim * 4, "attention_bwd out")?;
-        Self::require_bytes(dout, t * q_dim * 4, "attention_bwd dout")?;
-        Self::require_bytes(dq, t * q_dim * 4, "attention_bwd dq")?;
-        Self::require_bytes(dk, t * kv_dim * 4, "attention_bwd dk")?;
-        Self::require_bytes(dv, t * kv_dim * 4, "attention_bwd dv")?;
+        let q_dim = n_q
+            .checked_mul(head_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_bwd: q_dim overflow".into()))?;
+        let kv_dim = n_kv
+            .checked_mul(head_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_bwd: kv_dim overflow".into()))?;
+        let q_elems = t
+            .checked_mul(q_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_bwd: q size overflow".into()))?;
+        let kv_elems = t
+            .checked_mul(kv_dim)
+            .ok_or_else(|| GpuError::InvalidArgument("attention_bwd: kv size overflow".into()))?;
+        Self::require_elems(q, q_elems, 4, "attention_bwd q")?;
+        Self::require_elems(k, kv_elems, 4, "attention_bwd k")?;
+        Self::require_elems(v, kv_elems, 4, "attention_bwd v")?;
+        Self::require_elems(out, q_elems, 4, "attention_bwd out")?;
+        Self::require_elems(dout, q_elems, 4, "attention_bwd dout")?;
+        Self::require_elems(dq, q_elems, 4, "attention_bwd dq")?;
+        Self::require_elems(dk, kv_elems, 4, "attention_bwd dk")?;
+        Self::require_elems(dv, kv_elems, 4, "attention_bwd dv")?;
         dk.zero()?;
         dv.zero()?;
+        let shared = Self::byte_len(2, 1, "attention_bwd shared_mem")?;
+        let shared = shared
+            .checked_mul(t)
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| {
+                GpuError::InvalidArgument("attention_bwd: shared_mem overflow".into())
+            })?;
         let mut args = KernelArgs::new();
         args.ptr(q)
             .ptr(k)
@@ -907,16 +1042,20 @@ impl CudaDevice {
             .ptr(dq)
             .ptr(dk)
             .ptr(dv)
-            .i32(t as i32)
-            .i32(n_q as i32)
-            .i32(n_kv as i32)
-            .i32(head_dim as i32);
+            .i32(Self::as_i32(t, "attention_bwd t")?)
+            .i32(Self::as_i32(n_q, "attention_bwd n_q")?)
+            .i32(Self::as_i32(n_kv, "attention_bwd n_kv")?)
+            .i32(Self::as_i32(head_dim, "attention_bwd head_dim")?);
         args.launch(
             self,
             "attention_bwd_f32",
-            (n_q as u32, t as u32, 1),
+            (
+                Self::as_u32(n_q, "attention_bwd grid x")?,
+                Self::as_u32(t, "attention_bwd grid y")?,
+                1,
+            ),
             (256, 1, 1),
-            (2 * t * 4) as u32,
+            shared,
         )
     }
 
@@ -929,23 +1068,20 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(ids, rows * 4, "gather ids")?;
-        Self::require_bytes(out, rows * cols * 4, "gather out")?;
-        Self::require_bytes(table, cols * 4, "gather table")?;
+        let elems = rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("gather_rows: rows*cols overflow".into()))?;
+        Self::require_elems(ids, rows, 4, "gather ids")?;
+        Self::require_elems(out, elems, 4, "gather out")?;
+        Self::require_elems(table, cols, 4, "gather table")?;
         let mut args = KernelArgs::new();
         args.ptr(table)
             .ptr(ids)
             .ptr(out)
-            .i32(rows as i32)
-            .i32(cols as i32);
-        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
-        args.launch(
-            self,
-            "gather_rows_f32",
-            (blocks.min(65535), 1, 1),
-            (256, 1, 1),
-            0,
-        )
+            .i32(Self::as_i32(rows, "gather rows")?)
+            .i32(Self::as_i32(cols, "gather cols")?);
+        let blocks = Self::as_u32(elems.div_ceil(256).max(1), "gather blocks")?.min(65535);
+        args.launch(self, "gather_rows_f32", (blocks, 1, 1), (256, 1, 1), 0)
     }
 
     /// Scatter-add rows: `dst[ids[r], :] += src[r, :]` (atomicAdd).
@@ -957,22 +1093,19 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(ids, rows * 4, "scatter ids")?;
-        Self::require_bytes(src, rows * cols * 4, "scatter src")?;
+        let elems = rows.checked_mul(cols).ok_or_else(|| {
+            GpuError::InvalidArgument("scatter_add_rows: rows*cols overflow".into())
+        })?;
+        Self::require_elems(ids, rows, 4, "scatter ids")?;
+        Self::require_elems(src, elems, 4, "scatter src")?;
         let mut args = KernelArgs::new();
         args.ptr(dst)
             .ptr(ids)
             .ptr(src)
-            .i32(rows as i32)
-            .i32(cols as i32);
-        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
-        args.launch(
-            self,
-            "scatter_add_rows_f32",
-            (blocks.min(65535), 1, 1),
-            (256, 1, 1),
-            0,
-        )
+            .i32(Self::as_i32(rows, "scatter rows")?)
+            .i32(Self::as_i32(cols, "scatter cols")?);
+        let blocks = Self::as_u32(elems.div_ceil(256).max(1), "scatter blocks")?.min(65535);
+        args.launch(self, "scatter_add_rows_f32", (blocks, 1, 1), (256, 1, 1), 0)
     }
 
     /// Scatter-add weighted rows: `dst[ids[r], :] += weights[r] * src[r, :]`.
@@ -986,21 +1119,24 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(ids, rows * 4, "scatter_w ids")?;
-        Self::require_bytes(weights, rows * 4, "scatter_w weights")?;
-        Self::require_bytes(src, rows * cols * 4, "scatter_w src")?;
+        let elems = rows.checked_mul(cols).ok_or_else(|| {
+            GpuError::InvalidArgument("scatter_add_weighted_rows: rows*cols overflow".into())
+        })?;
+        Self::require_elems(ids, rows, 4, "scatter_w ids")?;
+        Self::require_elems(weights, rows, 4, "scatter_w weights")?;
+        Self::require_elems(src, elems, 4, "scatter_w src")?;
         let mut args = KernelArgs::new();
         args.ptr(dst)
             .ptr(ids)
             .ptr(weights)
             .ptr(src)
-            .i32(rows as i32)
-            .i32(cols as i32);
-        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
+            .i32(Self::as_i32(rows, "scatter_w rows")?)
+            .i32(Self::as_i32(cols, "scatter_w cols")?);
+        let blocks = Self::as_u32(elems.div_ceil(256).max(1), "scatter_w blocks")?.min(65535);
         args.launch(
             self,
             "scatter_add_weighted_rows_f32",
-            (blocks.min(65535), 1, 1),
+            (blocks, 1, 1),
             (256, 1, 1),
             0,
         )
@@ -1014,18 +1150,18 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, rows * cols * 4, "scale_rows x")?;
-        Self::require_bytes(weights, rows * 4, "scale_rows weights")?;
+        let elems = rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("scale_rows: rows*cols overflow".into()))?;
+        Self::require_elems(x, elems, 4, "scale_rows x")?;
+        Self::require_elems(weights, rows, 4, "scale_rows weights")?;
         let mut args = KernelArgs::new();
-        args.ptr(x).ptr(weights).i32(rows as i32).i32(cols as i32);
-        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
-        args.launch(
-            self,
-            "scale_rows_f32",
-            (blocks.min(65535), 1, 1),
-            (256, 1, 1),
-            0,
-        )
+        args.ptr(x)
+            .ptr(weights)
+            .i32(Self::as_i32(rows, "scale_rows rows")?)
+            .i32(Self::as_i32(cols, "scale_rows cols")?);
+        let blocks = Self::as_u32(elems.div_ceil(256).max(1), "scale_rows blocks")?.min(65535);
+        args.launch(self, "scale_rows_f32", (blocks, 1, 1), (256, 1, 1), 0)
     }
 
     /// Row-wise dot products: `out[r] = dot(a[r], b[r])`.
@@ -1038,16 +1174,25 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(a, rows * cols * 4, "row_dot a")?;
-        Self::require_bytes(b, rows * cols * 4, "row_dot b")?;
-        Self::require_bytes(out, rows * 4, "row_dot out")?;
+        let elems = rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("row_dot: rows*cols overflow".into()))?;
+        Self::require_elems(a, elems, 4, "row_dot a")?;
+        Self::require_elems(b, elems, 4, "row_dot b")?;
+        Self::require_elems(out, rows, 4, "row_dot out")?;
         let mut args = KernelArgs::new();
         args.ptr(a)
             .ptr(b)
             .ptr(out)
-            .i32(rows as i32)
-            .i32(cols as i32);
-        args.launch(self, "row_dot_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
+            .i32(Self::as_i32(rows, "row_dot rows")?)
+            .i32(Self::as_i32(cols, "row_dot cols")?);
+        args.launch(
+            self,
+            "row_dot_f32",
+            (Self::as_u32(rows, "row_dot grid")?, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// `out[r, j] = x[r, j] + table[row, j]`.
@@ -1061,21 +1206,31 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(x, rows * cols * 4, "row_broadcast_add x")?;
-        Self::require_bytes(out, rows * cols * 4, "row_broadcast_add out")?;
-        Self::require_bytes(table, (row + 1) * cols * 4, "row_broadcast_add table")?;
+        let elems = rows.checked_mul(cols).ok_or_else(|| {
+            GpuError::InvalidArgument("row_broadcast_add: rows*cols overflow".into())
+        })?;
+        let table_rows = row
+            .checked_add(1)
+            .ok_or_else(|| GpuError::InvalidArgument("row_broadcast_add: row overflow".into()))?;
+        let table_elems = table_rows.checked_mul(cols).ok_or_else(|| {
+            GpuError::InvalidArgument("row_broadcast_add: table size overflow".into())
+        })?;
+        Self::require_elems(x, elems, 4, "row_broadcast_add x")?;
+        Self::require_elems(out, elems, 4, "row_broadcast_add out")?;
+        Self::require_elems(table, table_elems, 4, "row_broadcast_add table")?;
         let mut args = KernelArgs::new();
         args.ptr(x)
             .ptr(table)
             .ptr(out)
-            .i32(row as i32)
-            .i32(rows as i32)
-            .i32(cols as i32);
-        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
+            .i32(Self::as_i32(row, "row_broadcast_add row")?)
+            .i32(Self::as_i32(rows, "row_broadcast_add rows")?)
+            .i32(Self::as_i32(cols, "row_broadcast_add cols")?);
+        let blocks =
+            Self::as_u32(elems.div_ceil(256).max(1), "row_broadcast_add blocks")?.min(65535);
         args.launch(
             self,
             "row_broadcast_add_f32",
-            (blocks.min(65535), 1, 1),
+            (blocks, 1, 1),
             (256, 1, 1),
             0,
         )
@@ -1091,15 +1246,30 @@ impl CudaDevice {
         rows: usize,
         cols: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(dy, rows * cols * 4, "row_sum_add dy")?;
-        Self::require_bytes(dw, (row + 1) * cols * 4, "row_sum_add dw")?;
+        let elems = rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("row_sum_add: rows*cols overflow".into()))?;
+        let table_rows = row
+            .checked_add(1)
+            .ok_or_else(|| GpuError::InvalidArgument("row_sum_add: row overflow".into()))?;
+        let dw_elems = table_rows
+            .checked_mul(cols)
+            .ok_or_else(|| GpuError::InvalidArgument("row_sum_add: dw size overflow".into()))?;
+        Self::require_elems(dy, elems, 4, "row_sum_add dy")?;
+        Self::require_elems(dw, dw_elems, 4, "row_sum_add dw")?;
         let mut args = KernelArgs::new();
         args.ptr(dy)
             .ptr(dw)
-            .i32(row as i32)
-            .i32(rows as i32)
-            .i32(cols as i32);
-        args.launch(self, "row_sum_add_f32", Self::grid_1d(cols), (256, 1, 1), 0)
+            .i32(Self::as_i32(row, "row_sum_add row")?)
+            .i32(Self::as_i32(rows, "row_sum_add rows")?)
+            .i32(Self::as_i32(cols, "row_sum_add cols")?);
+        args.launch(
+            self,
+            "row_sum_add_f32",
+            Self::grid_1d(cols)?,
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Cross-entropy forward: writes per-row loss into `losses[t]`.
@@ -1112,19 +1282,22 @@ impl CudaDevice {
         t: usize,
         v: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(logits, t * v * 4, "ce_fwd logits")?;
-        Self::require_bytes(targets, t * 4, "ce_fwd targets")?;
-        Self::require_bytes(losses, t * 4, "ce_fwd losses")?;
+        let elems = t
+            .checked_mul(v)
+            .ok_or_else(|| GpuError::InvalidArgument("ce_fwd: t*v overflow".into()))?;
+        Self::require_elems(logits, elems, 4, "ce_fwd logits")?;
+        Self::require_elems(targets, t, 4, "ce_fwd targets")?;
+        Self::require_elems(losses, t, 4, "ce_fwd losses")?;
         let mut args = KernelArgs::new();
         args.ptr(logits)
             .ptr(targets)
             .ptr(losses)
-            .i32(t as i32)
-            .i32(v as i32);
+            .i32(Self::as_i32(t, "ce_fwd t")?)
+            .i32(Self::as_i32(v, "ce_fwd v")?);
         args.launch(
             self,
             "cross_entropy_fwd_f32",
-            (t as u32, 1, 1),
+            (Self::as_u32(t, "ce_fwd grid")?, 1, 1),
             (256, 1, 1),
             0,
         )
@@ -1141,20 +1314,23 @@ impl CudaDevice {
         v: usize,
         grad_scale: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(logits, t * v * 4, "ce_bwd logits")?;
-        Self::require_bytes(targets, t * 4, "ce_bwd targets")?;
-        Self::require_bytes(dlogits, t * v * 4, "ce_bwd dlogits")?;
+        let elems = t
+            .checked_mul(v)
+            .ok_or_else(|| GpuError::InvalidArgument("ce_bwd: t*v overflow".into()))?;
+        Self::require_elems(logits, elems, 4, "ce_bwd logits")?;
+        Self::require_elems(targets, t, 4, "ce_bwd targets")?;
+        Self::require_elems(dlogits, elems, 4, "ce_bwd dlogits")?;
         let mut args = KernelArgs::new();
         args.ptr(logits)
             .ptr(targets)
             .ptr(dlogits)
-            .i32(t as i32)
-            .i32(v as i32)
+            .i32(Self::as_i32(t, "ce_bwd t")?)
+            .i32(Self::as_i32(v, "ce_bwd v")?)
             .f32(grad_scale);
         args.launch(
             self,
             "cross_entropy_bwd_f32",
-            (t as u32, 1, 1),
+            (Self::as_u32(t, "ce_bwd grid")?, 1, 1),
             (256, 1, 1),
             0,
         )
@@ -1171,21 +1347,24 @@ impl CudaDevice {
         t: usize,
         v: usize,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(logits, t * v * 4, "ce_masked_fwd logits")?;
-        Self::require_bytes(targets, t * 4, "ce_masked_fwd targets")?;
-        Self::require_bytes(weights, t * 4, "ce_masked_fwd weights")?;
-        Self::require_bytes(losses, t * 4, "ce_masked_fwd losses")?;
+        let elems = t
+            .checked_mul(v)
+            .ok_or_else(|| GpuError::InvalidArgument("ce_masked_fwd: t*v overflow".into()))?;
+        Self::require_elems(logits, elems, 4, "ce_masked_fwd logits")?;
+        Self::require_elems(targets, t, 4, "ce_masked_fwd targets")?;
+        Self::require_elems(weights, t, 4, "ce_masked_fwd weights")?;
+        Self::require_elems(losses, t, 4, "ce_masked_fwd losses")?;
         let mut args = KernelArgs::new();
         args.ptr(logits)
             .ptr(targets)
             .ptr(weights)
             .ptr(losses)
-            .i32(t as i32)
-            .i32(v as i32);
+            .i32(Self::as_i32(t, "ce_masked_fwd t")?)
+            .i32(Self::as_i32(v, "ce_masked_fwd v")?);
         args.launch(
             self,
             "cross_entropy_masked_fwd_f32",
-            (t as u32, 1, 1),
+            (Self::as_u32(t, "ce_masked_fwd grid")?, 1, 1),
             (256, 1, 1),
             0,
         )
@@ -1205,23 +1384,26 @@ impl CudaDevice {
         grad_scale: f32,
         inv_denom: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(logits, t * v * 4, "ce_masked_bwd logits")?;
-        Self::require_bytes(targets, t * 4, "ce_masked_bwd targets")?;
-        Self::require_bytes(weights, t * 4, "ce_masked_bwd weights")?;
-        Self::require_bytes(dlogits, t * v * 4, "ce_masked_bwd dlogits")?;
+        let elems = t
+            .checked_mul(v)
+            .ok_or_else(|| GpuError::InvalidArgument("ce_masked_bwd: t*v overflow".into()))?;
+        Self::require_elems(logits, elems, 4, "ce_masked_bwd logits")?;
+        Self::require_elems(targets, t, 4, "ce_masked_bwd targets")?;
+        Self::require_elems(weights, t, 4, "ce_masked_bwd weights")?;
+        Self::require_elems(dlogits, elems, 4, "ce_masked_bwd dlogits")?;
         let mut args = KernelArgs::new();
         args.ptr(logits)
             .ptr(targets)
             .ptr(weights)
             .ptr(dlogits)
-            .i32(t as i32)
-            .i32(v as i32)
+            .i32(Self::as_i32(t, "ce_masked_bwd t")?)
+            .i32(Self::as_i32(v, "ce_masked_bwd v")?)
             .f32(grad_scale)
             .f32(inv_denom);
         args.launch(
             self,
             "cross_entropy_masked_bwd_f32",
-            (t as u32, 1, 1),
+            (Self::as_u32(t, "ce_masked_bwd grid")?, 1, 1),
             (256, 1, 1),
             0,
         )
@@ -1245,16 +1427,16 @@ impl CudaDevice {
         bc2: f32,
         grad_scale: f32,
     ) -> Result<(), GpuError> {
-        Self::require_bytes(param, n * 4, "adamw param")?;
-        Self::require_bytes(grad, n * 4, "adamw grad")?;
-        Self::require_bytes(m, n * 4, "adamw m")?;
-        Self::require_bytes(v, n * 4, "adamw v")?;
+        Self::require_elems(param, n, 4, "adamw param")?;
+        Self::require_elems(grad, n, 4, "adamw grad")?;
+        Self::require_elems(m, n, 4, "adamw m")?;
+        Self::require_elems(v, n, 4, "adamw v")?;
         let mut args = KernelArgs::new();
         args.ptr(param)
             .ptr(grad)
             .ptr(m)
             .ptr(v)
-            .i32(n as i32)
+            .i32(Self::as_i32(n, "adamw n")?)
             .f32(lr)
             .f32(beta1)
             .f32(beta2)
@@ -1263,28 +1445,29 @@ impl CudaDevice {
             .f32(bc1)
             .f32(bc2)
             .f32(grad_scale);
-        args.launch(self, "adamw_step_f32", Self::grid_1d(n), (256, 1, 1), 0)
+        args.launch(self, "adamw_step_f32", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// In-place `x *= scale`.
     pub fn scale_f32(&self, x: &DeviceBuffer, scale: f32, n: usize) -> Result<(), GpuError> {
-        Self::require_bytes(x, n * 4, "scale x")?;
+        Self::require_elems(x, n, 4, "scale x")?;
         let mut args = KernelArgs::new();
-        args.ptr(x).f32(scale).i32(n as i32);
-        args.launch(self, "scale_f32", Self::grid_1d(n), (256, 1, 1), 0)
+        args.ptr(x).f32(scale).i32(Self::as_i32(n, "scale n")?);
+        args.launch(self, "scale_f32", Self::grid_1d(n)?, (256, 1, 1), 0)
     }
 
     /// Sum of squares over all elements (two-stage reduction on device).
     pub fn sum_sq_f32(&self, x: &DeviceBuffer, n: usize) -> Result<f64, GpuError> {
-        Self::require_bytes(x, n * 4, "sum_sq x")?;
+        Self::require_elems(x, n, 4, "sum_sq x")?;
         let blocks = n.div_ceil(256).clamp(1, 1024);
-        let partial = self.alloc_zeroed(blocks * 4)?;
+        let partial_bytes = Self::byte_len(blocks, 4, "sum_sq partial")?;
+        let partial = self.alloc_zeroed(partial_bytes)?;
         let mut args = KernelArgs::new();
-        args.ptr(x).ptr(&partial).i32(n as i32);
+        args.ptr(x).ptr(&partial).i32(Self::as_i32(n, "sum_sq n")?);
         args.launch(
             self,
             "sum_sq_partial_f32",
-            (blocks as u32, 1, 1),
+            (Self::as_u32(blocks, "sum_sq blocks")?, 1, 1),
             (256, 1, 1),
             0,
         )?;
@@ -1439,54 +1622,66 @@ impl DeviceBuffer {
     }
 
     pub fn copy_from_f32(&self, data: &[f32]) -> Result<(), GpuError> {
-        if data.len() * 4 != self.bytes {
+        let len = data
+            .len()
+            .checked_mul(4)
+            .ok_or_else(|| GpuError::InvalidArgument("copy_from_f32: size overflow".into()))?;
+        if len != self.bytes {
             return Err(GpuError::InvalidArgument(format!(
                 "copy_from_f32: buffer is {} bytes, got {} f32 values",
                 self.bytes,
                 data.len()
             )));
         }
-        let bytes =
-            unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
+        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, len) };
         self.copy_from_host(bytes)
     }
 
     pub fn copy_to_f32(&self, data: &mut [f32]) -> Result<(), GpuError> {
-        if data.len() * 4 != self.bytes {
+        let len = data
+            .len()
+            .checked_mul(4)
+            .ok_or_else(|| GpuError::InvalidArgument("copy_to_f32: size overflow".into()))?;
+        if len != self.bytes {
             return Err(GpuError::InvalidArgument(format!(
                 "copy_to_f32: buffer is {} bytes, got {} f32 values",
                 self.bytes,
                 data.len()
             )));
         }
-        let bytes =
-            unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4) };
+        let bytes = unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, len) };
         self.copy_to_host(bytes)
     }
 
     pub fn copy_from_i32(&self, data: &[i32]) -> Result<(), GpuError> {
-        if data.len() * 4 != self.bytes {
+        let len = data
+            .len()
+            .checked_mul(4)
+            .ok_or_else(|| GpuError::InvalidArgument("copy_from_i32: size overflow".into()))?;
+        if len != self.bytes {
             return Err(GpuError::InvalidArgument(format!(
                 "copy_from_i32: buffer is {} bytes, got {} i32 values",
                 self.bytes,
                 data.len()
             )));
         }
-        let bytes =
-            unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
+        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, len) };
         self.copy_from_host(bytes)
     }
 
     pub fn copy_to_i32(&self, data: &mut [i32]) -> Result<(), GpuError> {
-        if data.len() * 4 != self.bytes {
+        let len = data
+            .len()
+            .checked_mul(4)
+            .ok_or_else(|| GpuError::InvalidArgument("copy_to_i32: size overflow".into()))?;
+        if len != self.bytes {
             return Err(GpuError::InvalidArgument(format!(
                 "copy_to_i32: buffer is {} bytes, got {} i32 values",
                 self.bytes,
                 data.len()
             )));
         }
-        let bytes =
-            unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4) };
+        let bytes = unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, len) };
         self.copy_to_host(bytes)
     }
 }

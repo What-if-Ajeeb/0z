@@ -3,7 +3,7 @@
 //! Usage: 0z-data-extract --input PATH [--input PATH ...] --out FILE.0zdocs
 //! PATH may be a file or a directory (recursively processed in sorted order).
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-fn main() {
+fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut inputs: Vec<String> = Vec::new();
     let mut out_path: Option<String> = None;
@@ -73,25 +73,13 @@ fn main() {
 
     let mut files = Vec::new();
     for inp in &inputs {
-        if let Err(e) = collect_files(Path::new(inp), &mut files) {
-            eprintln!("cannot read input {inp}: {e}");
-            std::process::exit(1);
-        }
+        collect_files(Path::new(inp), &mut files)
+            .map_err(|e| format!("cannot read input {inp}: {e}"))?;
     }
-    let file = match File::create(&out_path) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("cannot create {out_path}: {e}");
-            std::process::exit(1);
-        }
-    };
-    let mut writer = match DocWriter::new(BufWriter::new(file)) {
-        Ok(w) => w,
-        Err(e) => {
-            eprintln!("cannot write {out_path}: {e}");
-            std::process::exit(1);
-        }
-    };
+    let (pending, file) = zero_data::fsutil::PendingFile::create(Path::new(&out_path))
+        .map_err(|e| format!("cannot create {out_path}: {e}"))?;
+    let mut writer = DocWriter::new(BufWriter::new(file))
+        .map_err(|e| format!("cannot write {out_path}: {e}"))?;
     let mut docs = 0u64;
     let mut skipped = 0u64;
     for path in &files {
@@ -122,20 +110,30 @@ fn main() {
             skipped += 1;
             continue;
         }
-        if let Err(e) = writer.write(&processed) {
-            eprintln!("write error: {e}");
-            std::process::exit(1);
-        }
+        writer
+            .write(&processed)
+            .map_err(|e| format!("write error: {e}"))?;
         docs += 1;
     }
-    if let Err(e) = writer.finish() {
-        eprintln!("flush error: {e}");
-        std::process::exit(1);
-    }
+    let file = writer
+        .into_inner()
+        .and_then(|buf| buf.into_inner().map_err(|e| e.into_error()))
+        .map_err(|e| format!("flush error: {e}"))?;
+    pending
+        .commit(file)
+        .map_err(|e| format!("commit error: {e}"))?;
     println!(
         "extract: files={} docs={} skipped={} out={out_path}",
         files.len(),
         docs,
         skipped
     );
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
 }

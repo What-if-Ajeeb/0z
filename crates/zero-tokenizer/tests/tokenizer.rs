@@ -181,6 +181,15 @@ fn normalize_marked_matches_normalize_and_preserves_marks() {
     assert!(nm[out_reply..].iter().all(|&m| m));
     let q_end = norm.find(" q").unwrap() + 2;
     assert!(nm[..q_end].iter().all(|&m| !m));
+
+    // Mismatched mark lengths must not panic, and long leading whitespace is
+    // trimmed without quadratic behavior.
+    let (norm, nm) = normalize_marked("  hello", &[true]);
+    assert_eq!(norm, "hello");
+    assert_eq!(nm, vec![false; 5]);
+    let long = format!("{}hello", " ".repeat(100_000));
+    let (norm, _) = normalize_marked(&long, &vec![false; long.len()]);
+    assert_eq!(norm, "hello");
 }
 
 #[test]

@@ -34,11 +34,13 @@ pub fn decode_optimizer_state(
 ) -> Result<DecodedOptimizerState, String> {
     let mut off = 0usize;
     let take = |off: &mut usize, n: usize| -> Result<&[u8], String> {
-        if *off + n > bytes.len() {
-            return Err("optimizer state truncated".into());
-        }
-        let s = &bytes[*off..*off + n];
-        *off += n;
+        let end = off
+            .checked_add(n)
+            .ok_or_else(|| "optimizer state offset overflow".to_string())?;
+        let s = bytes
+            .get(*off..end)
+            .ok_or_else(|| "optimizer state truncated".to_string())?;
+        *off = end;
         Ok(s)
     };
     let read_u32 = |off: &mut usize| -> Result<u32, String> {
@@ -62,8 +64,12 @@ pub fn decode_optimizer_state(
             expected_lens.len()
         ));
     }
-    let mut m = Vec::with_capacity(n);
-    let mut v = Vec::with_capacity(n);
+    let mut m = Vec::new();
+    let mut v = Vec::new();
+    m.try_reserve_exact(n)
+        .map_err(|_| "optimizer state allocation failed".to_string())?;
+    v.try_reserve_exact(n)
+        .map_err(|_| "optimizer state allocation failed".to_string())?;
     for (i, &len) in expected_lens.iter().enumerate() {
         let got = read_u32(&mut off)? as usize;
         if got != len {
@@ -71,11 +77,15 @@ pub fn decode_optimizer_state(
                 "optimizer state tensor {i} has {got} params, model has {len}"
             ));
         }
-        let mut mi = Vec::with_capacity(len);
+        let mut mi = Vec::new();
+        let mut vi = Vec::new();
+        mi.try_reserve_exact(len)
+            .map_err(|_| "optimizer state allocation failed".to_string())?;
+        vi.try_reserve_exact(len)
+            .map_err(|_| "optimizer state allocation failed".to_string())?;
         for _ in 0..len {
             mi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
         }
-        let mut vi = Vec::with_capacity(len);
         for _ in 0..len {
             vi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
         }

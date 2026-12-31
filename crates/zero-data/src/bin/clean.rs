@@ -59,7 +59,7 @@ fn parse_langs(s: &str) -> Result<HashSet<Language>, String> {
     Ok(set)
 }
 
-fn main() {
+fn run() -> Result<(), String> {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let mut a = Args::default();
     let fail = |msg: &str| -> ! {
@@ -138,34 +138,13 @@ fn main() {
         fail("--out is required");
     };
 
-    let reader_file = match File::open(&input) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("cannot open {input}: {e}");
-            std::process::exit(1);
-        }
-    };
-    let docs = match DocReader::new(BufReader::new(reader_file)) {
-        Ok(d) => d,
-        Err(e) => {
-            eprintln!("bad docs file {input}: {e}");
-            std::process::exit(1);
-        }
-    };
-    let out_file = match File::create(&out) {
-        Ok(f) => f,
-        Err(e) => {
-            eprintln!("cannot create {out}: {e}");
-            std::process::exit(1);
-        }
-    };
-    let mut writer = match DocWriter::new(BufWriter::new(out_file)) {
-        Ok(w) => w,
-        Err(e) => {
-            eprintln!("cannot write {out}: {e}");
-            std::process::exit(1);
-        }
-    };
+    let reader_file = File::open(&input).map_err(|e| format!("cannot open {input}: {e}"))?;
+    let docs = DocReader::new(BufReader::new(reader_file))
+        .map_err(|e| format!("bad docs file {input}: {e}"))?;
+    let (pending, out_file) = zero_data::fsutil::PendingFile::create(std::path::Path::new(&out))
+        .map_err(|e| format!("cannot create {out}: {e}"))?;
+    let mut writer =
+        DocWriter::new(BufWriter::new(out_file)).map_err(|e| format!("cannot write {out}: {e}"))?;
 
     let mut exact = ExactDeduper::new();
     let mut near = MinHashDeduper::new(MinHashConfig {
@@ -180,10 +159,7 @@ fn main() {
     for doc in docs {
         let doc = match doc {
             Ok(d) => d,
-            Err(e) => {
-                eprintln!("read error: {e}");
-                std::process::exit(1);
-            }
+            Err(e) => return Err(format!("read error: {e}")),
         };
         seen += 1;
         let cleaned = match clean_text(&doc, &a.cfg) {
@@ -207,16 +183,18 @@ fn main() {
             *rejected.entry("near_dup").or_insert(0) += 1;
             continue;
         }
-        if let Err(e) = writer.write(&cleaned) {
-            eprintln!("write error: {e}");
-            std::process::exit(1);
-        }
+        writer
+            .write(&cleaned)
+            .map_err(|e| format!("write error: {e}"))?;
         kept += 1;
     }
-    if let Err(e) = writer.finish() {
-        eprintln!("flush error: {e}");
-        std::process::exit(1);
-    }
+    let file = writer
+        .into_inner()
+        .and_then(|buf| buf.into_inner().map_err(|e| e.into_error()))
+        .map_err(|e| format!("flush error: {e}"))?;
+    pending
+        .commit(file)
+        .map_err(|e| format!("commit error: {e}"))?;
     let mut reasons: Vec<(&str, u64)> = rejected.into_iter().collect();
     reasons.sort_by_key(|(k, _)| *k);
     let reason_str: Vec<String> = reasons.iter().map(|(k, v)| format!("{k}:{v}")).collect();
@@ -228,4 +206,12 @@ fn main() {
         reason_str.join(","),
         lang_str.join(",")
     );
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
 }

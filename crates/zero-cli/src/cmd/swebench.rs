@@ -10,12 +10,14 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use zero_econ::json::{parse_json, JsonValue};
 
 use super::swebench_tasks::TASKS;
+use super::train::atomic_write;
 
 const USAGE: &str = "\
 usage: 0z swe-bench [--base URL] [--filter TEXT] [--language LANG]
@@ -116,23 +118,99 @@ fn jobj(fields: Vec<(&str, JsonValue)>) -> JsonValue {
 }
 
 fn parse_base(base: &str) -> Result<String, String> {
+    if base
+        .bytes()
+        .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
+        return Err(format!("invalid base URL: {base}"));
+    }
     let rest = base
         .strip_prefix("http://")
         .ok_or_else(|| format!("only http:// URLs are supported, got {base}"))?;
-    let host = rest.split('/').next().unwrap_or("").trim();
-    if host.is_empty() {
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() || host.contains('@') {
         return Err(format!("invalid base URL: {base}"));
+    }
+    if let Some(bracketed) = host.strip_prefix('[') {
+        let Some(close) = bracketed.find(']') else {
+            return Err(format!("invalid IPv6 host in base URL: {base}"));
+        };
+        let addr = &bracketed[..close];
+        let tail = &bracketed[close + 1..];
+        if addr.is_empty()
+            || !addr
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.')
+        {
+            return Err(format!("invalid IPv6 host in base URL: {base}"));
+        }
+        if !tail.is_empty() {
+            let port = tail
+                .strip_prefix(':')
+                .ok_or_else(|| format!("invalid IPv6 host in base URL: {base}"))?;
+            validate_port(port, base)?;
+        }
+    } else {
+        if host.contains('[') || host.contains(']') || host.contains('\\') {
+            return Err(format!("invalid base URL host: {base}"));
+        }
+        let mut parts = host.split(':');
+        let hostname = parts.next().unwrap_or("");
+        if hostname.is_empty()
+            || !hostname
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        {
+            return Err(format!("invalid base URL host: {base}"));
+        }
+        match (parts.next(), parts.next()) {
+            (None, _) => {}
+            (Some(port), None) => validate_port(port, base)?,
+            _ => return Err(format!("invalid base URL host: {base}")),
+        }
     }
     Ok(host.to_string())
 }
 
-fn build_http_request(host: &str, method: &str, path: &str, body: Option<&str>) -> Vec<u8> {
+fn validate_port(port: &str, base: &str) -> Result<(), String> {
+    if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!("invalid port in base URL: {base}"));
+    }
+    let port = port
+        .parse::<u16>()
+        .map_err(|_| format!("invalid port in base URL: {base}"))?;
+    if port == 0 {
+        return Err(format!("invalid port in base URL: {base}"));
+    }
+    Ok(())
+}
+
+fn build_http_request(
+    host: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let invalid_header = |s: &str| s.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0);
+    if host.is_empty() || invalid_header(host) || host.bytes().any(|b| b.is_ascii_control()) {
+        return Err("invalid Host header".into());
+    }
+    if method.is_empty()
+        || invalid_header(method)
+        || !method.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Err("invalid HTTP method".into());
+    }
+    if !path.starts_with('/') || invalid_header(path) || path.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err("invalid request path".into());
+    }
     let body = body.unwrap_or("");
-    format!(
+    Ok(format!(
         "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )
-    .into_bytes()
+    .into_bytes())
 }
 
 fn http_request(
@@ -149,14 +227,20 @@ fn http_request(
     stream
         .set_write_timeout(Some(timeout))
         .map_err(|e| format!("set write timeout: {e}"))?;
-    let req = build_http_request(host, method, path, body);
+    let req = build_http_request(host, method, path, body)?;
     stream
         .write_all(&req)
         .map_err(|e| format!("write {path}: {e}"))?;
     let mut raw = Vec::new();
-    stream
+    (&mut stream)
+        .take((MAX_HTTP_RESPONSE_BYTES + 1) as u64)
         .read_to_end(&mut raw)
         .map_err(|e| format!("read {path}: {e}"))?;
+    if raw.len() > MAX_HTTP_RESPONSE_BYTES {
+        return Err(format!(
+            "HTTP response exceeds {MAX_HTTP_RESPONSE_BYTES} byte limit"
+        ));
+    }
     let split = raw
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
@@ -167,10 +251,20 @@ fn http_request(
     let status_line = lines
         .next()
         .ok_or_else(|| "empty HTTP response".to_string())?;
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .ok_or_else(|| format!("bad status line: {status_line}"))?
+    let mut status_parts = status_line.split_whitespace();
+    let version = status_parts
+        .next()
+        .ok_or_else(|| format!("bad status line: {status_line}"))?;
+    let code = status_parts
+        .next()
+        .ok_or_else(|| format!("bad status line: {status_line}"))?;
+    if !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+        || code.len() != 3
+        || !code.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(format!("bad status line: {status_line}"));
+    }
+    let status = code
         .parse::<u16>()
         .map_err(|_| format!("bad status code in: {status_line}"))?;
     let mut chunked = false;
@@ -191,6 +285,8 @@ fn http_request(
     Ok((status, body_bytes))
 }
 
+const MAX_HTTP_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
 fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
@@ -200,17 +296,49 @@ fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>, String> {
             .ok_or_else(|| "missing chunk-size line".to_string())?;
         let line = std::str::from_utf8(&rest[..pos]).map_err(|e| e.to_string())?;
         let size_hex = line.split(';').next().unwrap_or(line).trim();
+        if size_hex.is_empty() || !size_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("invalid chunk size {size_hex:?}"));
+        }
         let size = usize::from_str_radix(size_hex, 16)
             .map_err(|_| format!("invalid chunk size {size_hex:?}"))?;
         rest = &rest[pos + 2..];
         if size == 0 {
+            if rest.starts_with(b"\r\n") {
+                if rest.len() != 2 {
+                    return Err("trailing bytes after chunked body".into());
+                }
+            } else {
+                let Some(trailer_end) = rest.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    return Err("truncated chunked trailer".into());
+                };
+                if trailer_end + 4 != rest.len() {
+                    return Err("trailing bytes after chunked body".into());
+                }
+            }
             break;
         }
-        if rest.len() < size + 2 {
+        if size > MAX_HTTP_RESPONSE_BYTES
+            || out
+                .len()
+                .checked_add(size)
+                .map(|n| n > MAX_HTTP_RESPONSE_BYTES)
+                .unwrap_or(true)
+        {
+            return Err(format!(
+                "chunked response exceeds {MAX_HTTP_RESPONSE_BYTES} byte limit"
+            ));
+        }
+        let need = size
+            .checked_add(2)
+            .ok_or_else(|| "chunk size overflow".to_string())?;
+        if rest.len() < need {
             return Err("truncated chunked body".into());
         }
+        if &rest[size..need] != b"\r\n" {
+            return Err("missing CRLF after chunk data".into());
+        }
         out.extend_from_slice(&rest[..size]);
-        rest = &rest[size + 2..];
+        rest = &rest[need..];
     }
     Ok(out)
 }
@@ -391,31 +519,98 @@ fn build_source(task: &Task, code: &str) -> (String, &'static str) {
     }
 }
 
+fn kill_process_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        if pid > 0 {
+            let _ = Command::new("kill")
+                .arg("-KILL")
+                .arg("--")
+                .arg(format!("-{pid}"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    let _ = child.kill();
+}
+
+const MAX_CAPTURED_OUTPUT: usize = 4 * 1024 * 1024;
+
+fn read_limited(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let room = MAX_CAPTURED_OUTPUT.saturating_sub(out.len());
+                    if room > 0 {
+                        out.extend_from_slice(&buf[..n.min(room)]);
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
 fn run_cmd(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn {:?}: {e}", cmd.get_program()))?;
+    // Drain stdout/stderr concurrently so verbose children cannot deadlock on
+    // full pipe buffers before exiting.
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "stdout pipe unavailable".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "stderr pipe unavailable".to_string())?;
+    let stdout_reader = read_limited(stdout);
+    let stderr_reader = read_limited(stderr);
     let start = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                return child
-                    .wait_with_output()
-                    .map_err(|e| format!("wait output: {e}"));
-            }
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() > timeout {
-                    let _ = child.kill();
+                    kill_process_tree(&mut child);
                     let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
                     return Err(format!("timed out after {} ms", timeout.as_millis()));
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
-            Err(e) => return Err(format!("wait: {e}")),
+            Err(e) => {
+                kill_process_tree(&mut child);
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("wait: {e}"));
+            }
         }
-    }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn excerpt(output: &Output) -> String {
@@ -433,21 +628,61 @@ fn compile_error(out: &Output) -> String {
     format!("compile failed: {}", excerpt(out))
 }
 
-fn run_code(task: &Task, code: &str, timeout: Duration) -> Result<(), String> {
-    let workdir =
-        std::env::temp_dir().join(format!("0z-swebench-{}-{}", std::process::id(), task.id));
-    if workdir.exists() {
-        let _ = std::fs::remove_dir_all(&workdir);
+static WORKDIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn create_workdir(task: &Task) -> Result<PathBuf, String> {
+    let base = std::env::temp_dir();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for _ in 0..32 {
+        let seq = WORKDIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!(
+            "0z-swebench-{}-{}-{nanos}-{seq}-{}",
+            std::process::id(),
+            task.id,
+            task.lang.name()
+        );
+        let path = base.join(name);
+        #[cfg(unix)]
+        let result = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)
+        };
+        #[cfg(not(unix))]
+        let result = std::fs::create_dir(&path);
+        match result {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("mkdir {:?}: {e}", path)),
+        }
     }
-    std::fs::create_dir_all(&workdir).map_err(|e| format!("mkdir {:?}: {e}", workdir))?;
+    Err("could not allocate a unique temporary work directory".into())
+}
+
+fn cleanup_workdir(workdir: &Path) {
+    match std::fs::symlink_metadata(workdir) {
+        Ok(meta) if meta.file_type().is_dir() => {
+            let _ = std::fs::remove_dir_all(workdir);
+        }
+        Ok(meta) if meta.file_type().is_symlink() => {
+            let _ = std::fs::remove_file(workdir);
+        }
+        _ => {}
+    }
+}
+
+fn run_code(task: &Task, code: &str, timeout: Duration) -> Result<(), String> {
+    let workdir = create_workdir(task)?;
     let (source, filename) = build_source(task, code);
     let src_path: PathBuf = workdir.join(filename);
     if let Err(e) = std::fs::write(&src_path, source) {
-        let _ = std::fs::remove_dir_all(&workdir);
+        cleanup_workdir(&workdir);
         return Err(format!("write {:?}: {e}", src_path));
     }
     let result = run_code_inner(task, &workdir, filename, timeout);
-    let _ = std::fs::remove_dir_all(&workdir);
+    cleanup_workdir(&workdir);
     result
 }
 
@@ -747,7 +982,8 @@ fn run_live(opts: &Opts, tasks: &[&'static Task]) -> i32 {
     let report = build_report(opts, &results);
     let report_json = report.to_json_string();
     if let Some(path) = &opts.out {
-        if let Err(e) = std::fs::write(path, format!("{report_json}\n")) {
+        let contents = format!("{report_json}\n");
+        if let Err(e) = atomic_write(path, contents.as_bytes()) {
             eprintln!("cannot write {path}: {e}");
             return 1;
         }
@@ -868,4 +1104,87 @@ pub fn run(args: &[String]) -> i32 {
         return run_self_test(&opts, &tasks);
     }
     run_live(&opts, &tasks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_base_validates_host_and_port() {
+        assert_eq!(
+            parse_base("http://127.0.0.1:8080").unwrap(),
+            "127.0.0.1:8080"
+        );
+        assert_eq!(parse_base("http://localhost/").unwrap(), "localhost");
+        assert_eq!(parse_base("http://[::1]:8080").unwrap(), "[::1]:8080");
+        for bad in [
+            "https://localhost:8080",
+            "http://",
+            "http://host:0",
+            "http://host:99999",
+            "http://host:abc",
+            "http://host\r\nX: y",
+            "http://user@host",
+            "http://host:1:2",
+            "http://[zz]:80",
+        ] {
+            assert!(parse_base(bad).is_err(), "expected rejection for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn http_request_builder_rejects_header_injection() {
+        assert!(build_http_request("host:80", "GET", "/health", None).is_ok());
+        assert!(build_http_request("host\r\nX: y", "GET", "/health", None).is_err());
+        assert!(build_http_request("host", "GET", "/a\r\nX: y", None).is_err());
+        assert!(build_http_request("host", "bad method", "/health", None).is_err());
+    }
+
+    #[test]
+    fn chunked_decoder_rejects_malformed_chunks() {
+        assert_eq!(decode_chunked(b"4\r\nabcd\r\n0\r\n\r\n").unwrap(), b"abcd");
+        assert_eq!(
+            decode_chunked(b"4\r\nabcd\r\n0\r\nX-Trailer: y\r\n\r\n").unwrap(),
+            b"abcd"
+        );
+        assert!(decode_chunked(b"zz\r\nabcd\r\n").is_err());
+        assert!(decode_chunked(b"4\r\nabcdXX0\r\n\r\n").is_err());
+        assert!(decode_chunked(b"4\r\nab\r\n").is_err());
+        assert!(decode_chunked(b"ffffffffffffffff\r\n").is_err());
+        assert!(decode_chunked(b"0\r\n").is_err());
+        assert!(decode_chunked(b"0\r\n\r\ntrailing").is_err());
+        assert!(decode_chunked(b"0\r\ntrailer-without-end").is_err());
+    }
+
+    #[test]
+    fn http_request_rejects_malformed_status_lines() {
+        let respond = |response: &[u8]| -> Result<(u16, Vec<u8>), String> {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let response = response.to_vec();
+            let handle = std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf);
+                sock.write_all(&response).unwrap();
+            });
+            let result = http_request(
+                &addr.to_string(),
+                "GET",
+                "/health",
+                None,
+                Duration::from_secs(2),
+            );
+            handle.join().unwrap();
+            result
+        };
+        assert!(respond(b"garbage 200 OK\r\n\r\n").is_err());
+        assert!(respond(b"HTTP/2.0 200 OK\r\n\r\n").is_err());
+        assert!(respond(b"HTTP/1.1 2000 OK\r\n\r\n").is_err());
+        assert_eq!(
+            respond(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
+            (200, b"ok".to_vec())
+        );
+    }
 }

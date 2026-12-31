@@ -20,13 +20,13 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zero_infer::{SamplerConfig, SamplerOverrides};
-use zero_model::{decode_kv_batch, encode_kv_batch, KvBlock, Model};
+use zero_model::{decode_kv_batch, try_encode_kv_batch, KvBlock, Model};
 
 use crate::protocol::{validate_transfer, KvHandle, TransportError};
 use crate::transport::KvTransport;
@@ -35,6 +35,29 @@ use crate::worker::{
 };
 
 const RPC_MAX_MESSAGE: usize = 1 << 30;
+const MAX_RPC_CONNECTIONS: usize = 128;
+const RPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const RPC_MESSAGE_DEADLINE: Duration = Duration::from_secs(120);
+
+/// Runtime limits for RPC worker services.
+#[derive(Debug, Clone)]
+pub struct RpcConfig {
+    pub max_message_bytes: usize,
+    pub max_connections: usize,
+    pub io_timeout: Duration,
+    pub message_deadline: Duration,
+}
+
+impl Default for RpcConfig {
+    fn default() -> Self {
+        RpcConfig {
+            max_message_bytes: RPC_MAX_MESSAGE,
+            max_connections: MAX_RPC_CONNECTIONS,
+            io_timeout: RPC_IO_TIMEOUT,
+            message_deadline: RPC_MESSAGE_DEADLINE,
+        }
+    }
+}
 const RPC_VERSION: u32 = 1;
 const PREQ_MAGIC: [u8; 8] = *b"0ZPREQ\0\0";
 const PRSP_MAGIC: [u8; 8] = *b"0ZPRSP\0\0";
@@ -138,16 +161,22 @@ fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
-    put_u32(out, bytes.len() as u32);
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), TransportError> {
+    let len = u32::try_from(bytes.len())
+        .map_err(|_| TransportError::Corrupt("RPC byte field too large".into()))?;
+    put_u32(out, len);
     out.extend_from_slice(bytes);
+    Ok(())
 }
 
-fn put_u32_vec(out: &mut Vec<u8>, ids: &[u32]) {
-    put_u32(out, ids.len() as u32);
+fn put_u32_vec(out: &mut Vec<u8>, ids: &[u32]) -> Result<(), TransportError> {
+    let len = u32::try_from(ids.len())
+        .map_err(|_| TransportError::Corrupt("RPC vector too large".into()))?;
+    put_u32(out, len);
     for &id in ids {
         put_u32(out, id);
     }
+    Ok(())
 }
 
 fn put_f32(out: &mut Vec<u8>, v: f32) {
@@ -198,14 +227,19 @@ fn put_sampler_overrides(out: &mut Vec<u8>, s: &SamplerOverrides) {
     }
 }
 
-fn put_handle(out: &mut Vec<u8>, h: &KvHandle) {
+fn put_handle(out: &mut Vec<u8>, h: &KvHandle) -> Result<(), TransportError> {
+    let u32_field = |v: usize, name: &str| -> Result<u32, TransportError> {
+        u32::try_from(v)
+            .map_err(|_| TransportError::HandleMismatch(format!("{name} does not fit in RPC u32")))
+    };
     put_u64(out, h.request_id);
-    put_u32(out, h.token_count as u32);
-    put_u32(out, h.block_size as u32);
-    put_u32(out, h.kv_layers as u32);
-    put_u32(out, h.n_kv_heads as u32);
-    put_u32(out, h.head_dim as u32);
-    put_u32(out, h.num_blocks as u32);
+    put_u32(out, u32_field(h.token_count, "token_count")?);
+    put_u32(out, u32_field(h.block_size, "block_size")?);
+    put_u32(out, u32_field(h.kv_layers, "kv_layers")?);
+    put_u32(out, u32_field(h.n_kv_heads, "n_kv_heads")?);
+    put_u32(out, u32_field(h.head_dim, "head_dim")?);
+    put_u32(out, u32_field(h.num_blocks, "num_blocks")?);
+    Ok(())
 }
 
 struct Reader<'a> {
@@ -278,6 +312,12 @@ impl<'a> Reader<'a> {
 
     fn u32_vec(&mut self) -> Result<Vec<u32>, TransportError> {
         let n = self.u32()? as usize;
+        if n > self.remaining() / 4 {
+            return Err(TransportError::Corrupt(format!(
+                "truncated RPC u32 vector: declares {n} entries, have {} bytes",
+                self.remaining()
+            )));
+        }
         let mut out = Vec::with_capacity(n.min(4096));
         for _ in 0..n {
             out.push(self.u32()?);
@@ -338,6 +378,27 @@ impl<'a> Reader<'a> {
         if mask & SAMPLER_SEED != 0 {
             s.seed = Some(self.u64()?);
         }
+        if let Some(t) = s.temperature {
+            if !t.is_finite() || t < 0.0 {
+                return Err(TransportError::Corrupt(
+                    "invalid sampler temperature override".into(),
+                ));
+            }
+        }
+        if let Some(p) = s.top_p {
+            if !p.is_finite() || p <= 0.0 || p > 1.0 {
+                return Err(TransportError::Corrupt(
+                    "invalid sampler top_p override".into(),
+                ));
+            }
+        }
+        if let Some(p) = s.repetition_penalty {
+            if !p.is_finite() || p <= 0.0 {
+                return Err(TransportError::Corrupt(
+                    "invalid sampler repetition_penalty override".into(),
+                ));
+            }
+        }
         Ok(s)
     }
 }
@@ -356,35 +417,94 @@ fn send_msg(stream: &mut TcpStream, msg: &[u8]) -> Result<(), TransportError> {
         .map_err(|e| TransportError::Io(e.to_string()))
 }
 
-fn recv_msg(stream: &mut TcpStream) -> Result<Vec<u8>, TransportError> {
+fn read_exact_deadline(
+    stream: &mut TcpStream,
+    buf: &mut [u8],
+    deadline: Instant,
+    io_timeout: Duration,
+) -> Result<(), TransportError> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| TransportError::Io("RPC message read timed out".into()))?;
+        stream
+            .set_read_timeout(Some(remaining.min(io_timeout)))
+            .map_err(|e| TransportError::Io(e.to_string()))?;
+        match stream.read(&mut buf[filled..]) {
+            Ok(0) => {
+                return Err(TransportError::Io(format!(
+                    "truncated RPC message: unexpected EOF after {filled} bytes"
+                )))
+            }
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(TransportError::Io("RPC message read timed out".into()))
+            }
+            Err(e) => return Err(TransportError::Io(e.to_string())),
+        }
+    }
+    Ok(())
+}
+
+fn recv_msg_with_config(
+    stream: &mut TcpStream,
+    cfg: &RpcConfig,
+) -> Result<Vec<u8>, TransportError> {
+    recv_msg_impl(
+        stream,
+        Instant::now() + cfg.message_deadline,
+        cfg.max_message_bytes,
+        cfg.io_timeout,
+    )
+}
+
+#[cfg(test)]
+fn recv_msg_with_deadline(
+    stream: &mut TcpStream,
+    deadline: Instant,
+) -> Result<Vec<u8>, TransportError> {
+    recv_msg_impl(stream, deadline, RPC_MAX_MESSAGE, RPC_IO_TIMEOUT)
+}
+
+fn recv_msg_impl(
+    stream: &mut TcpStream,
+    deadline: Instant,
+    max_message_bytes: usize,
+    io_timeout: Duration,
+) -> Result<Vec<u8>, TransportError> {
     let mut len_buf = [0u8; 4];
-    stream
-        .read_exact(&mut len_buf)
-        .map_err(|e| TransportError::Io(e.to_string()))?;
+    read_exact_deadline(stream, &mut len_buf, deadline, io_timeout)?;
     let len = u32::from_le_bytes(len_buf) as usize;
-    if len > RPC_MAX_MESSAGE {
+    if len > max_message_bytes {
         return Err(TransportError::Corrupt(format!(
-            "RPC message {len} bytes exceeds limit {RPC_MAX_MESSAGE}"
+            "RPC message {len} bytes exceeds limit {max_message_bytes}"
         )));
     }
-    // Grow as bytes actually arrive instead of eagerly allocating up to 1 GiB
-    // from an untrusted length prefix on a truncated/slow connection.
-    let mut buf = Vec::with_capacity(len.min(1 << 20));
-    let read = (&mut *stream)
-        .take(len as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| TransportError::Io(e.to_string()))?;
-    if read != len {
-        return Err(TransportError::Io(format!(
-            "truncated RPC message: expected {len} bytes, got {read}"
-        )));
+    // Grow as bytes actually arrive instead of eagerly allocating up to the
+    // configured limit from an untrusted length prefix on a slow connection.
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    while buf.len() < len {
+        let want = (len - buf.len()).min(chunk.len());
+        read_exact_deadline(stream, &mut chunk[..want], deadline, io_timeout)?;
+        buf.try_reserve(want)
+            .map_err(|_| TransportError::Io("RPC message allocation failed".into()))?;
+        buf.extend_from_slice(&chunk[..want]);
     }
     Ok(buf)
 }
 
-fn set_timeouts(stream: &TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+fn set_timeouts(stream: &TcpStream, io_timeout: Duration) {
+    let _ = stream.set_read_timeout(Some(io_timeout));
+    let _ = stream.set_write_timeout(Some(io_timeout));
     let _ = stream.set_nodelay(true);
 }
 
@@ -394,16 +514,16 @@ fn encode_prefill_request(
     request_id: u64,
     prompt: &[u32],
     overrides: &SamplerOverrides,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, TransportError> {
     let mut out = Vec::new();
     out.extend_from_slice(&PREQ_MAGIC);
     put_u32(&mut out, RPC_VERSION);
     put_u64(&mut out, request_id);
-    put_u32_vec(&mut out, prompt);
+    put_u32_vec(&mut out, prompt)?;
     if !overrides.is_empty() {
         put_sampler_overrides(&mut out, overrides);
     }
-    out
+    Ok(out)
 }
 
 fn parse_prefill_request(
@@ -419,26 +539,30 @@ fn parse_prefill_request(
     Ok((request_id, prompt, overrides))
 }
 
-fn encode_prefill_ok(result: &PrefillResult, blocks: &[KvBlock]) -> Vec<u8> {
-    let payload = encode_kv_batch(blocks);
+fn encode_prefill_ok(
+    result: &PrefillResult,
+    blocks: &[KvBlock],
+) -> Result<Vec<u8>, TransportError> {
+    let payload = try_encode_kv_batch(blocks)
+        .map_err(|e| TransportError::Corrupt(format!("KV batch encode failed: {e}")))?;
     let mut out = Vec::new();
     out.extend_from_slice(&PRSP_MAGIC);
     put_u32(&mut out, RPC_VERSION);
     out.push(0); // ok
-    put_handle(&mut out, &result.handle);
+    put_handle(&mut out, &result.handle)?;
     put_u32(&mut out, result.first_token);
-    put_u32_vec(&mut out, &result.context_tail);
-    put_bytes(&mut out, &payload);
-    out
+    put_u32_vec(&mut out, &result.context_tail)?;
+    put_bytes(&mut out, &payload)?;
+    Ok(out)
 }
 
-fn encode_prefill_err(message: &str) -> Vec<u8> {
+fn encode_prefill_err(message: &str) -> Result<Vec<u8>, TransportError> {
     let mut out = Vec::new();
     out.extend_from_slice(&PRSP_MAGIC);
     put_u32(&mut out, RPC_VERSION);
     out.push(1); // error
-    put_bytes(&mut out, message.as_bytes());
-    out
+    put_bytes(&mut out, message.as_bytes())?;
+    Ok(out)
 }
 
 enum PrefillReply {
@@ -496,14 +620,18 @@ fn encode_decode_request_with_magic(
     blocks: &[KvBlock],
     magic: [u8; 8],
     overrides: &SamplerOverrides,
-) -> Vec<u8> {
-    let payload = encode_kv_batch(blocks);
+) -> Result<Vec<u8>, TransportError> {
+    let max_new = u32::try_from(req.max_new).map_err(|_| {
+        TransportError::Corrupt(format!("max_new {} does not fit in RPC u32", req.max_new))
+    })?;
+    let payload = try_encode_kv_batch(blocks)
+        .map_err(|e| TransportError::Corrupt(format!("KV batch encode failed: {e}")))?;
     let mut out = Vec::new();
     out.extend_from_slice(&magic);
     put_u32(&mut out, RPC_VERSION);
-    put_handle(&mut out, &req.handle);
+    put_handle(&mut out, &req.handle)?;
     put_u32(&mut out, req.first_token);
-    put_u32(&mut out, req.max_new as u32);
+    put_u32(&mut out, max_new);
     match req.eos {
         Some(eos) => {
             out.push(1);
@@ -511,12 +639,12 @@ fn encode_decode_request_with_magic(
         }
         None => out.push(0),
     }
-    put_u32_vec(&mut out, &req.context_tail);
-    put_bytes(&mut out, &payload);
+    put_u32_vec(&mut out, &req.context_tail)?;
+    put_bytes(&mut out, &payload)?;
     if !overrides.is_empty() {
         put_sampler_overrides(&mut out, overrides);
     }
-    out
+    Ok(out)
 }
 
 fn parse_decode_request(
@@ -589,22 +717,22 @@ fn parse_token_frame(bytes: &[u8]) -> Result<u32, TransportError> {
     Ok(token)
 }
 
-fn encode_decode_ok(tokens: &[u32]) -> Vec<u8> {
+fn encode_decode_ok(tokens: &[u32]) -> Result<Vec<u8>, TransportError> {
     let mut out = Vec::new();
     out.extend_from_slice(&DRSP_MAGIC);
     put_u32(&mut out, RPC_VERSION);
     out.push(0);
-    put_u32_vec(&mut out, tokens);
-    out
+    put_u32_vec(&mut out, tokens)?;
+    Ok(out)
 }
 
-fn encode_decode_err(message: &str) -> Vec<u8> {
+fn encode_decode_err(message: &str) -> Result<Vec<u8>, TransportError> {
     let mut out = Vec::new();
     out.extend_from_slice(&DRSP_MAGIC);
     put_u32(&mut out, RPC_VERSION);
     out.push(1);
-    put_bytes(&mut out, message.as_bytes());
-    out
+    put_bytes(&mut out, message.as_bytes())?;
+    Ok(out)
 }
 
 fn parse_decode_reply(bytes: &[u8]) -> Result<Result<Vec<u32>, String>, TransportError> {
@@ -649,19 +777,36 @@ impl ServiceHandle {
     }
 }
 
-fn accept_loop<F>(listener: TcpListener, stop: Arc<AtomicBool>, handler: F)
+struct ActiveRpcConnection(Arc<AtomicUsize>);
+
+impl Drop for ActiveRpcConnection {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn accept_loop<F>(listener: TcpListener, stop: Arc<AtomicBool>, cfg: Arc<RpcConfig>, handler: F)
 where
     F: Fn(TcpStream) + Send + Sync + 'static,
 {
     let handler = Arc::new(handler);
+    let active = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
+                if active.load(Ordering::SeqCst) >= cfg.max_connections {
+                    drop(stream);
+                    continue;
+                }
+                active.fetch_add(1, Ordering::SeqCst);
+                let guard = ActiveRpcConnection(Arc::clone(&active));
                 let handler = Arc::clone(&handler);
+                let io_timeout = cfg.io_timeout;
                 let _ = thread::Builder::new()
                     .name("0z-rpc-conn".into())
                     .spawn(move || {
-                        set_timeouts(&stream);
+                        let _guard = guard;
+                        set_timeouts(&stream, io_timeout);
                         handler(stream);
                     });
             }
@@ -680,6 +825,17 @@ pub fn spawn_prefill_service(
     sampler: SamplerConfig,
     block_size: usize,
 ) -> std::io::Result<ServiceHandle> {
+    spawn_prefill_service_with_config(addr, model, sampler, block_size, RpcConfig::default())
+}
+
+/// Spawn a TCP prefill worker service with explicit runtime limits.
+pub fn spawn_prefill_service_with_config(
+    addr: &str,
+    model: Arc<Model>,
+    sampler: SamplerConfig,
+    block_size: usize,
+    config: RpcConfig,
+) -> std::io::Result<ServiceHandle> {
     let listener = TcpListener::bind(addr)?;
     let local_addr = listener.local_addr()?;
     listener.set_nonblocking(true)?;
@@ -694,12 +850,14 @@ pub fn spawn_prefill_service(
     let stop_thread = Arc::clone(&stop);
     let requests = Arc::new(AtomicU64::new(0));
     let requests_thread = Arc::clone(&requests);
+    let config = Arc::new(config);
+    let config_handler = Arc::clone(&config);
     thread::Builder::new()
         .name("0z-prefill-svc".into())
         .spawn(move || {
-            accept_loop(listener, stop_thread, move |mut stream| {
+            accept_loop(listener, stop_thread, config, move |mut stream| {
                 let response: Result<Vec<u8>, TransportError> = (|| {
-                    let msg = recv_msg(&mut stream)?;
+                    let msg = recv_msg_with_config(&mut stream, &config_handler)?;
                     let (request_id, prompt, overrides) = parse_prefill_request(&msg)?;
                     requests_thread.fetch_add(1, Ordering::Relaxed);
                     let merged = overrides.apply(&base_sampler);
@@ -717,11 +875,11 @@ pub fn spawn_prefill_service(
                                 .take_blocks(&pr.handle)
                                 .ok_or_else(|| "prefill worker did not emit KV blocks".to_string());
                             match blocks {
-                                Ok(blocks) => Ok(encode_prefill_ok(&pr, &blocks)),
-                                Err(e) => Ok(encode_prefill_err(&e)),
+                                Ok(blocks) => encode_prefill_ok(&pr, &blocks),
+                                Err(e) => encode_prefill_err(&e),
                             }
                         }
-                        Err(e) => Ok(encode_prefill_err(&e)),
+                        Err(e) => encode_prefill_err(&e),
                     }
                 })();
                 if let Ok(resp) = response {
@@ -743,6 +901,17 @@ pub fn spawn_decode_service(
     sampler: SamplerConfig,
     block_size: usize,
 ) -> std::io::Result<ServiceHandle> {
+    spawn_decode_service_with_config(addr, model, sampler, block_size, RpcConfig::default())
+}
+
+/// Spawn a TCP decode worker service with explicit runtime limits.
+pub fn spawn_decode_service_with_config(
+    addr: &str,
+    model: Arc<Model>,
+    sampler: SamplerConfig,
+    block_size: usize,
+    config: RpcConfig,
+) -> std::io::Result<ServiceHandle> {
     let listener = TcpListener::bind(addr)?;
     let local_addr = listener.local_addr()?;
     listener.set_nonblocking(true)?;
@@ -757,22 +926,27 @@ pub fn spawn_decode_service(
     let stop_thread = Arc::clone(&stop);
     let requests = Arc::new(AtomicU64::new(0));
     let requests_thread = Arc::clone(&requests);
+    let config = Arc::new(config);
+    let config_handler = Arc::clone(&config);
     thread::Builder::new()
         .name("0z-decode-svc".into())
         .spawn(move || {
-            accept_loop(listener, stop_thread, move |mut stream| {
-                let parsed = (|| {
-                    let msg = recv_msg(&mut stream)?;
-                    let (streaming, req, blocks, overrides) = parse_decode_request(&msg)?;
-                    validate_transfer(&req.handle, &blocks)?;
-                    Ok::<_, TransportError>((streaming, req, blocks, overrides))
-                })();
-                let (streaming, req, blocks, overrides) = match parsed {
+            accept_loop(listener, stop_thread, config, move |mut stream| {
+                let msg = match recv_msg_with_config(&mut stream, &config_handler) {
+                    Ok(msg) => msg,
+                    Err(_) => return,
+                };
+                let (streaming, req, blocks, overrides) = match parse_decode_request(&msg) {
                     Ok(v) => {
                         requests_thread.fetch_add(1, Ordering::Relaxed);
                         v
                     }
-                    Err(_) => return,
+                    Err(e) => {
+                        if let Ok(resp) = encode_decode_err(&e.to_string()) {
+                            let _ = send_msg(&mut stream, &resp);
+                        }
+                        return;
+                    }
                 };
                 let merged = overrides.apply(&base_sampler);
                 let mut w = match worker.lock() {
@@ -800,13 +974,17 @@ pub fn spawn_decode_service(
                         Ok(res) => encode_decode_ok(&res.tokens),
                         Err(e) => encode_decode_err(&e.to_string()),
                     };
-                    let _ = send_msg(&mut stream, &resp);
+                    if let Ok(resp) = resp {
+                        let _ = send_msg(&mut stream, &resp);
+                    }
                 } else {
                     let resp = match w.decode_with_sampler(&req, &merged, |_| {}) {
                         Ok(res) => encode_decode_ok(&res.tokens),
                         Err(e) => encode_decode_err(&e.to_string()),
                     };
-                    let _ = send_msg(&mut stream, &resp);
+                    if let Ok(resp) = resp {
+                        let _ = send_msg(&mut stream, &resp);
+                    }
                 }
             });
         })?;
@@ -819,28 +997,53 @@ pub fn spawn_decode_service(
 
 // ---- clients ----
 
+fn connect_client(addr: SocketAddr, cfg: &RpcConfig) -> Result<TcpStream, ServeError> {
+    let stream = TcpStream::connect_timeout(&addr, cfg.io_timeout)
+        .map_err(|e| ServeError::Transport(TransportError::Io(e.to_string())))?;
+    set_timeouts(&stream, cfg.io_timeout);
+    Ok(stream)
+}
+
 /// Client for a remote prefill service.
 #[derive(Debug, Clone)]
 pub struct PrefillClient {
     addr: SocketAddr,
+    config: RpcConfig,
 }
 
 impl PrefillClient {
     pub fn new(addr: SocketAddr) -> Self {
-        PrefillClient { addr }
+        PrefillClient {
+            addr,
+            config: RpcConfig::default(),
+        }
+    }
+
+    /// Construct a client with explicit connect/read limits.
+    pub fn with_config(addr: SocketAddr, config: RpcConfig) -> Self {
+        PrefillClient { addr, config }
     }
 
     pub fn from_addr<A: ToSocketAddrs>(addr: A) -> Result<Self, TransportError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(|e| TransportError::Io(e.to_string()))?
-            .next()
-            .ok_or_else(|| TransportError::Io("could not resolve prefill address".into()))?;
-        Ok(PrefillClient { addr })
+        let addr = resolve_addr(addr, "prefill")?;
+        Ok(PrefillClient::new(addr))
+    }
+
+    /// Resolve an address and construct a client with explicit limits.
+    pub fn from_addr_with_config<A: ToSocketAddrs>(
+        addr: A,
+        config: RpcConfig,
+    ) -> Result<Self, TransportError> {
+        let addr = resolve_addr(addr, "prefill")?;
+        Ok(PrefillClient::with_config(addr, config))
     }
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    pub fn config(&self) -> &RpcConfig {
+        &self.config
     }
 
     /// Run prefill remotely; returns the handoff result and transferable blocks.
@@ -862,12 +1065,10 @@ impl PrefillClient {
         if prompt.len() > u32::MAX as usize {
             return Err(ServeError::Invalid("prompt too long for RPC".into()));
         }
-        let mut stream = TcpStream::connect(self.addr)
-            .map_err(|e| ServeError::Transport(TransportError::Io(e.to_string())))?;
-        set_timeouts(&stream);
-        let msg = encode_prefill_request(request_id, prompt, overrides);
+        let mut stream = connect_client(self.addr, &self.config)?;
+        let msg = encode_prefill_request(request_id, prompt, overrides)?;
         send_msg(&mut stream, &msg)?;
-        let reply = recv_msg(&mut stream)?;
+        let reply = recv_msg_with_config(&mut stream, &self.config)?;
         match parse_prefill_reply(&reply)? {
             PrefillReply::Ok { result, blocks } => Ok((result, blocks)),
             PrefillReply::Err(e) => Err(ServeError::Invalid(e)),
@@ -875,28 +1076,53 @@ impl PrefillClient {
     }
 }
 
+fn resolve_addr<A: ToSocketAddrs>(addr: A, service: &str) -> Result<SocketAddr, TransportError> {
+    addr.to_socket_addrs()
+        .map_err(|e| TransportError::Io(e.to_string()))?
+        .next()
+        .ok_or_else(|| TransportError::Io(format!("could not resolve {service} address")))
+}
+
 /// Client for a remote decode service.
 #[derive(Debug, Clone)]
 pub struct DecodeClient {
     addr: SocketAddr,
+    config: RpcConfig,
 }
 
 impl DecodeClient {
     pub fn new(addr: SocketAddr) -> Self {
-        DecodeClient { addr }
+        DecodeClient {
+            addr,
+            config: RpcConfig::default(),
+        }
+    }
+
+    /// Construct a client with explicit connect/read limits.
+    pub fn with_config(addr: SocketAddr, config: RpcConfig) -> Self {
+        DecodeClient { addr, config }
     }
 
     pub fn from_addr<A: ToSocketAddrs>(addr: A) -> Result<Self, TransportError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(|e| TransportError::Io(e.to_string()))?
-            .next()
-            .ok_or_else(|| TransportError::Io("could not resolve decode address".into()))?;
-        Ok(DecodeClient { addr })
+        let addr = resolve_addr(addr, "decode")?;
+        Ok(DecodeClient::new(addr))
+    }
+
+    /// Resolve an address and construct a client with explicit limits.
+    pub fn from_addr_with_config<A: ToSocketAddrs>(
+        addr: A,
+        config: RpcConfig,
+    ) -> Result<Self, TransportError> {
+        let addr = resolve_addr(addr, "decode")?;
+        Ok(DecodeClient::with_config(addr, config))
     }
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    pub fn config(&self) -> &RpcConfig {
+        &self.config
     }
 
     fn validate_req(req: &DecodeRequest, blocks: &[KvBlock]) -> Result<(), ServeError> {
@@ -906,7 +1132,22 @@ impl DecodeClient {
                 req.max_new
             )));
         }
-        validate_transfer(&req.handle, blocks)?;
+        let h = &req.handle;
+        for (name, value) in [
+            ("token_count", h.token_count),
+            ("block_size", h.block_size),
+            ("kv_layers", h.kv_layers),
+            ("n_kv_heads", h.n_kv_heads),
+            ("head_dim", h.head_dim),
+            ("num_blocks", h.num_blocks),
+        ] {
+            if value > u32::MAX as usize {
+                return Err(ServeError::Invalid(format!(
+                    "{name} {value} does not fit in RPC u32"
+                )));
+            }
+        }
+        validate_transfer(h, blocks)?;
         Ok(())
     }
 
@@ -927,12 +1168,10 @@ impl DecodeClient {
         overrides: &SamplerOverrides,
     ) -> Result<DecodeResult, ServeError> {
         Self::validate_req(req, blocks)?;
-        let mut stream = TcpStream::connect(self.addr)
-            .map_err(|e| ServeError::Transport(TransportError::Io(e.to_string())))?;
-        set_timeouts(&stream);
-        let msg = encode_decode_request_with_magic(req, blocks, DREQ_MAGIC, overrides);
+        let mut stream = connect_client(self.addr, &self.config)?;
+        let msg = encode_decode_request_with_magic(req, blocks, DREQ_MAGIC, overrides)?;
         send_msg(&mut stream, &msg)?;
-        let reply = recv_msg(&mut stream)?;
+        let reply = recv_msg_with_config(&mut stream, &self.config)?;
         match parse_decode_reply(&reply)? {
             Ok(tokens) => Ok(DecodeResult {
                 request_id: req.handle.request_id,
@@ -965,20 +1204,24 @@ impl DecodeClient {
         mut on_token: F,
     ) -> Result<DecodeResult, ServeError> {
         Self::validate_req(req, blocks)?;
-        let mut stream = TcpStream::connect(self.addr)
-            .map_err(|e| ServeError::Transport(TransportError::Io(e.to_string())))?;
-        set_timeouts(&stream);
-        let msg = encode_decode_request_with_magic(req, blocks, DSTM_MAGIC, overrides);
+        let mut stream = connect_client(self.addr, &self.config)?;
+        let msg = encode_decode_request_with_magic(req, blocks, DSTM_MAGIC, overrides)?;
         send_msg(&mut stream, &msg)?;
         let mut seen = Vec::new();
         loop {
-            let frame = recv_msg(&mut stream)?;
+            let frame = recv_msg_with_config(&mut stream, &self.config)?;
             if frame.len() >= 8 && frame[0..8] == DRSP_MAGIC {
                 return match parse_decode_reply(&frame)? {
-                    Ok(tokens) => Ok(DecodeResult {
-                        request_id: req.handle.request_id,
-                        tokens,
-                    }),
+                    Ok(tokens) => {
+                        // Tokens actually delivered via callback are
+                        // authoritative; fall back to the final frame only if
+                        // no per-token frames were sent.
+                        let tokens = if seen.is_empty() { tokens } else { seen };
+                        Ok(DecodeResult {
+                            request_id: req.handle.request_id,
+                            tokens,
+                        })
+                    }
                     Err(e) => Err(ServeError::Invalid(e)),
                 };
             }
@@ -998,5 +1241,58 @@ impl DecodeClient {
                 "unexpected frame in decode stream".into(),
             )));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clients_accept_custom_rpc_config() {
+        let addr: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let cfg = RpcConfig {
+            max_message_bytes: 1024,
+            max_connections: 2,
+            io_timeout: Duration::from_millis(100),
+            message_deadline: Duration::from_millis(250),
+        };
+        let pre = PrefillClient::with_config(addr, cfg.clone());
+        assert_eq!(pre.addr(), addr);
+        assert_eq!(pre.config().max_message_bytes, 1024);
+        assert_eq!(pre.config().message_deadline, Duration::from_millis(250));
+        let dec = DecodeClient::from_addr_with_config("127.0.0.1:9", cfg).unwrap();
+        assert_eq!(dec.addr(), addr);
+        assert_eq!(dec.config().max_connections, 2);
+    }
+
+    #[test]
+    fn recv_msg_deadline_bounds_trickled_frame() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let writer = thread::spawn(move || {
+            let mut sock = TcpStream::connect(addr).unwrap();
+            for _ in 0..30 {
+                if sock.write_all(b"\x01").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+        });
+        let (mut server, _) = listener.accept().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let start = Instant::now();
+        let err = recv_msg_with_deadline(&mut server, deadline).unwrap_err();
+        assert!(
+            err.to_string().contains("timed out"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_millis(800),
+            "trickled RPC frame was not bounded: {:?}",
+            start.elapsed()
+        );
+        drop(server);
+        writer.join().unwrap();
     }
 }

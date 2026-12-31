@@ -110,6 +110,11 @@ impl ModelConfig {
                 value: v,
             })
         };
+        let usize_field = |m: &HashMap<String, String>, k: &str| -> Result<usize, ConfigError> {
+            let v = u(m, k)?;
+            usize::try_from(v)
+                .map_err(|_| ConfigError::Invalid(format!("{k} out of platform range")))
+        };
         let f = |m: &HashMap<String, String>,
                  k: &str,
                  default: Option<f64>|
@@ -140,18 +145,19 @@ impl ModelConfig {
         };
 
         let cfg = ModelConfig {
-            vocab_size: u(&model, "vocab_size")? as u32,
-            d_model: u(&model, "d_model")? as usize,
-            n_q_heads: u(&model, "n_q_heads")? as usize,
-            n_kv_heads: u(&model, "n_kv_heads")? as usize,
-            head_dim: u(&model, "head_dim")? as usize,
-            unique_blocks: u(&model, "unique_blocks")? as usize,
-            loops: u(&model, "loops")? as usize,
-            expert_dim: u(&model, "expert_dim")? as usize,
-            shared_experts: u(&model, "shared_experts")? as usize,
-            routed_experts: u(&model, "routed_experts")? as usize,
-            top_k: u(&model, "top_k")? as usize,
-            context_len: u(&model, "context_len")? as usize,
+            vocab_size: u32::try_from(u(&model, "vocab_size")?)
+                .map_err(|_| ConfigError::Invalid("vocab_size exceeds u32".into()))?,
+            d_model: usize_field(&model, "d_model")?,
+            n_q_heads: usize_field(&model, "n_q_heads")?,
+            n_kv_heads: usize_field(&model, "n_kv_heads")?,
+            head_dim: usize_field(&model, "head_dim")?,
+            unique_blocks: usize_field(&model, "unique_blocks")?,
+            loops: usize_field(&model, "loops")?,
+            expert_dim: usize_field(&model, "expert_dim")?,
+            shared_experts: usize_field(&model, "shared_experts")?,
+            routed_experts: usize_field(&model, "routed_experts")?,
+            top_k: usize_field(&model, "top_k")?,
+            context_len: usize_field(&model, "context_len")?,
             tie_embeddings: b(&model, "tie_embeddings", None)?,
             rms_norm_eps: f(&model, "rms_norm_eps", Some(1e-5))?,
             rope_theta: f(&model, "rope_theta", Some(10000.0))? as f32,
@@ -170,31 +176,117 @@ impl ModelConfig {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if self.d_model != self.n_q_heads * self.head_dim {
+        for (name, value) in [
+            ("vocab_size", self.vocab_size as usize),
+            ("d_model", self.d_model),
+            ("n_q_heads", self.n_q_heads),
+            ("n_kv_heads", self.n_kv_heads),
+            ("head_dim", self.head_dim),
+            ("unique_blocks", self.unique_blocks),
+            ("loops", self.loops),
+            ("expert_dim", self.expert_dim),
+            ("shared_experts", self.shared_experts),
+            ("routed_experts", self.routed_experts),
+            ("top_k", self.top_k),
+            ("context_len", self.context_len),
+        ] {
+            if value == 0 {
+                return Err(ConfigError::Invalid(format!("{name} must be > 0")));
+            }
+        }
+        if self.n_kv_heads == 0 || !self.n_q_heads.is_multiple_of(self.n_kv_heads) {
+            return Err(ConfigError::Invalid(
+                "n_kv_heads must be > 0 and divide n_q_heads".into(),
+            ));
+        }
+        let q_dim = self
+            .n_q_heads
+            .checked_mul(self.head_dim)
+            .ok_or_else(|| ConfigError::Invalid("n_q_heads * head_dim overflow".into()))?;
+        if self.d_model != q_dim {
             return Err(ConfigError::Invalid(format!(
                 "d_model ({}) != n_q_heads * head_dim ({} * {})",
                 self.d_model, self.n_q_heads, self.head_dim
             )));
         }
-        if !self.n_q_heads.is_multiple_of(self.n_kv_heads) {
+        if self.unique_blocks.checked_mul(self.loops).is_none() {
             return Err(ConfigError::Invalid(
-                "n_kv_heads must divide n_q_heads".into(),
+                "unique_blocks * loops overflows".into(),
             ));
         }
-        if self.top_k == 0 || self.top_k > self.routed_experts {
+        if self.top_k > self.routed_experts {
             return Err(ConfigError::Invalid(
                 "top_k must be in 1..=routed_experts".into(),
             ));
         }
-        if self.unique_blocks == 0 || self.loops == 0 {
+        if self.param_count_checked().is_none() {
+            return Err(ConfigError::Invalid("parameter count overflow".into()));
+        }
+        for (name, value) in [
+            ("rms_norm_eps", self.rms_norm_eps),
+            ("rope_theta", self.rope_theta as f64),
+            ("aux_load_balance", self.aux_load_balance as f64),
+            ("router_z_loss", self.router_z_loss as f64),
+            ("residual_scale", self.residual_scale as f64),
+            ("init_std", self.init_std as f64),
+        ] {
+            if !value.is_finite() {
+                return Err(ConfigError::Invalid(format!("{name} must be finite")));
+            }
+        }
+        if self.rms_norm_eps <= 0.0 || self.rope_theta <= 0.0 || self.init_std < 0.0 {
             return Err(ConfigError::Invalid(
-                "unique_blocks and loops must be > 0".into(),
+                "rms_norm_eps/rope_theta must be > 0 and init_std >= 0".into(),
             ));
         }
-        if self.shared_experts == 0 {
-            return Err(ConfigError::Invalid("shared_experts must be > 0".into()));
+        if self.aux_load_balance < 0.0 || self.router_z_loss < 0.0 || self.residual_scale <= 0.0 {
+            return Err(ConfigError::Invalid(
+                "aux_load_balance/router_z_loss must be >= 0 and residual_scale > 0".into(),
+            ));
         }
         Ok(())
+    }
+
+    fn param_count_checked(&self) -> Option<ParamCount> {
+        let d = self.d_model as u64;
+        let ff = self.expert_dim as u64;
+        let kv = (self.n_kv_heads as u64).checked_mul(self.head_dim as u64)?;
+        let embedding = (self.vocab_size as u64).checked_mul(d)?;
+        let attn_per_block = d
+            .checked_mul(d)?
+            .checked_add(d.checked_mul(kv)?)?
+            .checked_add(d.checked_mul(kv)?)?
+            .checked_add(d.checked_mul(d)?)?;
+        let attention = attn_per_block.checked_mul(self.unique_blocks as u64)?;
+        let expert_params = 3u64.checked_mul(d)?.checked_mul(ff)?;
+        let n_experts = (self.shared_experts as u64).checked_add(self.routed_experts as u64)?;
+        let experts = expert_params
+            .checked_mul(n_experts)?
+            .checked_mul(self.unique_blocks as u64)?;
+        let router = d
+            .checked_mul(self.routed_experts as u64)?
+            .checked_mul(self.unique_blocks as u64)?;
+        let total = embedding
+            .checked_add(attention)?
+            .checked_add(experts)?
+            .checked_add(router)?;
+        let active_experts = (self.shared_experts as u64).checked_add(self.top_k as u64)?;
+        let active = embedding
+            .checked_add(attention)?
+            .checked_add(
+                expert_params
+                    .checked_mul(active_experts)?
+                    .checked_mul(self.unique_blocks as u64)?,
+            )?
+            .checked_add(router)?;
+        Some(ParamCount {
+            embedding,
+            attention,
+            experts,
+            router,
+            total,
+            active_per_pass: active,
+        })
     }
 
     pub fn effective_depth(&self) -> usize {
@@ -320,3 +412,7 @@ fn leak(k: &str) -> &'static str {
         _ => "unknown",
     }
 }
+
+#[cfg(test)]
+#[path = "config_tests.rs"]
+mod tests;

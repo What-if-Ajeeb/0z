@@ -32,10 +32,13 @@ impl<W: Write> DocWriter<W> {
 
     pub fn write(&mut self, text: &str) -> io::Result<()> {
         let bytes = text.as_bytes();
-        if bytes.len() > u32::MAX as usize {
+        if bytes.len() > MAX_DOC_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "document too large",
+                format!(
+                    "document length {} exceeds limit {MAX_DOC_BYTES}",
+                    bytes.len()
+                ),
             ));
         }
         self.w.write_all(&(bytes.len() as u32).to_le_bytes())?;
@@ -51,6 +54,12 @@ impl<W: Write> DocWriter<W> {
     pub fn finish(mut self) -> io::Result<u64> {
         self.w.flush()?;
         Ok(self.count)
+    }
+
+    /// Flush and recover the underlying writer (for fsync/atomic rename).
+    pub fn into_inner(mut self) -> io::Result<W> {
+        self.w.flush()?;
+        Ok(self.w)
     }
 }
 
@@ -101,7 +110,10 @@ impl<R: Read> DocReader<R> {
                 format!("document length {len} exceeds limit {MAX_DOC_BYTES}"),
             ));
         }
-        let mut buf = vec![0u8; len];
+        let mut buf = Vec::new();
+        buf.try_reserve_exact(len)
+            .map_err(|_| io::Error::other("document allocation failed"))?;
+        buf.resize(len, 0);
         self.r.read_exact(&mut buf)?;
         let text =
             String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
