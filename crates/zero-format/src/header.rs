@@ -1,6 +1,6 @@
 //! `.0z` model file reader and writer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
 use crate::error::FormatError;
@@ -8,6 +8,66 @@ use crate::tensor::{Dtype, TensorDesc};
 use crate::{align_up, read_u16, read_u32, read_u64, ALIGNMENT, FORMAT_VERSION, MODEL_MAGIC};
 
 const FIXED_HEADER_LEN: usize = 28;
+
+fn validate_tensor_desc(t: &TensorDesc) -> Result<(), FormatError> {
+    if t.name.is_empty() {
+        return Err(FormatError::InvalidHeader(
+            "tensor name must not be empty".into(),
+        ));
+    }
+    if t.dtype.is_quantized() {
+        if t.group_size == 0 {
+            return Err(FormatError::InvalidHeader(format!(
+                "quantized tensor '{}' has zero group_size",
+                t.name
+            )));
+        }
+    } else if t.group_size != 0 {
+        return Err(FormatError::InvalidHeader(format!(
+            "non-quantized tensor '{}' has group_size {}",
+            t.name, t.group_size
+        )));
+    }
+    let numel = t
+        .shape
+        .iter()
+        .try_fold(1u64, |acc, &d| acc.checked_mul(d as u64))
+        .ok_or_else(|| {
+            FormatError::InvalidHeader(format!("tensor '{}' shape element count overflow", t.name))
+        })?;
+    if numel > 0 && t.nbytes == 0 {
+        return Err(FormatError::InvalidHeader(format!(
+            "tensor '{}' has zero bytes for non-empty shape",
+            t.name
+        )));
+    }
+    match t.dtype {
+        Dtype::F32 => {
+            let expected = numel.checked_mul(4).ok_or_else(|| {
+                FormatError::InvalidHeader(format!("tensor '{}' byte size overflow", t.name))
+            })?;
+            if t.nbytes != expected {
+                return Err(FormatError::InvalidHeader(format!(
+                    "tensor '{}' has {} bytes, expected {expected} for f32",
+                    t.name, t.nbytes
+                )));
+            }
+        }
+        Dtype::F16 | Dtype::Bf16 => {
+            let expected = numel.checked_mul(2).ok_or_else(|| {
+                FormatError::InvalidHeader(format!("tensor '{}' byte size overflow", t.name))
+            })?;
+            if t.nbytes < expected {
+                return Err(FormatError::InvalidHeader(format!(
+                    "tensor '{}' has {} bytes, expected at least {expected}",
+                    t.name, t.nbytes
+                )));
+            }
+        }
+        Dtype::I8 | Dtype::Q4_0 => {}
+    }
+    Ok(())
+}
 
 struct ParsedHeader {
     version: u32,
@@ -62,7 +122,12 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
     // 8 offset + 8 nbytes + 4 group_size), so cap pre-allocation by header
     // size before validating the untrusted tensor_count.
     let max_tensors = header_len.saturating_sub(off) / 24;
-    let mut tensors = Vec::with_capacity((tensor_count as usize).min(max_tensors));
+    if tensor_count as usize > max_tensors {
+        return Err(FormatError::InvalidHeader(
+            "tensor count exceeds header capacity".into(),
+        ));
+    }
+    let mut tensors = Vec::with_capacity(tensor_count as usize);
     for _ in 0..tensor_count {
         if off.checked_add(2).is_none_or(|end| end > header_len) {
             return Err(FormatError::InvalidHeader(
@@ -170,9 +235,14 @@ impl ModelFile {
     }
 
     fn from_parts(h: ParsedHeader, data: Vec<u8>, data_offset: usize) -> Result<Self, FormatError> {
-        let data_len = (data.len() - data_offset) as u64;
+        let data_len = data
+            .len()
+            .checked_sub(data_offset)
+            .ok_or_else(|| FormatError::InvalidHeader("data offset out of bounds".into()))?
+            as u64;
         let mut index = HashMap::with_capacity(h.tensors.len());
         for (i, t) in h.tensors.iter().enumerate() {
+            validate_tensor_desc(t)?;
             let end = t
                 .offset
                 .checked_add(t.nbytes)
@@ -215,12 +285,16 @@ impl ModelFile {
     /// Raw bytes of a tensor as stored on disk.
     pub fn tensor_bytes(&self, name: &str) -> Result<&[u8], FormatError> {
         let d = self.tensor_desc(name)?;
+        let offset = usize::try_from(d.offset)
+            .map_err(|_| FormatError::InvalidHeader("tensor offset overflow".into()))?;
+        let len = usize::try_from(d.nbytes)
+            .map_err(|_| FormatError::InvalidHeader("tensor length overflow".into()))?;
         let start = self
             .data_offset
-            .checked_add(d.offset as usize)
+            .checked_add(offset)
             .ok_or_else(|| FormatError::InvalidHeader("tensor offset overflow".into()))?;
         let end = start
-            .checked_add(d.nbytes as usize)
+            .checked_add(len)
             .ok_or_else(|| FormatError::InvalidHeader("tensor length overflow".into()))?;
         self.data
             .get(start..end)
@@ -270,19 +344,38 @@ impl ModelWriter {
 
     /// Serialize the file to bytes.
     pub fn finish(mut self) -> Result<Vec<u8>, FormatError> {
-        // Assign offsets.
+        // Validate descriptors and assign offsets.
         let mut offset = 0u64;
+        let mut seen = HashSet::with_capacity(self.entries.len());
         for (desc, bytes) in self.entries.iter_mut() {
+            if !seen.insert(desc.name.clone()) {
+                return Err(FormatError::DuplicateTensor(desc.name.clone()));
+            }
             desc.offset = offset;
-            desc.nbytes = bytes.len() as u64;
-            offset += desc.nbytes;
+            desc.nbytes = u64::try_from(bytes.len())
+                .map_err(|_| FormatError::InvalidHeader("tensor size overflow".into()))?;
+            validate_tensor_desc(desc)?;
+            offset = offset
+                .checked_add(desc.nbytes)
+                .ok_or_else(|| FormatError::InvalidHeader("tensor data size overflow".into()))?;
         }
 
         let config_bytes = self.config.as_bytes();
+        if config_bytes.len() > u32::MAX as usize {
+            return Err(FormatError::InvalidHeader("config too large".into()));
+        }
+        if self.entries.len() > u32::MAX as usize {
+            return Err(FormatError::InvalidHeader("too many tensors".into()));
+        }
         let mut descriptors = Vec::new();
         for (desc, _) in &self.entries {
             if desc.name.len() > u16::MAX as usize {
                 return Err(FormatError::InvalidHeader("tensor name too long".into()));
+            }
+            if desc.shape.len() > u8::MAX as usize {
+                return Err(FormatError::InvalidHeader(
+                    "tensor rank exceeds format limit".into(),
+                ));
             }
             descriptors.extend_from_slice(&(desc.name.len() as u16).to_le_bytes());
             descriptors.extend_from_slice(desc.name.as_bytes());
@@ -296,14 +389,26 @@ impl ModelWriter {
             descriptors.extend_from_slice(&desc.group_size.to_le_bytes());
         }
 
-        let header_len = FIXED_HEADER_LEN + config_bytes.len() + descriptors.len();
+        let header_len = FIXED_HEADER_LEN
+            .checked_add(config_bytes.len())
+            .and_then(|v| v.checked_add(descriptors.len()))
+            .ok_or_else(|| FormatError::InvalidHeader("header length overflow".into()))?;
+        let header_len_u32 = u32::try_from(header_len)
+            .map_err(|_| FormatError::InvalidHeader("header too large".into()))?;
         let data_start = align_up(header_len, ALIGNMENT);
-        let total: usize = data_start + self.entries.iter().map(|(_, b)| b.len()).sum::<usize>();
+        let payload_len = usize::try_from(offset)
+            .map_err(|_| FormatError::InvalidHeader("tensor data size overflow".into()))?;
+        let total = data_start
+            .checked_add(payload_len)
+            .ok_or_else(|| FormatError::InvalidHeader("file size overflow".into()))?;
 
-        let mut out = Vec::with_capacity(total);
+        let mut out = Vec::new();
+        out.try_reserve_exact(total).map_err(|_| {
+            FormatError::InvalidHeader("out of memory while serializing model".into())
+        })?;
         out.extend_from_slice(&MODEL_MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
-        out.extend_from_slice(&(header_len as u32).to_le_bytes());
+        out.extend_from_slice(&header_len_u32.to_le_bytes());
         out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
         out.extend_from_slice(&(config_bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());

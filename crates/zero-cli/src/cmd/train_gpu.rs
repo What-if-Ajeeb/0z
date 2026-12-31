@@ -16,7 +16,7 @@ use zero_tokenizer::BpeVocab;
 use zero_train::{AdamWConfig, DeviceTrainer, GpuBackend};
 
 use super::train::{
-    build_doc_samples, build_window_samples, final_save_path, load_jsonl_samples,
+    atomic_write, build_doc_samples, build_window_samples, final_save_path, load_jsonl_samples,
     load_shard_tokens, parse, periodic_save_path, resolve_files, save_model, scheduled_lr,
     synthetic_tokens, DataKind, Sample, SampleSource, SourceKind,
 };
@@ -42,9 +42,7 @@ fn save_gpu_checkpoint(
     save_model(&host, &trainer.cfg, path)?;
     if with_opt {
         let opt_path = format!("{path}.opt");
-        let tmp = format!("{opt_path}.tmp");
-        std::fs::write(&tmp, trainer.optimizer_state()?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &opt_path).map_err(|e| e.to_string())?;
+        atomic_write(&opt_path, &trainer.optimizer_state()?)?;
     }
     Ok(())
 }
@@ -123,7 +121,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     }
 
     let data_tokens: Vec<u32> = if data_files.is_empty() {
-        synthetic_tokens(cfg.vocab_size, a.seq_len, a.steps)
+        synthetic_tokens(cfg.vocab_size, max_len, a.steps)
     } else if data_kind == DataKind::Shards {
         load_shard_tokens(&data_files, &cfg).map_err(|e| (1, e))?
     } else {

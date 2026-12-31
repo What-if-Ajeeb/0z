@@ -11,7 +11,9 @@
 //! shards, batch size/accumulation, optimizer, LR schedule and log/checkpoint
 //! settings; explicit CLI flags override recipe values.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use zero_core::{ModelConfig, Rng};
 use zero_econ::json::{parse_json, JsonValue};
@@ -415,10 +417,37 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     if a.save_every > 0 && a.save.is_none() && a.checkpoint_dir.is_none() {
         return Err("--save-every requires --save FILE.0z or --checkpoint-dir DIR".into());
     }
+    if !a.lr.is_finite() || a.lr < 0.0 {
+        return Err("--lr must be a finite number >= 0".into());
+    }
     if let Some(min_lr) = a.lr_min {
-        if min_lr < 0.0 || min_lr > a.lr {
-            return Err("--lr-min must be between 0 and --lr".into());
+        if !min_lr.is_finite() || min_lr < 0.0 || min_lr > a.lr {
+            return Err("--lr-min must be a finite number between 0 and --lr".into());
         }
+    }
+    if !a.weight_decay.is_finite() || a.weight_decay < 0.0 {
+        return Err("--weight-decay must be a finite number >= 0".into());
+    }
+    if !a.beta1.is_finite() || !(0.0..1.0).contains(&a.beta1) {
+        return Err("--beta1 must be a finite number in [0, 1)".into());
+    }
+    if !a.beta2.is_finite() || !(0.0..1.0).contains(&a.beta2) {
+        return Err("--beta2 must be a finite number in [0, 1)".into());
+    }
+    if !a.eps.is_finite() || a.eps <= 0.0 {
+        return Err("--eps must be a finite number > 0".into());
+    }
+    if !a.grad_clip.is_finite() || a.grad_clip < 0.0 {
+        return Err("--grad-clip must be a finite number >= 0".into());
+    }
+    if a.run_name.is_empty()
+        || a.run_name == "."
+        || a.run_name == ".."
+        || a.run_name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c == '\0' || c.is_control())
+    {
+        return Err("--run-name must be a non-empty file-name component without path separators".into());
     }
     if a.stage.is_supervised() {
         if a.vocab.is_none() {
@@ -905,28 +934,71 @@ pub(crate) fn load_jsonl_samples(
     Ok(samples)
 }
 
-pub(crate) fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Result<(), String> {
-    if let Some(parent) = Path::new(path).parent() {
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Write `bytes` to a uniquely named temporary file beside `path` and
+/// atomically rename it into place.
+pub(crate) fn atomic_write(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let target = Path::new(path);
+    if let Some(parent) = target.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
     }
+    let dir = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = target
+        .file_name()
+        .ok_or_else(|| format!("invalid output path: {path}"))?
+        .to_string_lossy();
+    let mut last_err = None;
+    for _ in 0..16 {
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(mut file) => {
+                let res = (|| -> std::io::Result<()> {
+                    file.write_all(bytes)?;
+                    file.sync_all()?;
+                    drop(file);
+                    std::fs::rename(&tmp, target)
+                })();
+                if let Err(e) = res {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e.to_string());
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_err = Some(e);
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err(last_err
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| "could not allocate temporary file".into()))
+}
+
+pub(crate) fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Result<(), String> {
     let writer = weights.to_model_writer(cfg, &cfg.to_toml());
     let bytes = writer
         .finish()
         .map_err(|e| format!("serialize failed: {e}"))?;
-    let tmp = format!("{path}.tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    atomic_write(path, &bytes)
 }
 
 fn save_checkpoint(trainer: &Trainer, path: &str, with_opt: bool) -> Result<(), String> {
     save_model(&trainer.weights, &trainer.cfg, path)?;
     if with_opt {
         let opt_path = format!("{path}.opt");
-        let tmp = format!("{opt_path}.tmp");
-        std::fs::write(&tmp, trainer.optimizer_state()).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &opt_path).map_err(|e| e.to_string())?;
+        atomic_write(&opt_path, &trainer.optimizer_state())?;
     }
     Ok(())
 }
@@ -1041,7 +1113,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     }
 
     let data_tokens: Vec<u32> = if data_files.is_empty() {
-        synthetic_tokens(cfg.vocab_size, a.seq_len, a.steps)
+        synthetic_tokens(cfg.vocab_size, max_len, a.steps)
     } else if data_kind == DataKind::Shards {
         load_shard_tokens(&data_files, &cfg).map_err(|e| (1, e))?
     } else {

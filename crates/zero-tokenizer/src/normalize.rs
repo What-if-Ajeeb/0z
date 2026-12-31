@@ -73,22 +73,20 @@ pub fn normalize(text: &str) -> String {
 /// Normalize text while carrying a per-byte mark (e.g. supervised target
 /// spans) through whitespace collapsing, tab expansion and trimming.
 ///
-/// `marks` must have the same byte length as `text`; the returned mark vector
-/// has one entry per byte of the normalized output. The normalized text is
-/// byte-for-byte identical to [`normalize`].
+/// `marks` should have the same byte length as `text`; the returned mark
+/// vector has one entry per byte of the normalized output. The normalized text
+/// is byte-for-byte identical to [`normalize`]. If `marks` is shorter than
+/// `text`, bytes without a corresponding mark are treated as unmarked; extra
+/// marks are ignored.
 pub fn normalize_marked(text: &str, marks: &[bool]) -> (String, Vec<bool>) {
-    assert_eq!(
-        text.len(),
-        marks.len(),
-        "normalize_marked: marks length mismatch"
-    );
-
     // Convert to (char, marked) pairs. A character is marked if any of its
     // UTF-8 bytes is marked.
     let mut chars: Vec<(char, bool)> = Vec::new();
     for (i, ch) in text.char_indices() {
         let end = i + ch.len_utf8();
-        let m = marks[i..end].iter().any(|&b| b);
+        let m = marks
+            .get(i..end)
+            .is_some_and(|slice| slice.iter().any(|&b| b));
         chars.push((ch, m));
     }
 
@@ -167,16 +165,19 @@ pub fn normalize_marked(text: &str, marks: &[bool]) -> (String, Vec<bool>) {
 
     // `joined.trim()` equivalent, preserving marks on kept whitespace.
     let is_ws = |c: char| c.is_whitespace();
-    while out.first().is_some_and(|&(c, _)| is_ws(c)) {
-        out.remove(0);
-    }
-    while out.last().is_some_and(|&(c, _)| is_ws(c)) {
-        out.pop();
-    }
+    let start = out
+        .iter()
+        .position(|&(c, _)| !is_ws(c))
+        .unwrap_or(out.len());
+    let end = out
+        .iter()
+        .rposition(|&(c, _)| !is_ws(c))
+        .map_or(start, |i| i + 1);
+    let out = &out[start..end];
 
-    let mut text_out = String::new();
-    let mut marks_out = Vec::new();
-    for (ch, m) in out {
+    let mut text_out = String::with_capacity(out.iter().map(|(c, _)| c.len_utf8()).sum());
+    let mut marks_out = Vec::with_capacity(text_out.capacity());
+    for &(ch, m) in out {
         text_out.push(ch);
         marks_out.extend(std::iter::repeat_n(m, ch.len_utf8()));
     }

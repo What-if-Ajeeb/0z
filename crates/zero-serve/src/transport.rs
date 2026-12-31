@@ -115,9 +115,14 @@ pub struct TcpTransport {
     pending: Option<(KvHandle, Vec<KvBlock>)>,
 }
 
+const MAX_FRAME_PAYLOAD: usize = 1 << 30;
+const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(30);
+
 impl TcpTransport {
     pub fn from_stream(stream: TcpStream) -> Self {
         let _ = stream.set_nodelay(true);
+        let _ = stream.set_read_timeout(Some(DEFAULT_IO_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(DEFAULT_IO_TIMEOUT));
         TcpTransport {
             stream,
             pending: None,
@@ -211,18 +216,26 @@ impl KvTransport for TcpTransport {
             )));
         }
         let payload_len = u32::from_le_bytes(header[44..48].try_into().unwrap()) as usize;
-        const MAX_FRAME_PAYLOAD: usize = 1 << 30;
         if payload_len > MAX_FRAME_PAYLOAD {
             return Err(TransportError::Corrupt(format!(
                 "KV frame payload {payload_len} exceeds limit {MAX_FRAME_PAYLOAD}"
             )));
         }
-        let mut frame = Vec::with_capacity(KV_FRAME_HEADER_LEN + payload_len);
+        // Grow only as bytes actually arrive instead of reserving up to the
+        // untrusted length prefix immediately.
+        let mut frame = Vec::with_capacity(
+            KV_FRAME_HEADER_LEN + payload_len.min(64 * 1024),
+        );
         frame.extend_from_slice(&header);
-        frame.resize(KV_FRAME_HEADER_LEN + payload_len, 0);
-        self.stream
-            .read_exact(&mut frame[KV_FRAME_HEADER_LEN..])
+        let read = (&mut self.stream)
+            .take(payload_len as u64)
+            .read_to_end(&mut frame)
             .map_err(|e| TransportError::Io(format!("reading frame payload: {e}")))?;
+        if read != payload_len || frame.len() != KV_FRAME_HEADER_LEN + payload_len {
+            return Err(TransportError::Corrupt(format!(
+                "truncated KV frame payload: expected {payload_len}, got {read}"
+            )));
+        }
         let (received_handle, blocks) = decode_transfer_frame(&frame)?;
         if &received_handle != handle {
             self.pending = Some((received_handle, blocks));

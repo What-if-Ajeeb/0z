@@ -57,6 +57,9 @@ pub struct TensorDesc {
 
 impl TensorDesc {
     pub fn numel(&self) -> u64 {
-        self.shape.iter().map(|&d| d as u64).product()
+        self.shape
+            .iter()
+            .try_fold(1u64, |acc, &d| acc.checked_mul(d as u64))
+            .unwrap_or(u64::MAX)
     }
 }

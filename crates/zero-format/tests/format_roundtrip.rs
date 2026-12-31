@@ -86,6 +86,71 @@ fn open_keeps_data_offset_without_duplicating_data() {
     );
 }
 
+fn first_descriptor_field_offsets(bytes: &[u8]) -> (usize, usize, usize, usize) {
+    let config_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
+    let mut off = 28 + config_len;
+    let name_len = u16::from_le_bytes(bytes[off..off + 2].try_into().unwrap()) as usize;
+    off += 2 + name_len;
+    let dtype_off = off;
+    let ndim = bytes[off + 1] as usize;
+    off += 2 + ndim * 4;
+    let offset_off = off;
+    off += 8;
+    let nbytes_off = off;
+    off += 8;
+    let group_size_off = off;
+    (dtype_off, offset_off, nbytes_off, group_size_off)
+}
+
+#[test]
+fn writer_rejects_truncating_or_inconsistent_descriptors() {
+    let mut w = ModelWriter::new("cfg");
+    w.add_tensor("big.rank", Dtype::F32, &vec![1u32; 256], 0, vec![0; 4]);
+    assert!(matches!(w.finish(), Err(FormatError::InvalidHeader(_))));
+
+    let mut w = ModelWriter::new("cfg");
+    w.add_tensor("dup", Dtype::F32, &[1], 0, vec![0; 4]);
+    w.add_tensor("dup", Dtype::F32, &[1], 0, vec![0; 4]);
+    assert!(matches!(w.finish(), Err(FormatError::DuplicateTensor(_))));
+
+    let mut w = ModelWriter::new("cfg");
+    w.add_tensor("bad-len", Dtype::F32, &[2, 2], 0, vec![0; 3]);
+    assert!(matches!(w.finish(), Err(FormatError::InvalidHeader(_))));
+
+    let mut w = ModelWriter::new("cfg");
+    w.add_tensor("bad-group", Dtype::Q4_0, &[32], 0, vec![0; 32]);
+    assert!(matches!(w.finish(), Err(FormatError::InvalidHeader(_))));
+}
+
+#[test]
+fn parser_rejects_inconsistent_descriptors() {
+    let valid = sample_model();
+    let (dtype_off, _offset_off, nbytes_off, group_size_off) =
+        first_descriptor_field_offsets(&valid);
+
+    let mut bytes = valid.clone();
+    bytes[group_size_off..group_size_off + 4].copy_from_slice(&8u32.to_le_bytes());
+    assert!(matches!(
+        ModelFile::parse(&bytes),
+        Err(FormatError::InvalidHeader(_))
+    ));
+
+    let mut bytes = valid.clone();
+    bytes[dtype_off] = Dtype::Q4_0.code();
+    // group_size is still zero from the valid F32 descriptor.
+    assert!(matches!(
+        ModelFile::parse(&bytes),
+        Err(FormatError::InvalidHeader(_))
+    ));
+
+    let mut bytes = valid;
+    bytes[nbytes_off..nbytes_off + 8].copy_from_slice(&63u64.to_le_bytes());
+    assert!(matches!(
+        ModelFile::parse(&bytes),
+        Err(FormatError::InvalidHeader(_))
+    ));
+}
+
 #[test]
 fn shard_u16_roundtrip() {
     let mut w = DataShardWriter::new(48000);

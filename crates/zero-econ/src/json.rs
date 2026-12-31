@@ -67,11 +67,15 @@ impl JsonValue {
 
     pub fn to_json_string(&self) -> String {
         let mut out = String::new();
-        self.write_to(&mut out, 0);
+        self.write_to(&mut out, 0, 0);
         out
     }
 
-    fn write_to(&self, out: &mut String, indent: usize) {
+    fn write_to(&self, out: &mut String, indent: usize, depth: usize) {
+        if depth > MAX_DEPTH {
+            out.push_str("null");
+            return;
+        }
         match self {
             JsonValue::Null => out.push_str("null"),
             JsonValue::Bool(true) => out.push_str("true"),
@@ -85,21 +89,7 @@ impl JsonValue {
                     out.push_str(&format!("{v}"));
                 }
             }
-            JsonValue::String(s) => {
-                out.push('"');
-                for c in s.chars() {
-                    match c {
-                        '"' => out.push_str("\\\""),
-                        '\\' => out.push_str("\\\\"),
-                        '\n' => out.push_str("\\n"),
-                        '\r' => out.push_str("\\r"),
-                        '\t' => out.push_str("\\t"),
-                        c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-                        c => out.push(c),
-                    }
-                }
-                out.push('"');
-            }
+            JsonValue::String(s) => write_json_string(out, s),
             JsonValue::Array(items) => {
                 if items.is_empty() {
                     out.push_str("[]");
@@ -110,7 +100,7 @@ impl JsonValue {
                     for _ in 0..indent + 2 {
                         out.push(' ');
                     }
-                    item.write_to(out, indent + 2);
+                    item.write_to(out, indent + 2, depth + 1);
                     if i + 1 < items.len() {
                         out.push(',');
                     }
@@ -131,9 +121,9 @@ impl JsonValue {
                     for _ in 0..indent + 2 {
                         out.push(' ');
                     }
-                    JsonValue::String(k.clone()).write_to(out, 0);
+                    write_json_string(out, k);
                     out.push_str(": ");
-                    v.write_to(out, indent + 2);
+                    v.write_to(out, indent + 2, depth + 1);
                     if i + 1 < fields.len() {
                         out.push(',');
                     }
@@ -146,6 +136,24 @@ impl JsonValue {
             }
         }
     }
+}
+
+const MAX_DEPTH: usize = 128;
+
+fn write_json_string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,7 +199,10 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_value(&mut self) -> Result<JsonValue, JsonError> {
+    fn parse_value(&mut self, depth: usize) -> Result<JsonValue, JsonError> {
+        if depth > MAX_DEPTH {
+            return Err(JsonError("nesting too deep".into()));
+        }
         match self.peek() {
             Some(b'n') => {
                 self.literal(b"null")?;
@@ -214,7 +225,7 @@ impl<'a> Parser<'a> {
                     return Ok(JsonValue::Array(items));
                 }
                 loop {
-                    items.push(self.parse_value()?);
+                    items.push(self.parse_value(depth + 1)?);
                     match self.peek() {
                         Some(b',') => self.pos += 1,
                         Some(b']') => {
@@ -241,7 +252,7 @@ impl<'a> Parser<'a> {
                 loop {
                     let key = self.parse_string()?;
                     self.expect(b':')?;
-                    let val = self.parse_value()?;
+                    let val = self.parse_value(depth + 1)?;
                     fields.push((key, val));
                     match self.peek() {
                         Some(b',') => self.pos += 1,
@@ -273,6 +284,21 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_hex4(&mut self) -> Result<u16, JsonError> {
+        if self.pos + 4 > self.bytes.len() {
+            return Err(JsonError("bad unicode escape".into()));
+        }
+        let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+            .map_err(|_| JsonError("bad unicode escape".into()))?;
+        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(JsonError("bad unicode escape".into()));
+        }
+        let code = u16::from_str_radix(hex, 16)
+            .map_err(|_| JsonError("bad unicode escape".into()))?;
+        self.pos += 4;
+        Ok(code)
+    }
+
     fn parse_string(&mut self) -> Result<String, JsonError> {
         self.expect(b'"')?;
         let mut out = String::new();
@@ -298,20 +324,37 @@ impl<'a> Parser<'a> {
                         b'b' => out.push('\u{0008}'),
                         b'f' => out.push('\u{000c}'),
                         b'u' => {
-                            if self.pos + 4 > self.bytes.len() {
-                                return Err(JsonError("bad unicode escape".into()));
+                            let code = self.parse_hex4()?;
+                            if (0xD800..=0xDBFF).contains(&code) {
+                                if self.bytes.get(self.pos..self.pos + 2)
+                                    != Some(&b"\\u"[..])
+                                {
+                                    return Err(JsonError("lone high surrogate".into()));
+                                }
+                                self.pos += 2;
+                                let low = self.parse_hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err(JsonError("invalid low surrogate".into()));
+                                }
+                                let scalar = 0x10000
+                                    + (((code as u32) - 0xD800) << 10)
+                                    + ((low as u32) - 0xDC00);
+                                let c = char::from_u32(scalar)
+                                    .ok_or_else(|| JsonError("invalid unicode scalar".into()))?;
+                                out.push(c);
+                            } else if (0xDC00..=0xDFFF).contains(&code) {
+                                return Err(JsonError("lone low surrogate".into()));
+                            } else {
+                                let c = char::from_u32(code as u32)
+                                    .ok_or_else(|| JsonError("invalid unicode scalar".into()))?;
+                                out.push(c);
                             }
-                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
-                                .map_err(|_| JsonError("bad unicode escape".into()))?;
-                            let code = u32::from_str_radix(hex, 16)
-                                .map_err(|_| JsonError("bad unicode escape".into()))?;
-                            let c = char::from_u32(code)
-                                .ok_or_else(|| JsonError("invalid unicode scalar".into()))?;
-                            out.push(c);
-                            self.pos += 4;
                         }
                         _ => return Err(JsonError(format!("bad escape \\{}", esc as char))),
                     }
+                }
+                0x00..=0x1F => {
+                    return Err(JsonError("unescaped control character in string".into()));
                 }
                 b if b < 0x80 => out.push(b as char),
                 _ => {
@@ -321,8 +364,10 @@ impl<'a> Parser<'a> {
                         2
                     } else if b >> 4 == 0b1110 {
                         3
-                    } else {
+                    } else if b >> 3 == 0b11110 {
                         4
+                    } else {
+                        return Err(JsonError("invalid utf-8 in string".into()));
                     };
                     if start + len > self.bytes.len() {
                         return Err(JsonError("truncated utf-8 in string".into()));
@@ -340,22 +385,55 @@ impl<'a> Parser<'a> {
     fn parse_number(&mut self) -> Result<JsonValue, JsonError> {
         self.skip_ws();
         let start = self.pos;
-        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'-' {
+        if self.bytes.get(self.pos) == Some(&b'-') {
             self.pos += 1;
         }
-        while self.pos < self.bytes.len()
-            && matches!(
-                self.bytes[self.pos],
-                b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
-            )
-        {
+        match self.bytes.get(self.pos) {
+            Some(b'0') => {
+                self.pos += 1;
+                if matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                    return Err(JsonError(format!(
+                        "leading zero in number at byte {start}"
+                    )));
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.pos += 1;
+                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+            }
+            _ => return Err(JsonError(format!("bad number at byte {start}"))),
+        }
+        if self.bytes.get(self.pos) == Some(&b'.') {
             self.pos += 1;
+            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                return Err(JsonError(format!("bad fraction at byte {start}")));
+            }
+            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
+        }
+        if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
+            self.pos += 1;
+            if matches!(self.bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            if !matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                return Err(JsonError(format!("bad exponent at byte {start}")));
+            }
+            while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                self.pos += 1;
+            }
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| JsonError("bad number".into()))?;
         let v: f64 = s
             .parse()
             .map_err(|_| JsonError(format!("bad number '{s}'")))?;
+        if !v.is_finite() {
+            return Err(JsonError(format!("number out of range '{s}'")));
+        }
         Ok(JsonValue::Number(v))
     }
 }
@@ -365,7 +443,7 @@ pub fn parse_json(text: &str) -> Result<JsonValue, JsonError> {
         bytes: text.as_bytes(),
         pos: 0,
     };
-    let v = p.parse_value()?;
+    let v = p.parse_value(0)?;
     p.skip_ws();
     if p.pos != p.bytes.len() {
         return Err(JsonError(format!("trailing data at byte {}", p.pos)));

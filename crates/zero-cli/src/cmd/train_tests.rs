@@ -1,6 +1,75 @@
 use super::*;
 
 #[test]
+fn parse_validates_optimizer_numbers_and_run_name() {
+    let args = |extra: &[&str]| -> Vec<String> {
+        let mut v = vec!["--config".to_string(), "model.toml".to_string()];
+        v.extend(extra.iter().map(|s| s.to_string()));
+        v
+    };
+    assert!(parse(&args(&["--lr", "nan"])).is_err());
+    assert!(parse(&args(&["--lr", "inf"])).is_err());
+    assert!(parse(&args(&["--lr", "-0.1"])).is_err());
+    assert!(parse(&args(&["--lr", "0.1", "--lr-min", "nan"])).is_err());
+    assert!(parse(&args(&["--lr", "0.1", "--lr-min", "0.2"])).is_err());
+    assert!(parse(&args(&["--weight-decay", "-0.1"])).is_err());
+    assert!(parse(&args(&["--weight-decay", "nan"])).is_err());
+    assert!(parse(&args(&["--beta1", "1.0"])).is_err());
+    assert!(parse(&args(&["--beta2", "nan"])).is_err());
+    assert!(parse(&args(&["--eps", "0"])).is_err());
+    assert!(parse(&args(&["--eps", "inf"])).is_err());
+    assert!(parse(&args(&["--grad-clip", "nan"])).is_err());
+    assert!(parse(&args(&["--grad-clip", "-1"])).is_err());
+    assert!(parse(&args(&["--run-name", "../escape"])).is_err());
+    assert!(parse(&args(&["--run-name", "bad/name"])).is_err());
+    assert!(parse(&args(&["--run-name", ".."])).is_err());
+    let a = parse(&args(&[
+        "--lr",
+        "0.001",
+        "--lr-min",
+        "0.0001",
+        "--beta1",
+        "0.9",
+        "--beta2",
+        "0.99",
+        "--eps",
+        "1e-8",
+        "--grad-clip",
+        "0",
+        "--run-name",
+        "ok-name_2",
+    ]))
+    .unwrap();
+    assert_eq!(a.lr, 0.001);
+    assert_eq!(a.run_name, "ok-name_2");
+}
+
+#[test]
+fn atomic_write_replaces_file_without_leaving_temp() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "0z-train-atomic-{}-{stamp}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("out.bin");
+    let path_s = path.to_string_lossy().to_string();
+    atomic_write(&path_s, b"first").unwrap();
+    atomic_write(&path_s, b"second").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"second");
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name() != "out.bin")
+        .collect();
+    assert!(leftovers.is_empty(), "temporary files left behind");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn doc_chunks_overlap_by_one_token_and_keep_all_transitions() {
     // context_len tiny config 128; use max_len=4 to test chunking directly.
     let doc: Vec<u32> = vec![10, 11, 12, 13, 14, 15, 16, 17, 18];

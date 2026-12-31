@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Cursor;
 use zero_tokenizer::{THINK_CLOSE, THINK_OPEN};
 
 #[test]
@@ -89,6 +90,62 @@ fn sse_chat_splits_reasoning_into_delta_field() {
     assert_eq!(content, "answer");
     assert!(out.contains("data: [DONE]"));
     assert!(!out.contains("reasoning_truncated"));
+}
+
+fn req_status(raw: &[u8]) -> u16 {
+    let mut cursor = Cursor::new(raw);
+    match read_request(&mut cursor, 1024) {
+        Ok(_) => 200,
+        Err(resp) => resp.status,
+    }
+}
+
+#[test]
+fn http_reader_enforces_framing_and_header_limits() {
+    // Oversized header line without newline is rejected without unbounded growth.
+    let mut huge = b"GET / HTTP/1.1\r\nX: ".to_vec();
+    huge.extend(std::iter::repeat_n(b'a', MAX_HEADER_BYTES + 1024));
+    assert_eq!(req_status(&huge), 413);
+
+    // Bare LF is not accepted.
+    assert_eq!(req_status(b"GET / HTTP/1.1\nHost: x\n\n"), 400);
+    // Malformed request line/version and invalid header names.
+    assert_eq!(req_status(b"GET / HTTP/2.0\r\n\r\n"), 400);
+    assert_eq!(req_status(b"GET / HTTP/1.1\r\nBad Name: x\r\n\r\n"), 400);
+    assert_eq!(req_status(b"GET / HTTP/1.1\r\nBad\x01Name: x\r\n\r\n"), 400);
+    // Conflicting/duplicate lengths and request smuggling attempts.
+    assert_eq!(
+        req_status(
+            b"POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"
+        ),
+        400
+    );
+    assert_eq!(
+        req_status(
+            b"POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+        ),
+        400
+    );
+    assert_eq!(
+        req_status(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+        411
+    );
+    assert_eq!(
+        req_status(b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n"),
+        400
+    );
+    // Valid request still parses with expected body.
+    let raw = b"POST /v1/tokenize?x=1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\nhi";
+    let mut cursor = Cursor::new(&raw[..]);
+    let req = read_request(&mut cursor, 1024).unwrap();
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.path, "/v1/tokenize");
+    assert_eq!(req.body, b"hi");
+    // Declined body drains at most a bounded amount and returns 413.
+    let raw = b"POST / HTTP/1.1\r\nContent-Length: 4096\r\n\r\n";
+    let mut cursor = Cursor::new(&raw[..]);
+    let resp = read_request(&mut cursor, 10).unwrap_err();
+    assert_eq!(resp.status, 413);
 }
 
 #[test]
