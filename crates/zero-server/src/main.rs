@@ -129,7 +129,9 @@ fn run() -> Result<(), String> {
         let decode_desc: Vec<String> = decode.iter().map(|a| a.to_string()).collect();
         let router = Arc::new(
             DisaggRouter::with_replicas(prefill, decode)
-                .map_err(|e| format!("invalid worker addresses: {e}"))?,
+                .map_err(|e| format!("invalid worker addresses: {e}"))?
+                .with_max_new_limit(sched.max_new_limit)
+                .with_bos_id(if cfg.vocab_size > 256 { 256 } else { 0 }),
         );
         let block_size = sched.block_size;
         let handle = Server::start_remote(
@@ -172,6 +174,7 @@ fn run() -> Result<(), String> {
         None => BpeVocab::base(),
     };
     let sampler = SamplerConfig { temperature, top_k, top_p, repetition_penalty, seed };
+    sampler.validate()?;
     let block_size = sched.block_size;
     let max_active = sched.max_active;
     let handle = Server::start(

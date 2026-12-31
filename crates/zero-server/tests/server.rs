@@ -296,6 +296,181 @@ fn http_server_endpoints_and_errors() {
 }
 
 #[test]
+fn http_sampling_overrides_validation_and_finish_reason() {
+    let vocab = Arc::new(BpeVocab::base());
+    let base_sampler = SamplerConfig {
+        temperature: 0.8,
+        top_k: 20,
+        top_p: 0.9,
+        repetition_penalty: 1.0,
+        seed: 5,
+    };
+    let handle = Server::start(
+        "127.0.0.1:0",
+        Arc::new(tiny_model(31)),
+        vocab.clone(),
+        base_sampler,
+        sched_cfg(),
+        ServerConfig::default(),
+    )
+    .unwrap();
+    let addr = handle.addr();
+    let prompt: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    let prompt_json = JsonValue::Array(
+        prompt.iter().map(|&i| JsonValue::Number(i as f64)).collect(),
+    );
+
+    let post = |body: JsonValue| {
+        let (status, text) = http_request(addr, "POST", "/v1/completions", Some(&body.to_json_string()));
+        let parsed = parse_json(&text).unwrap_or(JsonValue::Null);
+        (status, parsed, text)
+    };
+    let response_ids = |v: &JsonValue| -> Vec<u32> {
+        v.get("choices").unwrap().as_array().unwrap()[0]
+            .get("token_ids")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_u64().unwrap() as u32)
+            .collect()
+    };
+
+    // temperature: 0 overrides the server's stochastic base and matches a
+    // greedy single engine exactly.
+    let req = JsonValue::Object(vec![
+        ("prompt_ids".into(), prompt_json.clone()),
+        ("max_tokens".into(), JsonValue::Number(12.0)),
+        ("eos".into(), JsonValue::Null),
+        ("temperature".into(), JsonValue::Number(0.0)),
+    ]);
+    let (status, resp, raw) = post(req);
+    assert_eq!(status, 200, "{raw}");
+    let mut engine = Engine::new(tiny_model(31), greedy(31));
+    let expected_greedy = engine.generate(&prompt, 12, None, |_| {}).unwrap();
+    assert_eq!(response_ids(&resp), expected_greedy);
+
+    // Full stochastic override is reproducible via seed and matches the
+    // equivalent single-engine configuration.
+    let req = JsonValue::Object(vec![
+        ("prompt_ids".into(), prompt_json.clone()),
+        ("max_tokens".into(), JsonValue::Number(12.0)),
+        ("eos".into(), JsonValue::Null),
+        ("temperature".into(), JsonValue::Number(0.8)),
+        ("top_k".into(), JsonValue::Number(0.0)),
+        ("top_p".into(), JsonValue::Number(1.0)),
+        ("repetition_penalty".into(), JsonValue::Number(1.2)),
+        ("seed".into(), JsonValue::Number(99.0)),
+    ]);
+    let (status, r1, raw) = post(req.clone());
+    assert_eq!(status, 200, "{raw}");
+    let (status, r2, raw) = post(req);
+    assert_eq!(status, 200, "{raw}");
+    let ids1 = response_ids(&r1);
+    assert_eq!(ids1, response_ids(&r2));
+    let sampler = SamplerConfig {
+        temperature: 0.8,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 1.2,
+        seed: 99,
+    };
+    let mut engine = Engine::new(tiny_model(31), sampler);
+    let expected_stochastic = engine.generate(&prompt, 12, None, |_| {}).unwrap();
+    assert_eq!(ids1, expected_stochastic);
+
+    // Invalid sampling parameters are rejected with 400.
+    for extra in [
+        ("temperature", r#"-0.5"#),
+        ("temperature", r#""hot""#),
+        ("top_k", "1.5"),
+        ("top_k", "-1"),
+        ("top_p", "0"),
+        ("top_p", "1.1"),
+        ("repetition_penalty", "0"),
+        ("repetition_penalty", "-1"),
+        ("seed", "-3"),
+        ("seed", "1.5"),
+        ("eos", "512"),
+    ] {
+        let body = format!(
+            r#"{{"prompt_ids":[1,2],"max_tokens":2,"{}":{}}}"#,
+            extra.0, extra.1
+        );
+        let (status, _) = http_request(addr, "POST", "/v1/completions", Some(&body));
+        assert_eq!(status, 400, "expected 400 for {}: {}", extra.0, extra.1);
+    }
+
+    // max_new == 0 returns immediately with no tokens.
+    let req = JsonValue::Object(vec![
+        ("prompt_ids".into(), prompt_json.clone()),
+        ("max_tokens".into(), JsonValue::Number(0.0)),
+        ("eos".into(), JsonValue::Null),
+    ]);
+    let (status, resp, raw) = post(req);
+    assert_eq!(status, 200, "{raw}");
+    assert!(response_ids(&resp).is_empty());
+    assert_eq!(
+        resp.get("choices").unwrap().as_array().unwrap()[0]
+            .get("finish_reason")
+            .unwrap()
+            .as_str(),
+        Some("length")
+    );
+
+    // EOS reached on the final allowed token reports "stop", not "length".
+    let (status, resp, raw) = post(JsonValue::Object(vec![
+        ("prompt_ids".into(), prompt_json.clone()),
+        ("max_tokens".into(), JsonValue::Number(3.0)),
+        ("eos".into(), JsonValue::Null),
+        ("temperature".into(), JsonValue::Number(0.0)),
+    ]));
+    assert_eq!(status, 200, "{raw}");
+    let three = response_ids(&resp);
+    let eos = *three.last().unwrap();
+    let mut engine = Engine::new(tiny_model(31), greedy(31));
+    let expected_eos = engine.generate(&prompt, 8, Some(eos), |_| {}).unwrap();
+    let req = JsonValue::Object(vec![
+        ("prompt_ids".into(), prompt_json.clone()),
+        ("max_tokens".into(), JsonValue::Number(8.0)),
+        ("eos".into(), JsonValue::Number(eos as f64)),
+        ("temperature".into(), JsonValue::Number(0.0)),
+    ]);
+    let (status, resp, raw) = post(req);
+    assert_eq!(status, 200, "{raw}");
+    assert_eq!(response_ids(&resp), expected_eos);
+    assert_eq!(
+        resp.get("choices").unwrap().as_array().unwrap()[0]
+            .get("finish_reason")
+            .unwrap()
+            .as_str(),
+        Some("stop")
+    );
+
+    // Empty prompt_ids normalizes to BOS (256) and matches a single engine.
+    let (status, resp, raw) = post(JsonValue::Object(vec![
+        ("prompt_ids".into(), JsonValue::Array(vec![])),
+        ("max_tokens".into(), JsonValue::Number(4.0)),
+        ("eos".into(), JsonValue::Null),
+        ("temperature".into(), JsonValue::Number(0.0)),
+    ]));
+    assert_eq!(status, 200, "{raw}");
+    assert_eq!(resp.get("usage").unwrap().get("prompt_tokens").unwrap().as_u64(), Some(1));
+    let mut engine = Engine::new(tiny_model(31), greedy(31));
+    let expected_bos = engine.generate(&[256], 4, None, |_| {}).unwrap();
+    assert_eq!(response_ids(&resp), expected_bos);
+
+    // Exceeding the scheduler max_new_limit maps to HTTP 400.
+    let (status, _, raw) = post(JsonValue::Object(vec![
+        ("prompt_ids".into(), prompt_json),
+        ("max_tokens".into(), JsonValue::Number(1000.0)),
+    ]));
+    assert_eq!(status, 400, "{raw}");
+
+    handle.shutdown();
+}
+
+#[test]
 fn web_ui_assets_are_served() {
     let handle = Server::start(
         "127.0.0.1:0",

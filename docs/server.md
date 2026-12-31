@@ -18,14 +18,21 @@ in-repo).
   - Done/error sequences are replied to immediately; queued requests are
     admitted as slots free up. Stats: `admitted`, `completed`, `failed`,
     `tokens_generated`, `prefix_lookups`, `prefix_hits`, `prefix_tokens_saved`.
-  - Limits: `max_new_limit`, prompt token range validation against
-    `vocab_size`.
+  - Limits: `max_new_limit`, prompt/eos token range validation against
+    `vocab_size`, and sampler validation. Empty prompts normalize to BOS
+    (`256` when `vocab_size > 256`, otherwise `0`) instead of NUL token 0.
+  - Per-request `SamplerOverrides` (`submit_with_sampler`,
+    `generate_with_sampler`, `generate_stream_with_sampler`) are merged over
+    the scheduler's base `SamplerConfig`; each sequence gets a fresh engine
+    with RNG reset to the effective `seed`.
 - **`prefix.rs`** — `PrefixCache`: block-aligned prompt prefix -> exported
-  `KvBlock`s, bounded by entry count and total cached tokens (FIFO eviction).
+  `KvBlock`s, bounded by entry count and total cached tokens (LRU eviction;
+  a lookup refreshes the matched entry's recency).
   - Lookup finds the longest cached prefix that is a multiple of `block_size`.
   - Hit path imports the cached blocks into the sequence cache and prefills
     only the uncached suffix; a fully cached prompt re-runs only its final
-    token to produce next-token logits.
+    token to produce next-token logits. `prefix_hits` /
+    `prefix_tokens_saved` are incremented only after `import_blocks` succeeds.
   - Successful admissions export the prompt's full aligned blocks back into the
     cache (so repeated/shared system prompts skip prefill).
 - **`http.rs`** — pure-std HTTP/1.1 server (`Server::start(addr, Arc<Model>,
@@ -38,17 +45,30 @@ in-repo).
   - `POST /v1/tokenize` (`{"text"}` -> `{"ids"}`),
     `POST /v1/detokenize` (`{"ids"}` -> `{"text"}`)
   - `POST /v1/completions`: `prompt` string or `prompt_ids`, `max_tokens`,
-    optional `eos` (null = default EOS); returns OpenAI-shaped choices with
-    `text`, `token_ids`, `finish_reason`, `prefix_cache_hit_tokens`, `usage`.
+    optional `eos` (null = default EOS, must be `< vocab_size`); returns
+    OpenAI-shaped choices with `text`, `token_ids`, `finish_reason`,
+    `prefix_cache_hit_tokens`, `usage`. `finish_reason` is `"stop"` when the
+    final token equals `eos` (checked before `"length"`), otherwise `"length"`
+    including context-window exhaustion. Empty `prompt_ids` / `prompt` starts
+    from BOS and counts 1 prompt token.
+  - Per-request sampling fields (all optional, validated -> HTTP 400 on bad
+    values): `temperature` (finite `>= 0`, `0` = greedy), `top_k`
+    (non-negative integer, `0` disables), `top_p` (finite in `(0, 1]`),
+    `repetition_penalty` (finite `> 0`), and `seed` (u64). Unspecified fields
+    inherit the server/worker base sampler. Fractional, negative, and
+    overflowing numeric values are rejected (`as_u64` no longer truncates).
   - `POST /v1/chat/completions`: OpenAI-style `messages` formatted as
     `role: content` lines separated by `\n`, with a trailing `\nassistant:`
-    prefill so the model continues directly with the reply.
+    prefill so the model continues directly with the reply. Accepts the same
+    sampling fields.
   - `"stream": true` on `/v1/completions` and `/v1/chat/completions` returns
     Server-Sent Events (`Content-Type: text/event-stream`, chunked transfer
     encoding): per-token `data: {...}` chunks, a final chunk with
     `finish_reason` + `usage`, then `data: [DONE]`. Token bytes are decoded
     incrementally so multi-byte Bangla/Devanagari sequences split across tokens
-    are emitted intact. Error events are delivered as `data: {"error":...}`.
+    are emitted intact. Non-chat streams emit a `token_ids` chunk for every
+    sampled token, including specials / UTF-8-held bytes whose `text` is
+    momentarily empty. Error events are delivered as `data: {"error":...}`.
   - HTTP disconnect during an SSE stream drops the event receiver, which
     cancels the scheduler sequence (`canceled` stat).
   - `Content-Length` request framing, `Connection: close`, bounded body size
@@ -88,8 +108,8 @@ Open `http://localhost:8080/` after starting `0z-server`. The UI is a single
 static page embedded in the binary:
 
 - **Chat** — sidebar with locally persisted chats (`localStorage`), dark/light
-  theme, composer with `max_tokens` and streaming over
-  `/v1/chat/completions` (`stream: true`). **Stop** aborts the fetch and the
+  theme, composer with `max_tokens`, `temperature` (`0` = greedy) and
+  streaming over `/v1/chat/completions` (`stream: true`). **Stop** aborts the fetch and the
   server cancels the sequence. History is trimmed against the model
   `context_len` from `/v1/models` using `/v1/tokenize` before sending. Copy,
   regenerate and clear chat are supported.

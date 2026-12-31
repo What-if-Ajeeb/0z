@@ -39,32 +39,50 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
     if header_len < FIXED_HEADER_LEN || header_len > bytes.len() {
         return Err(FormatError::InvalidHeader(format!("bad header_len {header_len}")));
     }
-    if off + config_len as usize > header_len {
+    let config_len = config_len as usize;
+    let config_end = off
+        .checked_add(config_len)
+        .ok_or_else(|| FormatError::InvalidHeader("config length overflow".into()))?;
+    if config_end > header_len {
         return Err(FormatError::InvalidHeader("config overflows header".into()));
     }
-    let config = std::str::from_utf8(&bytes[off..off + config_len as usize])
+    let config = std::str::from_utf8(&bytes[off..config_end])
         .map_err(|_| FormatError::InvalidUtf8)?
         .to_string();
-    off += config_len as usize;
+    off = config_end;
 
-    let mut tensors = Vec::with_capacity(tensor_count as usize);
+    // Minimum descriptor size is 24 bytes (2 name_len + 1 dtype + 1 ndim +
+    // 8 offset + 8 nbytes + 4 group_size), so cap pre-allocation by header
+    // size before validating the untrusted tensor_count.
+    let max_tensors = header_len.saturating_sub(off) / 24;
+    let mut tensors = Vec::with_capacity((tensor_count as usize).min(max_tensors));
     for _ in 0..tensor_count {
+        if off.checked_add(2).map_or(true, |end| end > header_len) {
+            return Err(FormatError::InvalidHeader("truncated tensor descriptor".into()));
+        }
         let name_len = read_u16(bytes, &mut off)? as usize;
-        if off + name_len > header_len {
+        let name_end = off
+            .checked_add(name_len)
+            .ok_or_else(|| FormatError::InvalidHeader("tensor name length overflow".into()))?;
+        if name_end > header_len {
             return Err(FormatError::InvalidHeader("tensor name overflows header".into()));
         }
-        let name = std::str::from_utf8(&bytes[off..off + name_len])
+        let name = std::str::from_utf8(&bytes[off..name_end])
             .map_err(|_| FormatError::InvalidUtf8)?
             .to_string();
-        off += name_len;
+        off = name_end;
 
-        if off + 2 > header_len {
+        if off.checked_add(2).map_or(true, |end| end > header_len) {
             return Err(FormatError::InvalidHeader("truncated tensor descriptor".into()));
         }
         let dtype = Dtype::from_code(bytes[off])?;
         let ndim = bytes[off + 1] as usize;
         off += 2;
-        if off + ndim * 4 > header_len {
+        let trailing = ndim
+            .checked_mul(4)
+            .and_then(|v| v.checked_add(20))
+            .ok_or_else(|| FormatError::InvalidHeader("tensor shape overflow".into()))?;
+        if off.checked_add(trailing).map_or(true, |end| end > header_len) {
             return Err(FormatError::InvalidHeader("tensor shape overflows header".into()));
         }
         let mut shape = Vec::with_capacity(ndim);
@@ -80,7 +98,7 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
     if off > header_len {
         return Err(FormatError::InvalidHeader("descriptors overflow header".into()));
     }
-    Ok(ParsedHeader { version, header_len, tensor_count, config_len, config, tensors })
+    Ok(ParsedHeader { version, header_len, tensor_count, config_len: config_len as u32, config, tensors })
 }
 
 /// A parsed `.0z` file (payload kept in memory for now; mmap comes later).
@@ -90,6 +108,9 @@ pub struct ModelFile {
     pub config: String,
     pub tensors: Vec<TensorDesc>,
     data: Vec<u8>,
+    /// Byte offset of the data section inside `data` (0 for `parse(&[u8])`,
+    /// the aligned header length for `open`/`parse_owned`).
+    data_offset: usize,
     index: HashMap<String, usize>,
 }
 
@@ -103,8 +124,22 @@ impl ModelFile {
             return Err(FormatError::InvalidHeader("data section missing".into()));
         }
         let data = bytes[data_start..].to_vec();
-        let data_len = data.len() as u64;
+        Self::from_parts(h, data, 0)
+    }
 
+    /// Parse an owned file buffer without copying the data section again.
+    fn parse_owned(bytes: Vec<u8>) -> Result<Self, FormatError> {
+        let h = parse_header(&bytes)?;
+        let _ = (h.tensor_count, h.config_len);
+        let data_start = align_up(h.header_len, ALIGNMENT);
+        if data_start > bytes.len() {
+            return Err(FormatError::InvalidHeader("data section missing".into()));
+        }
+        Self::from_parts(h, bytes, data_start)
+    }
+
+    fn from_parts(h: ParsedHeader, data: Vec<u8>, data_offset: usize) -> Result<Self, FormatError> {
+        let data_len = (data.len() - data_offset) as u64;
         let mut index = HashMap::with_capacity(h.tensors.len());
         for (i, t) in h.tensors.iter().enumerate() {
             let end = t
@@ -123,13 +158,19 @@ impl ModelFile {
                 return Err(FormatError::DuplicateTensor(t.name.clone()));
             }
         }
-
-        Ok(ModelFile { version: h.version, config: h.config, tensors: h.tensors, data, index })
+        Ok(ModelFile {
+            version: h.version,
+            config: h.config,
+            tensors: h.tensors,
+            data,
+            data_offset,
+            index,
+        })
     }
 
     pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self, FormatError> {
         let bytes = std::fs::read(path)?;
-        Self::parse(&bytes)
+        Self::parse_owned(bytes)
     }
 
     pub fn tensor_desc(&self, name: &str) -> Result<&TensorDesc, FormatError> {
@@ -143,13 +184,20 @@ impl ModelFile {
     /// Raw bytes of a tensor as stored on disk.
     pub fn tensor_bytes(&self, name: &str) -> Result<&[u8], FormatError> {
         let d = self.tensor_desc(name)?;
-        let start = d.offset as usize;
-        let end = start + d.nbytes as usize;
-        Ok(&self.data[start..end])
+        let start = self
+            .data_offset
+            .checked_add(d.offset as usize)
+            .ok_or_else(|| FormatError::InvalidHeader("tensor offset overflow".into()))?;
+        let end = start
+            .checked_add(d.nbytes as usize)
+            .ok_or_else(|| FormatError::InvalidHeader("tensor length overflow".into()))?;
+        self.data
+            .get(start..end)
+            .ok_or_else(|| FormatError::InvalidHeader("tensor slice out of bounds".into()))
     }
 
     pub fn data_len(&self) -> usize {
-        self.data.len()
+        self.data.len() - self.data_offset
     }
 }
 

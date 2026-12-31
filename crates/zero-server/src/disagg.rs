@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
+use zero_infer::SamplerOverrides;
 use zero_serve::{DecodeClient, DecodeRequest, PrefillClient};
 
 use crate::scheduler::{Generation, SchedulerStats};
@@ -55,7 +56,8 @@ impl<C> Pool<C> {
     /// Select the least-loaded replica (ties broken by round-robin cursor) and
     /// bump its in-flight count until the returned guard is dropped.
     fn pick(&self) -> (&C, LoadGuard<'_>) {
-        let mut cursor: MutexGuard<'_, usize> = self.state.lock().unwrap();
+        let mut cursor: MutexGuard<'_, usize> =
+            self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let n = self.replicas.len();
         let start = *cursor % n;
         *cursor = cursor.wrapping_add(1);
@@ -82,6 +84,8 @@ pub struct DisaggRouter {
     decode: Pool<DecodeClient>,
     next_id: AtomicU64,
     stats: Mutex<SchedulerStats>,
+    max_new_limit: usize,
+    bos_id: u32,
 }
 
 impl DisaggRouter {
@@ -107,7 +111,27 @@ impl DisaggRouter {
             decode: Pool::new(decode_addrs.into_iter().map(DecodeClient::new).collect()),
             next_id: AtomicU64::new(1),
             stats: Mutex::new(SchedulerStats::default()),
+            max_new_limit: 4096,
+            bos_id: 256,
         })
+    }
+
+    /// Configure the maximum accepted `max_new` (matching local scheduler's
+    /// `SchedulerConfig::max_new_limit`).
+    pub fn with_max_new_limit(mut self, limit: usize) -> Self {
+        self.max_new_limit = limit;
+        self
+    }
+
+    /// BOS token used when a caller passes an empty prompt directly to the
+    /// router (HTTP already normalizes empty prompts against the model config).
+    pub fn with_bos_id(mut self, bos_id: u32) -> Self {
+        self.bos_id = bos_id;
+        self
+    }
+
+    pub fn max_new_limit(&self) -> usize {
+        self.max_new_limit
     }
 
     pub fn prefill_addr(&self) -> SocketAddr {
@@ -132,11 +156,27 @@ impl DisaggRouter {
     }
 
     pub fn stats(&self) -> SchedulerStats {
-        self.stats.lock().unwrap().clone()
+        self.stats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn next_request_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn validate_max_new(&self, max_new: usize) -> Result<(), String> {
+        if max_new > self.max_new_limit {
+            return Err(format!(
+                "max_new {} exceeds limit {}",
+                max_new, self.max_new_limit
+            ));
+        }
+        if max_new > u32::MAX as usize {
+            return Err(format!("max_new {max_new} does not fit in RPC u32"));
+        }
+        Ok(())
     }
 
     /// Run one full prefill -> KV handoff -> blocking decode request.
@@ -146,12 +186,26 @@ impl DisaggRouter {
         max_new: usize,
         eos: Option<u32>,
     ) -> Result<Generation, String> {
-        let prompt = if prompt.is_empty() { vec![0u32] } else { prompt };
+        self.generate_with_sampler(prompt, max_new, eos, &SamplerOverrides::default())
+    }
+
+    pub fn generate_with_sampler(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+        sampler: &SamplerOverrides,
+    ) -> Result<Generation, String> {
+        let prompt = if prompt.is_empty() { vec![self.bos_id] } else { prompt };
         let request_id = self.next_request_id();
         let result = (|| {
+            self.validate_max_new(max_new)?;
+            if max_new == 0 {
+                return Ok(Generation { tokens: Vec::new(), prefix_cache_hit_tokens: 0 });
+            }
             let (pre, pre_guard) = self.prefill.pick();
             let (pr, blocks) = pre
-                .prefill(request_id, &prompt)
+                .prefill_with_sampler(request_id, &prompt, sampler)
                 .map_err(|e| e.to_string())?;
             drop(pre_guard);
             let req = DecodeRequest {
@@ -162,14 +216,19 @@ impl DisaggRouter {
                 context_tail: pr.context_tail,
             };
             let (dec, dec_guard) = self.decode.pick();
-            let decoded = dec.decode(&req, &blocks).map_err(|e| e.to_string())?;
+            let decoded = dec
+                .decode_with_sampler(&req, &blocks, sampler)
+                .map_err(|e| e.to_string())?;
             drop(dec_guard);
             Ok(Generation {
                 tokens: decoded.tokens,
                 prefix_cache_hit_tokens: 0,
             })
         })();
-        let mut stats = self.stats.lock().unwrap();
+        let mut stats = self
+            .stats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         stats.admitted += 1;
         match &result {
             Ok(gen) => {
@@ -188,15 +247,30 @@ impl DisaggRouter {
         prompt: Vec<u32>,
         max_new: usize,
         eos: Option<u32>,
+        on_token: F,
+    ) -> Result<Generation, String> {
+        self.generate_stream_with_sampler(prompt, max_new, eos, &SamplerOverrides::default(), on_token)
+    }
+
+    pub fn generate_stream_with_sampler<F: FnMut(u32) -> bool>(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+        sampler: &SamplerOverrides,
         mut on_token: F,
     ) -> Result<Generation, String> {
-        let prompt = if prompt.is_empty() { vec![0u32] } else { prompt };
+        let prompt = if prompt.is_empty() { vec![self.bos_id] } else { prompt };
         let request_id = self.next_request_id();
         let mut stopped = false;
         let result = (|| {
+            self.validate_max_new(max_new)?;
+            if max_new == 0 {
+                return Ok(Generation { tokens: Vec::new(), prefix_cache_hit_tokens: 0 });
+            }
             let (pre, pre_guard) = self.prefill.pick();
             let (pr, blocks) = pre
-                .prefill(request_id, &prompt)
+                .prefill_with_sampler(request_id, &prompt, sampler)
                 .map_err(|e| e.to_string())?;
             drop(pre_guard);
             let req = DecodeRequest {
@@ -208,7 +282,7 @@ impl DisaggRouter {
             };
             let (dec, dec_guard) = self.decode.pick();
             let decoded = dec
-                .decode_stream(&req, &blocks, |tok| {
+                .decode_stream_with_sampler(&req, &blocks, sampler, |tok| {
                     let keep = on_token(tok);
                     if !keep {
                         stopped = true;
@@ -222,7 +296,10 @@ impl DisaggRouter {
                 prefix_cache_hit_tokens: 0,
             })
         })();
-        let mut stats = self.stats.lock().unwrap();
+        let mut stats = self
+            .stats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         stats.admitted += 1;
         match &result {
             Ok(gen) => {

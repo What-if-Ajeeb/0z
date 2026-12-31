@@ -1,6 +1,6 @@
 use zero_tokenizer::{
-    decode, encode, encode_with_specials, normalize, BpeTrainer, BpeVocab, BOS_ID, EOS_ID,
-    FIRST_MERGE_ID,
+    decode, encode, encode_with_specials, normalize, BpeTrainer, BpeVocab, TokenizerError, BOS_ID,
+    EOS_ID, FIRST_MERGE_ID,
 };
 
 const CORPUS: &[&str] = &[
@@ -91,6 +91,45 @@ fn special_tokens_wrap() {
     let mut ids = encode_with_specials("hello", &vocab);
     assert_eq!(ids.first(), Some(&BOS_ID));
     assert_eq!(ids.pop(), Some(EOS_ID));
+}
+
+#[test]
+fn malformed_vocab_files_are_rejected() {
+    let base = BpeVocab::base().to_bytes();
+    // Trailing bytes after the last merge.
+    let mut trailing = base.clone();
+    trailing.push(0);
+    assert!(matches!(
+        BpeVocab::from_bytes(&trailing),
+        Err(TokenizerError::InvalidFormat(_))
+    ));
+    // Inconsistent vocab_size / merge_count layout.
+    let mut wrong_layout = base.clone();
+    wrong_layout[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        BpeVocab::from_bytes(&wrong_layout),
+        Err(TokenizerError::InvalidFormat(_))
+    ));
+    // Merge referencing a token id that does not exist yet.
+    let mut future_ref = base.clone();
+    let n = future_ref.len();
+    future_ref[n - 8..n - 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        BpeVocab::from_bytes(&future_ref),
+        Err(TokenizerError::InvalidFormat(_))
+    ));
+    // Huge token length prefix must not allocate or panic.
+    let mut huge_len = base.clone();
+    huge_len[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        BpeVocab::from_bytes(&huge_len),
+        Err(TokenizerError::InvalidFormat(_))
+    ));
+    // Truncated token / merge section.
+    assert!(matches!(
+        BpeVocab::from_bytes(&base[..base.len() / 2]),
+        Err(TokenizerError::InvalidFormat(_))
+    ));
 }
 
 #[test]

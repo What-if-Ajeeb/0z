@@ -50,28 +50,31 @@ Options: `--base URL`, `--filter TEXT`, `--language rust|python|javascript|c`,
 ## Current demo result
 
 Run against the live tiny demo model (`configs/model/0z-chat.toml`, d_model 96,
-~287k params, 1024-token vocab, context 256) on 2026-12-30:
+~287k params, 1024-token vocab, context 256) on 2026-12-31, with HTTP
+`"temperature": 0` now actually honored:
 
 | Slice | Pass |
 | --- | --- |
-| **Total** | **5/56 (8.9%)** |
-| Rust | 2/16 |
-| Python | 2/16 |
+| **Total** | **3/56 (5.4%)** |
+| Rust | 1/16 |
+| Python | 1/16 |
 | JavaScript | 1/16 |
 | C | 0/8 |
-| bugfix | 4/46 |
+| bugfix | 3/46 |
 | algorithm | 0/7 |
-| edge-case | 1/2 |
+| edge-case | 0/2 |
 | feature | 0/1 |
 
-The five passers were `rust_add_fix`, `rust_sum_to_fix`, `py_even_fix`,
-`py_div_guard`, and `js_max_fix`. The tokenizer/chat-template fixes make the
-trained code blocks stream cleanly with preserved indentation, and a small
-11-prompt legacy regex eval (mostly prompts from the synthetic demo corpus)
-passes 11/11. The executable 56-task benchmark is harder and exposes the tiny
-model's memorization: 22 tasks fail compilation and 29 fail runtime tests, with
-wrong function names, non-C code on C prompts, garbled syntax, or generic chat
-fallbacks on unseen issues.
+The three passers were `rust_add_fix`, `py_even_fix`, and `js_max_fix`. An
+earlier 5/56 run was produced by the old server that ignored per-request
+`"temperature": 0` and sampled with its stochastic base config, so this
+deterministic greedy result supersedes it. The tokenizer/chat-template fixes
+still make the trained code blocks stream cleanly with preserved indentation,
+and the small 11-prompt legacy regex eval (mostly prompts from the synthetic
+demo corpus) passes 11/11. The executable 56-task benchmark is much harder and
+exposes the tiny model's memorization: most tasks fail compilation/runtime
+tests with wrong function names, non-C code on C prompts, garbled syntax, or
+generic chat fallbacks on unseen issues.
 
 This is still a tiny synthetic demo model, so the absolute score is expected to
 be low. The benchmark is intended to track real progress once pretraining moves

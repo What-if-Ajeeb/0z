@@ -147,16 +147,30 @@ impl BpeVocab {
         }
         let vocab_size = read_u32(&mut off)?;
         let merge_count = read_u32(&mut off)?;
-
-        let mut tokens = Vec::with_capacity(vocab_size as usize);
+        let expected_vocab = merge_count
+            .checked_add(FIRST_MERGE_ID)
+            .ok_or_else(|| TokenizerError::InvalidFormat("vocab size overflow".into()))?;
+        if vocab_size != expected_vocab {
+            return Err(TokenizerError::InvalidFormat(
+                "vocab_size does not match byte/special/merge layout".into(),
+            ));
+        }
+        // Every token entry needs at least a 4-byte length prefix; every merge
+        // needs 8 bytes. Bound pre-allocation by the actual remaining bytes so
+        // untrusted headers cannot request huge allocations.
+        let remaining = bytes.len().saturating_sub(off);
+        let mut tokens = Vec::with_capacity((vocab_size as usize).min(remaining / 4));
         let mut token_to_id = HashMap::new();
         for id in 0..vocab_size {
             let len = read_u32(&mut off)? as usize;
-            if off + len > bytes.len() {
+            let end = off
+                .checked_add(len)
+                .ok_or_else(|| TokenizerError::InvalidFormat("token length overflow".into()))?;
+            if end > bytes.len() {
                 return Err(TokenizerError::InvalidFormat("truncated token".into()));
             }
-            let tok = bytes[off..off + len].to_vec();
-            off += len;
+            let tok = bytes[off..end].to_vec();
+            off = end;
             // Specials are not added to token_to_id (byte tokens always win).
             if id < BYTE_TOKENS || id >= FIRST_MERGE_ID {
                 token_to_id.insert(tok.clone(), id);
@@ -164,17 +178,26 @@ impl BpeVocab {
             tokens.push(tok);
         }
 
-        let mut merges = Vec::with_capacity(merge_count as usize);
+        let remaining = bytes.len().saturating_sub(off);
+        let mut merges = Vec::with_capacity((merge_count as usize).min(remaining / 8));
         let mut rank = HashMap::new();
         for i in 0..merge_count {
             let l = read_u32(&mut off)?;
             let r = read_u32(&mut off)?;
+            let available = FIRST_MERGE_ID
+                .checked_add(i)
+                .ok_or_else(|| TokenizerError::InvalidFormat("merge id overflow".into()))?;
+            if l >= available || r >= available {
+                return Err(TokenizerError::InvalidFormat(format!(
+                    "merge {i} references future token ids ({l}, {r})"
+                )));
+            }
             merges.push((l, r));
             rank.insert((l, r), i);
         }
-        if vocab_size != FIRST_MERGE_ID + merge_count {
+        if off != bytes.len() {
             return Err(TokenizerError::InvalidFormat(
-                "vocab_size does not match byte/special/merge layout".into(),
+                "trailing bytes after tokenizer data".into(),
             ));
         }
         Ok(BpeVocab { tokens, token_to_id, merges, rank, vocab_size })

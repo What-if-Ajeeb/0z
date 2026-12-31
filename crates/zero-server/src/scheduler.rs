@@ -9,7 +9,7 @@
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 
-use zero_infer::{Engine, SamplerConfig};
+use zero_infer::{Engine, SamplerConfig, SamplerOverrides};
 use zero_model::{KvStore, Model, PagedKvCache};
 
 use crate::prefix::PrefixCache;
@@ -68,6 +68,7 @@ struct Job {
     prompt: Vec<u32>,
     max_new: usize,
     eos: Option<u32>,
+    sampler: SamplerOverrides,
     events: mpsc::Sender<StreamEvent>,
 }
 
@@ -87,9 +88,20 @@ impl SchedulerHandle {
         max_new: usize,
         eos: Option<u32>,
     ) -> Result<mpsc::Receiver<StreamEvent>, String> {
+        self.submit_with_sampler(prompt, max_new, eos, SamplerOverrides::default())
+    }
+
+    /// Submit a generation request with per-request sampling overrides.
+    pub fn submit_with_sampler(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+        sampler: SamplerOverrides,
+    ) -> Result<mpsc::Receiver<StreamEvent>, String> {
         let (etx, erx) = mpsc::channel();
         self.tx
-            .send(Job { prompt, max_new, eos, events: etx })
+            .send(Job { prompt, max_new, eos, sampler, events: etx })
             .map_err(|_| "scheduler is not running".to_string())?;
         Ok(erx)
     }
@@ -101,7 +113,17 @@ impl SchedulerHandle {
         max_new: usize,
         eos: Option<u32>,
     ) -> Result<Generation, String> {
-        let rx = self.submit(prompt, max_new, eos)?;
+        self.generate_with_sampler(prompt, max_new, eos, SamplerOverrides::default())
+    }
+
+    pub fn generate_with_sampler(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+        sampler: SamplerOverrides,
+    ) -> Result<Generation, String> {
+        let rx = self.submit_with_sampler(prompt, max_new, eos, sampler)?;
         loop {
             match rx.recv() {
                 Ok(StreamEvent::Token(_)) => continue,
@@ -120,7 +142,18 @@ impl SchedulerHandle {
         eos: Option<u32>,
         mut on_token: F,
     ) -> Result<Generation, String> {
-        let rx = self.submit(prompt, max_new, eos)?;
+        self.generate_stream_with_sampler(prompt, max_new, eos, SamplerOverrides::default(), &mut on_token)
+    }
+
+    pub fn generate_stream_with_sampler<F: FnMut(u32)>(
+        &self,
+        prompt: Vec<u32>,
+        max_new: usize,
+        eos: Option<u32>,
+        sampler: SamplerOverrides,
+        mut on_token: F,
+    ) -> Result<Generation, String> {
+        let rx = self.submit_with_sampler(prompt, max_new, eos, sampler)?;
         loop {
             match rx.recv() {
                 Ok(StreamEvent::Token(tok)) => on_token(tok),
@@ -132,7 +165,10 @@ impl SchedulerHandle {
     }
 
     pub fn stats(&self) -> SchedulerStats {
-        self.stats.lock().unwrap().clone()
+        self.stats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
@@ -179,18 +215,24 @@ pub fn spawn_scheduler(
 }
 
 fn bump<F: FnOnce(&mut SchedulerStats)>(stats: &Arc<Mutex<SchedulerStats>>, f: F) {
-    f(&mut stats.lock().unwrap());
+    f(&mut stats
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()));
 }
 
 fn admit(
     job: Job,
     model: &Arc<Model>,
-    sampler: &SamplerConfig,
+    base_sampler: &SamplerConfig,
     cfg: &SchedulerConfig,
     cache: &mut PrefixCache,
     stats: &Arc<Mutex<SchedulerStats>>,
 ) -> Result<Active, String> {
-    let prompt = if job.prompt.is_empty() { vec![0u32] } else { job.prompt };
+    let prompt = if job.prompt.is_empty() {
+        vec![if model.cfg.vocab_size > 256 { 256u32 } else { 0u32 }]
+    } else {
+        job.prompt
+    };
     if job.max_new > cfg.max_new_limit {
         return Err(format!(
             "max_new {} exceeds limit {}",
@@ -202,10 +244,17 @@ fn admit(
             return Err(format!("token {t} >= vocab_size {}", model.cfg.vocab_size));
         }
     }
+    if let Some(eos) = job.eos {
+        if eos >= model.cfg.vocab_size {
+            return Err(format!("eos token {eos} >= vocab_size {}", model.cfg.vocab_size));
+        }
+    }
+    let sampler = job.sampler.apply(base_sampler);
+    sampler.validate()?;
     if job.max_new == 0 {
         bump(stats, |s| s.admitted += 1);
         return Ok(Active {
-            engine: Engine::from_shared_model_paged(Arc::clone(model), sampler.clone(), cfg.block_size),
+            engine: Engine::from_shared_model_paged(Arc::clone(model), sampler, cfg.block_size),
             events: job.events,
             logits: Vec::new(),
             recent: Vec::new(),
@@ -216,7 +265,7 @@ fn admit(
         });
     }
 
-    let mut engine = Engine::from_shared_model_paged(Arc::clone(model), sampler.clone(), cfg.block_size);
+    let mut engine = Engine::from_shared_model_paged(Arc::clone(model), sampler, cfg.block_size);
     let mut prefix_cache_hit_tokens = 0usize;
     let mut hit_blocks = None;
     if cfg.prefix_cache_entries > 0 && cfg.prefix_cache_max_tokens > 0 {
@@ -224,15 +273,15 @@ fn admit(
         if let Some((plen, blocks)) = cache.lookup(&prompt, cfg.block_size) {
             prefix_cache_hit_tokens = plen;
             hit_blocks = Some(blocks);
-            bump(stats, |s| {
-                s.prefix_hits += 1;
-                s.prefix_tokens_saved += plen as u64;
-            });
         }
     }
 
     let logits = if let Some(blocks) = hit_blocks {
         engine.cache.import_blocks(&blocks).map_err(|e| e.to_string())?;
+        bump(stats, |s| {
+            s.prefix_hits += 1;
+            s.prefix_tokens_saved += prefix_cache_hit_tokens as u64;
+        });
         if prefix_cache_hit_tokens < prompt.len() {
             engine
                 .prefill(&prompt[prefix_cache_hit_tokens..])

@@ -125,6 +125,75 @@ fn multiple_requests_reuse_workers_and_transport() {
 }
 
 #[test]
+fn disagg_stochastic_overrides_match_single_engine() {
+    let prompt = [5u32, 9, 11, 2, 7, 1, 4, 8, 3, 6, 5, 4, 3];
+    let (pre_t, dec_t) = InProcessTransport::pair();
+    let mut pre = PrefillWorker::new(tiny_model(33), greedy(33), 4, pre_t);
+    let mut dec = DecodeWorker::new(tiny_model(33), greedy(33), 4, dec_t);
+    for (i, (temp, seed)) in [(0.8f32, 77u64), (0.8, 78), (0.0, 77), (0.8, 77)]
+        .into_iter()
+        .enumerate()
+    {
+        let sampler = SamplerConfig {
+            temperature: temp,
+            top_k: 0,
+            top_p: 1.0,
+            repetition_penalty: 1.3,
+            seed,
+        };
+        let pr = pre
+            .prefill_and_handoff_with_sampler(700 + i as u64, &prompt, &sampler)
+            .unwrap();
+        let res = dec
+            .decode_with_sampler(
+                &DecodeRequest {
+                    handle: pr.handle,
+                    first_token: pr.first_token,
+                    max_new: 12,
+                    eos: None,
+                    context_tail: pr.context_tail,
+                },
+                &sampler,
+                |_| {},
+            )
+            .unwrap();
+        let mut engine = Engine::new(tiny_model(33), sampler);
+        let expected = engine.generate(&prompt, 12, None, |_| {}).unwrap();
+        assert_eq!(res.tokens, expected, "temp={temp} seed={seed}");
+    }
+}
+
+#[test]
+fn decode_worker_rejects_out_of_vocab_first_token_and_eos_without_consuming_kv() {
+    let (pre_t, dec_t) = InProcessTransport::pair();
+    let mut pre = PrefillWorker::new(tiny_model(35), greedy(35), 4, pre_t);
+    let mut dec = DecodeWorker::new(tiny_model(35), greedy(35), 4, dec_t);
+    let prompt = [1u32, 2, 3, 4, 5];
+    let pr = pre.prefill_and_handoff(801, &prompt).unwrap();
+    let base_req = DecodeRequest {
+        handle: pr.handle.clone(),
+        first_token: pr.first_token,
+        max_new: 4,
+        eos: None,
+        context_tail: pr.context_tail.clone(),
+    };
+    match dec.decode(&DecodeRequest { first_token: 512, ..base_req.clone() }, |_| {}) {
+        Err(ServeError::Invalid(msg)) => assert!(msg.contains("first_token")),
+        other => panic!("expected Invalid first_token, got {other:?}"),
+    }
+    match dec.decode(&DecodeRequest { eos: Some(512), ..base_req.clone() }, |_| {}) {
+        Err(ServeError::Invalid(msg)) => assert!(msg.contains("eos")),
+        other => panic!("expected Invalid eos, got {other:?}"),
+    }
+    // The KV transfer was not consumed by the rejected requests.
+    let res = dec.decode(&base_req, |_| {}).unwrap();
+    let expected = Engine::new(tiny_model(35), greedy(35))
+        .generate(&prompt, 4, None, |_| {})
+        .unwrap();
+    assert_eq!(res.tokens, expected);
+}
+
+#[test]
 fn transport_roundtrip_and_errors() {
     let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let (mut a, mut b) = InProcessTransport::pair();

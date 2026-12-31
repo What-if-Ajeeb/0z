@@ -183,7 +183,12 @@ impl KvBlock {
                 self.filled, self.block_size
             )));
         }
-        let expected = self.kv_layers * self.block_size * self.kv_dim();
+        let expected = self
+            .kv_layers
+            .checked_mul(self.block_size)
+            .and_then(|v| v.checked_mul(self.n_kv_heads))
+            .and_then(|v| v.checked_mul(self.head_dim))
+            .ok_or_else(|| KvError::ShapeMismatch("KV block dimensions overflow".into()))?;
         if self.keys.len() != expected || self.values.len() != expected {
             return Err(KvError::ShapeMismatch(format!(
                 "expected {expected} floats per K/V, got {} / {}",
@@ -337,7 +342,10 @@ pub fn decode_kv_batch(bytes: &[u8]) -> Result<Vec<KvBlock>, KvError> {
         return Err(KvError::UnsupportedVersion(version));
     }
     let count = read_u32(bytes, 12) as usize;
-    let mut out = Vec::with_capacity(count);
+    // Each block record is at least the 52-byte header + 8-byte minimum
+    // payload; cap the pre-allocation by what the actual buffer could hold so
+    // an untrusted count cannot trigger a huge allocation before validation.
+    let mut out = Vec::with_capacity(count.min(bytes.len().saturating_sub(16) / 60));
     let mut at = 16usize;
     for i in 0..count {
         let (block, consumed) = KvBlock::from_bytes_prefix(&bytes[at..])?;
@@ -562,7 +570,9 @@ impl PagedKvCache {
             if b.filled == 0 {
                 return Err(KvError::Corrupt(format!("block {i} has zero filled slots")));
             }
-            total_tokens += b.filled;
+            total_tokens = total_tokens
+                .checked_add(b.filled)
+                .ok_or_else(|| KvError::Corrupt("filled token count overflow".into()))?;
         }
         if total_tokens > self.max_seq {
             return Err(KvError::CapacityExceeded { requested: total_tokens, max: self.max_seq });
@@ -620,9 +630,12 @@ impl KvStore for PagedKvCache {
         debug_assert_eq!(v.len(), kv_dim);
         let logical = pos / self.block_size;
         let slot = pos % self.block_size;
-        let page_id = self
-            .ensure_logical_block(logical)
-            .expect("paged KV cache capacity exceeded");
+        let Ok(page_id) = self.ensure_logical_block(logical) else {
+            // KvStore::store cannot return an error; model::forward_token
+            // already rejects pos >= max_seq before reaching here, so a
+            // failure means a direct caller exceeded cache capacity.
+            return;
+        };
         let per_layer = self.block_size * kv_dim;
         let base = block * per_layer + slot * kv_dim;
         let page = &mut self.pages[page_id];

@@ -28,6 +28,17 @@ fn greedy(seed: u64) -> SamplerConfig {
     SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 1.0, seed }
 }
 
+fn tiny_model_with_context(seed: u64, context_len: usize) -> Arc<Model> {
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let src = std::fs::read_to_string(p)
+        .unwrap()
+        .replace("context_len = 128", &format!("context_len = {context_len}"));
+    let cfg = ModelConfig::from_toml_str(&src).unwrap();
+    let mut rng = Rng::new(seed);
+    let weights = Weights::random(&cfg, &mut rng);
+    Arc::new(Model::new(cfg, weights))
+}
+
 fn http_json(
     addr: std::net::SocketAddr,
     method: &str,
@@ -173,6 +184,132 @@ fn http_router_dispatches_to_remote_prefill_and_decode_services() {
     assert_eq!(scheduler_stats.tokens_generated, 20);
 
     handle.shutdown();
+    pre_svc.shutdown();
+    dec_svc.shutdown();
+}
+
+#[test]
+fn remote_sampling_overrides_parity_and_router_limits() {
+    use zero_infer::SamplerOverrides;
+    let block_size = 4;
+    let model = tiny_model_with_context(89, 512);
+    let stochastic_base = SamplerConfig {
+        temperature: 0.9,
+        top_k: 10,
+        top_p: 0.95,
+        repetition_penalty: 1.0,
+        seed: 3,
+    };
+    let pre_svc =
+        spawn_prefill_service("127.0.0.1:0", Arc::clone(&model), stochastic_base.clone(), block_size)
+            .unwrap();
+    let dec_svc =
+        spawn_decode_service("127.0.0.1:0", Arc::clone(&model), stochastic_base, block_size)
+            .unwrap();
+    let router = DisaggRouter::with_replicas(vec![pre_svc.addr()], vec![dec_svc.addr()])
+        .unwrap()
+        .with_max_new_limit(32);
+    assert_eq!(router.max_new_limit(), 32);
+
+    // Overriding only temperature=0 + filters yields exact greedy parity even
+    // though the workers' base sampler is stochastic.
+    let greedy_prompt: Vec<u32> = vec![3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
+    let greedy_ov = SamplerOverrides {
+        temperature: Some(0.0),
+        top_k: Some(0),
+        top_p: Some(1.0),
+        repetition_penalty: None,
+        seed: None,
+    };
+    let got = router
+        .generate_with_sampler(greedy_prompt.clone(), 10, None, &greedy_ov)
+        .unwrap();
+    let expected = Engine::new((*model).clone(), greedy(3))
+        .generate(&greedy_prompt, 10, None, |_| {})
+        .unwrap();
+    assert_eq!(got.tokens, expected);
+
+    // Long prompt (>128 tokens) exercises context_tail trimming for the
+    // repetition penalty; stochastic RNG parity must hold across workers.
+    let long_prompt: Vec<u32> = (0..140).map(|i| ((i * 7 + 3) % 512) as u32).collect();
+    let ov = SamplerOverrides {
+        temperature: Some(0.8),
+        top_k: Some(5),
+        top_p: Some(0.9),
+        repetition_penalty: Some(1.4),
+        seed: Some(123),
+    };
+    let merged = SamplerConfig {
+        temperature: 0.8,
+        top_k: 5,
+        top_p: 0.9,
+        repetition_penalty: 1.4,
+        seed: 123,
+    };
+    let expected_long = Engine::new((*model).clone(), merged.clone())
+        .generate(&long_prompt, 12, None, |_| {})
+        .unwrap();
+    let first = router
+        .generate_with_sampler(long_prompt.clone(), 12, None, &ov)
+        .unwrap();
+    let second = router
+        .generate_with_sampler(long_prompt.clone(), 12, None, &ov)
+        .unwrap();
+    assert_eq!(first.tokens, expected_long);
+    assert_eq!(second.tokens, expected_long);
+
+    // Streaming with overrides matches blocking decode as well.
+    let mut streamed = Vec::new();
+    let got_stream = router
+        .generate_stream_with_sampler(long_prompt.clone(), 8, None, &ov, |t| {
+            streamed.push(t);
+            true
+        })
+        .unwrap();
+    let expected_stream = Engine::new((*model).clone(), merged)
+        .generate(&long_prompt, 8, None, |_| {})
+        .unwrap();
+    assert_eq!(streamed, expected_stream);
+    assert_eq!(got_stream.tokens, expected_stream);
+
+    // max_new == 0 short-circuits without hitting either worker.
+    let pre_before = pre_svc.requests();
+    let dec_before = dec_svc.requests();
+    let zero = router.generate(vec![1, 2, 3], 0, None).unwrap();
+    assert!(zero.tokens.is_empty());
+    assert_eq!(pre_svc.requests(), pre_before);
+    assert_eq!(dec_svc.requests(), dec_before);
+
+    // Router max_new limit and RPC u32 overflow are rejected before workers.
+    let err = router.generate(vec![1, 2, 3], 33, None).unwrap_err();
+    assert!(err.contains("exceeds limit"), "{err}");
+    let big_router = DisaggRouter::new(pre_svc.addr(), dec_svc.addr())
+        .with_max_new_limit(usize::MAX);
+    let err = big_router
+        .generate(vec![1, 2, 3], u32::MAX as usize + 1, None)
+        .unwrap_err();
+    assert!(err.contains("does not fit"), "{err}");
+    assert_eq!(pre_svc.requests(), pre_before);
+    assert_eq!(dec_svc.requests(), dec_before);
+
+    // HTTP layer maps remote max_tokens limit failures to 400.
+    let http = Server::start_remote(
+        "127.0.0.1:0",
+        tiny_cfg(),
+        Arc::new(BpeVocab::base()),
+        Arc::new(router),
+        block_size,
+        ServerConfig::default(),
+    )
+    .unwrap();
+    let (status, _) = http_json(
+        http.addr(),
+        "POST",
+        "/v1/completions",
+        Some(r#"{"prompt_ids":[1,2,3],"max_tokens":33,"eos":null}"#),
+    );
+    assert_eq!(status, 400);
+    http.shutdown();
     pre_svc.shutdown();
     dec_svc.shutdown();
 }

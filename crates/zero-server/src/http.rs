@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use zero_core::ModelConfig;
 use zero_econ::json::{parse_json, JsonValue};
-use zero_infer::SamplerConfig;
+use zero_infer::{SamplerConfig, SamplerOverrides};
 use zero_model::Model;
 use zero_tokenizer::{decode, encode, encode_prompt, BpeVocab, BOS_ID, EOS_ID, UNK_ID};
 
@@ -167,10 +167,13 @@ impl Backend {
         prompt: Vec<u32>,
         max_new: usize,
         eos: Option<u32>,
+        sampler: SamplerOverrides,
     ) -> Result<Generation, String> {
         match self {
-            Backend::Local(scheduler) => scheduler.generate(prompt, max_new, eos),
-            Backend::Remote(router) => router.generate(prompt, max_new, eos),
+            Backend::Local(scheduler) => {
+                scheduler.generate_with_sampler(prompt, max_new, eos, sampler)
+            }
+            Backend::Remote(router) => router.generate_with_sampler(prompt, max_new, eos, &sampler),
         }
     }
 
@@ -179,9 +182,12 @@ impl Backend {
         prompt: Vec<u32>,
         max_new: usize,
         eos: Option<u32>,
+        sampler: SamplerOverrides,
     ) -> Result<mpsc::Receiver<StreamEvent>, String> {
         match self {
-            Backend::Local(scheduler) => scheduler.submit(prompt, max_new, eos),
+            Backend::Local(scheduler) => {
+                scheduler.submit_with_sampler(prompt, max_new, eos, sampler)
+            }
             Backend::Remote(router) => {
                 let (tx, rx) = mpsc::channel();
                 let router = Arc::clone(router);
@@ -189,9 +195,13 @@ impl Backend {
                     .name("0z-remote-stream".into())
                     .spawn(move || {
                         let tx_tokens = tx.clone();
-                        match router.generate_stream(prompt, max_new, eos, |tok| {
-                            tx_tokens.send(StreamEvent::Token(tok)).is_ok()
-                        }) {
+                        match router.generate_stream_with_sampler(
+                            prompt,
+                            max_new,
+                            eos,
+                            &sampler,
+                            |tok| tx_tokens.send(StreamEvent::Token(tok)).is_ok(),
+                        ) {
                             Ok(gen) => {
                                 let _ = tx.send(StreamEvent::Done(gen));
                             }
@@ -265,6 +275,12 @@ impl Server {
                     vocab.len(),
                     model.cfg.vocab_size
                 ),
+            ));
+        }
+        if let Err(msg) = sampler.validate() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid sampler config: {msg}"),
             ));
         }
         let cfg = model.cfg.clone();
@@ -550,6 +566,84 @@ fn parse_body(req: &HttpRequest) -> Result<JsonValue, HttpResponse> {
     parse_json(text).map_err(|e| HttpResponse::error(400, &format!("invalid JSON: {e}")))
 }
 
+fn parse_sampler_overrides(v: &JsonValue) -> Result<SamplerOverrides, String> {
+    let mut out = SamplerOverrides::default();
+    let finite_f32 = |x: &JsonValue, name: &str| -> Result<f32, String> {
+        let f = x
+            .as_f64()
+            .ok_or_else(|| format!("`{name}` must be a number"))?;
+        let f32v = f as f32;
+        if !f.is_finite() || !f32v.is_finite() {
+            return Err(format!("`{name}` must be finite"));
+        }
+        Ok(f32v)
+    };
+    if let Some(x) = v.get("temperature") {
+        if !matches!(x, JsonValue::Null) {
+            let t = finite_f32(x, "temperature")?;
+            if t < 0.0 {
+                return Err("`temperature` must be >= 0".into());
+            }
+            out.temperature = Some(t);
+        }
+    }
+    if let Some(x) = v.get("top_k") {
+        if !matches!(x, JsonValue::Null) {
+            let n = x
+                .as_u64()
+                .ok_or_else(|| "`top_k` must be a non-negative integer".to_string())?;
+            let k = usize::try_from(n).map_err(|_| "`top_k` out of range".to_string())?;
+            out.top_k = Some(k);
+        }
+    }
+    if let Some(x) = v.get("top_p") {
+        if !matches!(x, JsonValue::Null) {
+            let p = finite_f32(x, "top_p")?;
+            if p <= 0.0 || p > 1.0 {
+                return Err("`top_p` must be in (0, 1]".into());
+            }
+            out.top_p = Some(p);
+        }
+    }
+    if let Some(x) = v.get("repetition_penalty") {
+        if !matches!(x, JsonValue::Null) {
+            let p = finite_f32(x, "repetition_penalty")?;
+            if p <= 0.0 {
+                return Err("`repetition_penalty` must be > 0".into());
+            }
+            out.repetition_penalty = Some(p);
+        }
+    }
+    if let Some(x) = v.get("seed") {
+        if !matches!(x, JsonValue::Null) {
+            let s = x
+                .as_u64()
+                .ok_or_else(|| "`seed` must be a non-negative integer".to_string())?;
+            out.seed = Some(s);
+        }
+    }
+    Ok(out)
+}
+
+fn finish_reason(tokens: &[u32], eos: Option<u32>, _max_tokens: usize) -> &'static str {
+    if eos.is_some() && tokens.last().copied() == eos {
+        "stop"
+    } else {
+        // Includes both max_tokens exhaustion and context-window truncation.
+        "length"
+    }
+}
+
+/// Map backend validation failures (max_tokens limits etc.) to 400 instead of
+/// treating them as internal server errors.
+fn backend_error(e: String) -> HttpResponse {
+    if e.contains("exceeds limit") || e.contains("does not fit in RPC") {
+        HttpResponse::error(400, &e)
+    } else {
+        HttpResponse::error(500, &e)
+    }
+}
+
 fn parse_id_array(v: &JsonValue, key: &str) -> Result<Vec<u32>, String> {
     let arr = v
         .get(key)
@@ -589,7 +683,8 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    let prompt: Vec<u32> = if chat {
+    let cfg = &state.cfg;
+    let mut prompt: Vec<u32> = if chat {
         let Some(msgs) = v.get("messages").and_then(|m| m.as_array()) else {
             return HttpResponse::error(400, "missing array field `messages`");
         };
@@ -622,19 +717,40 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
     } else {
         return HttpResponse::error(400, "provide string `prompt` or array `prompt_ids`");
     };
+    if prompt.is_empty() {
+        // Explicit empty prompt_ids behaves like empty text: start from BOS.
+        prompt.push(if cfg.vocab_size > BOS_ID { BOS_ID } else { 0 });
+    }
     let max_tokens = match v.get("max_tokens") {
         Some(JsonValue::Null) | None => 16,
         Some(x) => match x.as_u64() {
-            Some(n) => n as usize,
+            Some(n) => match usize::try_from(n) {
+                Ok(v) => v,
+                Err(_) => return HttpResponse::error(400, "`max_tokens` out of range"),
+            },
             None => return HttpResponse::error(400, "`max_tokens` must be a non-negative integer"),
         },
     };
     let eos = match v.get("eos") {
-        None | Some(JsonValue::Null) => (state.vocab.len() > EOS_ID).then_some(EOS_ID),
+        None | Some(JsonValue::Null) => {
+            (state.vocab.len() > EOS_ID && cfg.vocab_size > EOS_ID).then_some(EOS_ID)
+        }
         Some(x) => match x.as_u64() {
-            Some(n) if n <= u32::MAX as u64 => Some(n as u32),
+            Some(n) if n <= u32::MAX as u64 => {
+                if n >= cfg.vocab_size as u64 {
+                    return HttpResponse::error(
+                        400,
+                        &format!("`eos` token {n} >= vocab_size {}", cfg.vocab_size),
+                    );
+                }
+                Some(n as u32)
+            }
             _ => return HttpResponse::error(400, "`eos` must be a token id"),
         },
+    };
+    let sampler = match parse_sampler_overrides(&v) {
+        Ok(s) => s,
+        Err(e) => return HttpResponse::error(400, &e),
     };
     let stream = match v.get("stream") {
         None | Some(JsonValue::Null) => false,
@@ -643,15 +759,14 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             None => return HttpResponse::error(400, "`stream` must be a boolean"),
         },
     };
-    let cfg = &state.cfg;
     let prompt_tokens = prompt.len();
     if let Some(&bad) = prompt.iter().find(|&&t| t >= cfg.vocab_size) {
         return HttpResponse::error(400, &format!("prompt token {bad} >= vocab_size {}", cfg.vocab_size));
     }
     if stream {
-        let rx = match state.backend.stream(prompt, max_tokens, eos) {
+        let rx = match state.backend.stream(prompt, max_tokens, eos, sampler) {
             Ok(rx) => rx,
-            Err(e) => return HttpResponse::error(500, &e),
+            Err(e) => return backend_error(e),
         };
         return HttpResponse::sse(SseStream {
             chat,
@@ -661,18 +776,12 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             rx,
         });
     }
-    let gen = match state.backend.generate(prompt, max_tokens, eos) {
+    let gen = match state.backend.generate(prompt, max_tokens, eos, sampler) {
         Ok(g) => g,
-        Err(e) => return HttpResponse::error(500, &e),
+        Err(e) => return backend_error(e),
     };
     let text = decode(&gen.tokens, &state.vocab);
-    let finish = if gen.tokens.len() >= max_tokens {
-        "length"
-    } else if gen.tokens.last().copied() == eos {
-        "stop"
-    } else {
-        "length"
-    };
+    let finish = finish_reason(&gen.tokens, eos, max_tokens);
     let ids = JsonValue::Array(gen.tokens.iter().map(|&t| JsonValue::Number(t as f64)).collect());
     let total = (prompt_tokens + gen.tokens.len()) as f64;
     let usage = JsonValue::Object(vec![
@@ -921,7 +1030,14 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
             Ok(StreamEvent::Token(tok)) => {
                 count += 1;
                 let text = decoder.push(tok, vocab);
-                if !text.is_empty() {
+                if chat {
+                    if !text.is_empty() {
+                        let chunk = make_chunk(&text, Some(tok), None);
+                        sse_chunk(w, &json_compact(&chunk))?;
+                    }
+                } else {
+                    // Non-chat streaming must account for every sampled token
+                    // id (including specials / held UTF-8 bytes with empty text).
                     let chunk = make_chunk(&text, Some(tok), None);
                     sse_chunk(w, &json_compact(&chunk))?;
                 }
@@ -953,14 +1069,8 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
             let chunk = make_chunk(&tail, None, None);
             sse_chunk(w, &json_compact(&chunk))?;
         }
-        let finish_reason = if gen.tokens.len() >= max_tokens {
-            "length"
-        } else if gen.tokens.last().copied() == eos {
-            "stop"
-        } else {
-            "length"
-        };
-        let mut final_chunk = make_chunk("", None, Some(finish_reason));
+        let reason = finish_reason(&gen.tokens, eos, max_tokens);
+        let mut final_chunk = make_chunk("", None, Some(reason));
         if let JsonValue::Object(fields) = &mut final_chunk {
             fields.push((
                 "usage".into(),

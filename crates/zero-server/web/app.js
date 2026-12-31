@@ -532,6 +532,9 @@
     session.updatedAt = Date.now();
 
     const maxTokens = clampInt($("#chatMaxTokens").value, 1, 256, 24);
+    let temperature = parseFloat($("#chatTemperature").value);
+    if (!Number.isFinite(temperature)) temperature = 0.8;
+    temperature = Math.min(2, Math.max(0, temperature));
     const history = session.messages.map((m) => ({ role: m.role, content: m.content }));
     const prepared = await trimHistory(history, maxTokens);
     const hint = $("#composerHint");
@@ -570,6 +573,7 @@
           {
             messages: prepared.messages,
             max_tokens: maxTokens,
+            temperature: temperature,
             eos: null,
             stream: true,
           },

@@ -84,6 +84,7 @@ fn run() -> Result<(), String> {
         return Err("specify --random or --model".into());
     };
     let sampler = SamplerConfig { temperature, top_k, top_p, repetition_penalty, seed };
+    sampler.validate()?;
     let handle = spawn_decode_service(&addr, Arc::new(model), sampler, block_size)
         .map_err(|e| format!("failed to bind {addr}: {e}"))?;
     println!("0z-decode listening on {} (block_size={block_size})", handle.addr());

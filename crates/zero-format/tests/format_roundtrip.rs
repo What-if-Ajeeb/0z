@@ -48,6 +48,33 @@ fn truncated_file_rejected() {
 }
 
 #[test]
+fn malformed_tensor_count_rejected_without_huge_allocation() {
+    let mut bytes = sample_model();
+    // tensor_count sits at byte offset 16 in the fixed header.
+    bytes[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(ModelFile::parse(&bytes), Err(FormatError::InvalidHeader(_))));
+}
+
+#[test]
+fn open_keeps_data_offset_without_duplicating_data() {
+    let bytes = sample_model();
+    let path = std::env::temp_dir().join(format!("0z-format-test-{}.0z", std::process::id()));
+    std::fs::write(&path, &bytes).unwrap();
+    let f = ModelFile::open(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let parsed = ModelFile::parse(&bytes).unwrap();
+    assert_eq!(f.data_len(), parsed.data_len());
+    assert_eq!(
+        f.tensor_bytes("embed.weight").unwrap(),
+        parsed.tensor_bytes("embed.weight").unwrap()
+    );
+    assert_eq!(
+        f.tensor_bytes("block.0.norm").unwrap(),
+        parsed.tensor_bytes("block.0.norm").unwrap()
+    );
+}
+
+#[test]
 fn shard_u16_roundtrip() {
     let mut w = DataShardWriter::new(48000);
     assert_eq!(w.dtype(), ShardDtype::U16);

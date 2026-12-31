@@ -56,6 +56,21 @@ impl<C: KvStore> Engine<C> {
         self.cache.reset();
     }
 
+    /// Replace the sampler and reset the RNG to its configured seed. Used by
+    /// workers serving per-request sampling overrides so seeded output matches
+    /// a fresh per-request engine.
+    pub fn set_sampler(&mut self, sampler: SamplerConfig) {
+        self.rng = Rng::new(sampler.seed);
+        self.sampler = sampler;
+    }
+
+    /// Consume one RNG step so a decode worker can resume the RNG stream after
+    /// the prefill worker sampled the first token (stochastic sampling always
+    /// consumes exactly one RNG step; greedy consumes none).
+    pub fn advance_rng_one(&mut self) {
+        let _ = self.rng.next_u64();
+    }
+
     /// Run all prompt tokens and return logits for the last prompt token.
     pub fn prefill(&mut self, prompt: &[u32]) -> Result<Vec<f32>, ModelError> {
         let mut logits = Vec::new();
@@ -93,12 +108,27 @@ impl<C: KvStore> Engine<C> {
         mut on_token: F,
     ) -> Result<Vec<u32>, ModelError> {
         self.reset();
-        let prompt = if prompt.is_empty() { &[0u32][..] } else { prompt };
+        if max_new == 0 {
+            return Ok(Vec::new());
+        }
+        // Empty prompts are treated as BOS (matching `encode_prompt("")`)
+        // rather than NUL byte token 0.
+        let fallback_bos;
+        let prompt = if prompt.is_empty() {
+            fallback_bos = [if self.model.cfg.vocab_size > 256 { 256u32 } else { 0u32 }];
+            &fallback_bos[..]
+        } else {
+            prompt
+        };
         let mut logits = self.prefill(prompt)?;
         let mut recent: Vec<u32> = prompt.to_vec();
+        if recent.len() > 128 {
+            let drop = recent.len() - 128;
+            recent.drain(0..drop);
+        }
         let mut out = Vec::with_capacity(max_new);
 
-        for _ in 0..max_new {
+        for i in 0..max_new {
             if self.cache.cached_len() >= self.cache.max_seq() {
                 break;
             }
@@ -111,6 +141,12 @@ impl<C: KvStore> Engine<C> {
             }
             on_token(tok);
             if Some(tok) == eos {
+                break;
+            }
+            if i + 1 == max_new {
+                break;
+            }
+            if self.cache.cached_len() >= self.cache.max_seq() {
                 break;
             }
             logits = self.step(tok)?;

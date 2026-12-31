@@ -38,15 +38,22 @@ impl PrefixCache {
 
     /// Longest cached full-block prefix of `prompt`. Returns
     /// `(prefix_token_len, blocks)` with `prefix_token_len % block_size == 0`.
-    pub fn lookup(&self, prompt: &[u32], block_size: usize) -> Option<(usize, Vec<KvBlock>)> {
+    pub fn lookup(&mut self, prompt: &[u32], block_size: usize) -> Option<(usize, Vec<KvBlock>)> {
         if block_size == 0 || self.entries.is_empty() {
             return None;
         }
         let max_blocks = prompt.len() / block_size;
         for nblocks in (1..=max_blocks).rev() {
             let plen = nblocks * block_size;
-            if let Some(blocks) = self.entries.get(&prompt[..plen]) {
-                return Some((plen, blocks.clone()));
+            let key = &prompt[..plen];
+            if let Some(blocks) = self.entries.get(key).cloned() {
+                // Refresh recency so eviction is actually LRU rather than FIFO.
+                if let Some(pos) = self.order.iter().position(|k| k.as_slice() == key) {
+                    if let Some(touched) = self.order.remove(pos) {
+                        self.order.push_back(touched);
+                    }
+                }
+                return Some((plen, blocks));
             }
         }
         None
@@ -136,5 +143,17 @@ mod tests {
         assert!(c.lookup(&[1, 2, 3, 4], 4).is_none());
         assert_eq!(c.total_tokens(), 8);
         assert!(!c.insert(&[1, 2, 3, 4, 5, 6, 7, 8, 9], block(4.0))); // > max_tokens
+    }
+
+    #[test]
+    fn lookup_refreshes_lru_recency() {
+        let mut c = PrefixCache::new(2, 100);
+        assert!(c.insert(&[1, 2, 3, 4], block(1.0)));
+        assert!(c.insert(&[5, 6, 7, 8], block(2.0)));
+        // Touch the first entry; inserting a third must evict the second.
+        assert!(c.lookup(&[1, 2, 3, 4, 9], 4).is_some());
+        assert!(c.insert(&[9, 10, 11, 12], block(3.0)));
+        assert!(c.lookup(&[1, 2, 3, 4], 4).is_some());
+        assert!(c.lookup(&[5, 6, 7, 8], 4).is_none());
     }
 }

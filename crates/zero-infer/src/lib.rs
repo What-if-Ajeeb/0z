@@ -4,4 +4,4 @@ pub mod engine;
 pub mod sampler;
 
 pub use engine::Engine;
-pub use sampler::{sample, SamplerConfig};
+pub use sampler::{sample, SamplerConfig, SamplerOverrides};

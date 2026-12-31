@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use zero_infer::Engine;
+use zero_infer::{Engine, SamplerConfig};
 use zero_model::{KvBlock, KvError, KvStore, Model, ModelError, PagedKvCache};
 
 use crate::protocol::{validate_transfer, KvHandle, TransportError};
@@ -88,12 +88,31 @@ impl<T: KvTransport> PrefillWorker<T> {
         request_id: u64,
         prompt: &[u32],
     ) -> Result<PrefillResult, ServeError> {
+        let sampler = self.engine.sampler.clone();
+        self.prefill_and_handoff_with_sampler(request_id, prompt, &sampler)
+    }
+
+    /// Prefill using a per-request sampler configuration (and matching RNG
+    /// seed). The worker's persistent engine RNG is reset for the request so
+    /// seeded output matches a fresh single-request engine.
+    pub fn prefill_and_handoff_with_sampler(
+        &mut self,
+        request_id: u64,
+        prompt: &[u32],
+        sampler: &SamplerConfig,
+    ) -> Result<PrefillResult, ServeError> {
         if prompt.is_empty() {
             return Err(ServeError::Invalid("prompt must be non-empty".into()));
         }
+        sampler.validate().map_err(ServeError::Invalid)?;
+        self.engine.set_sampler(sampler.clone());
         self.engine.reset();
         let logits = self.engine.prefill(prompt)?;
-        let first_token = self.engine.sample_next(&logits, prompt);
+        let tail_start = prompt.len().saturating_sub(128);
+        let context_tail = prompt[tail_start..].to_vec();
+        // Repetition penalty uses the same last-128 prompt tail as the local
+        // scheduler / single engine (not the full untrimmed prompt).
+        let first_token = self.engine.sample_next(&logits, &context_tail);
         let blocks: Vec<KvBlock> = self.engine.cache.export_blocks(prompt.len())?;
         let handle = KvHandle::for_model(
             &self.engine.model.cfg,
@@ -103,8 +122,6 @@ impl<T: KvTransport> PrefillWorker<T> {
         );
         validate_transfer(&handle, &blocks)?;
         self.transport.send_blocks(&handle, blocks)?;
-        let tail_start = prompt.len().saturating_sub(128);
-        let context_tail = prompt[tail_start..].to_vec();
         Ok(PrefillResult { handle, first_token, context_tail })
     }
 }
@@ -153,9 +170,22 @@ impl<T: KvTransport> DecodeWorker<T> {
     pub fn decode<F: FnMut(u32)>(
         &mut self,
         req: &DecodeRequest,
+        on_token: F,
+    ) -> Result<DecodeResult, ServeError> {
+        let sampler = self.engine.sampler.clone();
+        self.decode_with_sampler(req, &sampler, on_token)
+    }
+
+    /// Decode using a per-request sampler configuration. The RNG is seeded
+    /// from the sampler and advanced by the first-token draw made by the
+    /// prefill worker, preserving seeded parity with a single engine.
+    pub fn decode_with_sampler<F: FnMut(u32)>(
+        &mut self,
+        req: &DecodeRequest,
+        sampler: &SamplerConfig,
         mut on_token: F,
     ) -> Result<DecodeResult, ServeError> {
-        self.decode_controlled(req, |tok| {
+        self.decode_controlled_with_sampler(req, sampler, |tok| {
             on_token(tok);
             true
         })
@@ -167,12 +197,44 @@ impl<T: KvTransport> DecodeWorker<T> {
     pub fn decode_controlled<F: FnMut(u32) -> bool>(
         &mut self,
         req: &DecodeRequest,
+        on_token: F,
+    ) -> Result<DecodeResult, ServeError> {
+        let sampler = self.engine.sampler.clone();
+        self.decode_controlled_with_sampler(req, &sampler, on_token)
+    }
+
+    pub fn decode_controlled_with_sampler<F: FnMut(u32) -> bool>(
+        &mut self,
+        req: &DecodeRequest,
+        sampler: &SamplerConfig,
         mut on_token: F,
     ) -> Result<DecodeResult, ServeError> {
+        sampler.validate().map_err(ServeError::Invalid)?;
+        let vocab_size = self.engine.model.cfg.vocab_size;
+        if req.first_token >= vocab_size {
+            return Err(ServeError::Invalid(format!(
+                "first_token {} >= vocab_size {}",
+                req.first_token, vocab_size
+            )));
+        }
+        if let Some(eos) = req.eos {
+            if eos >= vocab_size {
+                return Err(ServeError::Invalid(format!(
+                    "eos token {} >= vocab_size {}",
+                    eos, vocab_size
+                )));
+            }
+        }
         let blocks = self.transport.recv_blocks(&req.handle)?;
         validate_transfer(&req.handle, &blocks)?;
         self.engine.reset();
         self.engine.cache.import_blocks(&blocks)?;
+        self.engine.set_sampler(sampler.clone());
+        // The prefill worker already drew the first token; stochastic sampling
+        // consumes exactly one RNG step (greedy consumes none).
+        if sampler.temperature > 0.0 {
+            self.engine.advance_rng_one();
+        }
 
         let mut tokens = Vec::new();
         // Match Engine::generate: an empty context limit or max_new == 0

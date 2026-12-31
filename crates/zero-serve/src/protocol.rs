@@ -26,10 +26,10 @@ impl KvHandle {
         n_kv_heads: usize,
         head_dim: usize,
     ) -> Self {
-        let num_blocks = if token_count == 0 {
+        let num_blocks = if token_count == 0 || block_size == 0 {
             0
         } else {
-            (token_count + block_size - 1) / block_size
+            token_count / block_size + usize::from(token_count % block_size != 0)
         };
         KvHandle {
             request_id,
@@ -97,6 +97,18 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
         return Err(TransportError::HandleMismatch(
             "token_count is 0 but blocks are non-empty".into(),
         ));
+    }
+    let expected_blocks = if handle.token_count == 0 {
+        0
+    } else {
+        handle.token_count / handle.block_size
+            + usize::from(handle.token_count % handle.block_size != 0)
+    };
+    if handle.num_blocks != expected_blocks {
+        return Err(TransportError::HandleMismatch(format!(
+            "num_blocks {} != expected {expected_blocks} for {} tokens / {} block_size",
+            handle.num_blocks, handle.token_count, handle.block_size
+        )));
     }
     if blocks.len() != handle.num_blocks {
         return Err(TransportError::HandleMismatch(format!(

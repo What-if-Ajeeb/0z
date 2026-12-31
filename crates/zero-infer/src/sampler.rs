@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use zero_core::Rng;
 use zero_cpu::softmax;
 
 /// Sampling parameters. Defaults: greedy-ish chat sampling (temperature 0.8, top-k 40, top-p 0.9).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SamplerConfig {
     pub temperature: f32,
     /// 0 disables top-k filtering.
@@ -20,17 +22,69 @@ impl Default for SamplerConfig {
     }
 }
 
+impl SamplerConfig {
+    /// Validate sampling parameters. Returns a human-readable error message.
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.temperature.is_finite() || self.temperature < 0.0 {
+            return Err("`temperature` must be a finite number >= 0".into());
+        }
+        if !self.top_p.is_finite() || self.top_p <= 0.0 || self.top_p > 1.0 {
+            return Err("`top_p` must be a finite number in (0, 1]".into());
+        }
+        if !self.repetition_penalty.is_finite() || self.repetition_penalty <= 0.0 {
+            return Err("`repetition_penalty` must be a finite number > 0".into());
+        }
+        Ok(())
+    }
+}
+
+/// Per-request sampling overrides. Missing fields inherit the worker/server
+/// base sampler; this is what the HTTP API forwards to local/remote workers.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SamplerOverrides {
+    pub temperature: Option<f32>,
+    pub top_k: Option<usize>,
+    pub top_p: Option<f32>,
+    pub repetition_penalty: Option<f32>,
+    pub seed: Option<u64>,
+}
+
+impl SamplerOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.temperature.is_none()
+            && self.top_k.is_none()
+            && self.top_p.is_none()
+            && self.repetition_penalty.is_none()
+            && self.seed.is_none()
+    }
+
+    pub fn apply(&self, base: &SamplerConfig) -> SamplerConfig {
+        SamplerConfig {
+            temperature: self.temperature.unwrap_or(base.temperature),
+            top_k: self.top_k.unwrap_or(base.top_k),
+            top_p: self.top_p.unwrap_or(base.top_p),
+            repetition_penalty: self.repetition_penalty.unwrap_or(base.repetition_penalty),
+            seed: self.seed.unwrap_or(base.seed),
+        }
+    }
+}
+
 /// Sample one token id from `logits`.
 ///
 /// `recent` contains recently seen token ids (prompt + generated) for the
-/// repetition penalty.
+/// repetition penalty. Each unique token id is penalized once per call even if
+/// it appears multiple times in `recent`.
 pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng) -> u32 {
     assert!(!logits.is_empty());
     let mut scores = logits.to_vec();
 
     // Repetition penalty (Keskar et al.): divide positive logits, multiply negative ones.
     if cfg.repetition_penalty != 1.0 {
+        let mut seen = HashSet::with_capacity(recent.len().min(logits.len()));
         for &t in recent {
+            if !seen.insert(t) {
+                continue;
+            }
             if let Some(v) = scores.get_mut(t as usize) {
                 if *v > 0.0 {
                     *v /= cfg.repetition_penalty;
@@ -79,7 +133,11 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
     }
 
     // Top-p (nucleus): smallest set with cumulative probability >= top_p.
+    // Compare against the mass remaining after top-k filtering so top-k and
+    // top-p compose as expected.
     if cfg.top_p < 1.0 {
+        let remaining: f32 = scores.iter().sum();
+        let threshold = if remaining > 0.0 { cfg.top_p * remaining } else { cfg.top_p };
         let mut idx: Vec<usize> = (0..scores.len()).collect();
         idx.sort_by(|&a, &b| {
             scores[b]
@@ -90,9 +148,12 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
         let mut cum = 0.0f32;
         let mut keep = vec![false; scores.len()];
         for &i in &idx {
+            if scores[i] <= 0.0 {
+                continue;
+            }
             keep[i] = true;
             cum += scores[i];
-            if cum >= cfg.top_p {
+            if cum >= threshold {
                 break;
             }
         }

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use zero_core::{ModelConfig, Rng};
 use zero_infer::{sample, Engine, SamplerConfig};
-use zero_model::{Model, Weights};
+use zero_model::{KvStore, Model, Weights};
 
 fn tiny_engine(sampler: SamplerConfig) -> Engine {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
@@ -76,4 +76,65 @@ fn streaming_callback_matches_output() {
     let mut streamed = Vec::new();
     let out = e.generate(&[2, 3], 6, None, |t| streamed.push(t)).unwrap();
     assert_eq!(streamed, out);
+}
+
+#[test]
+fn sampler_repetition_penalty_dedups_duplicate_recent_tokens() {
+    let logits = [0.0, 8.0, 2.0];
+    let mut rng = Rng::new(1);
+    let cfg = SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 2.0, seed: 42 };
+    // Penalizing token 1 once gives 4.0 > 2.0 -> token 1; penalizing once per
+    // duplicate occurrence would give 0.5 < 2.0 -> token 2.
+    assert_eq!(sample(&logits, &[1, 1, 1, 1], &cfg, &mut rng), 1);
+}
+
+#[test]
+fn generate_max_new_zero_returns_empty_without_prefill() {
+    let mut e = tiny_engine(greedy());
+    let out = e.generate(&[4, 5], 0, None, |_| {}).unwrap();
+    assert!(out.is_empty());
+    assert_eq!(e.cache.cached_len(), 0);
+}
+
+#[test]
+fn empty_prompt_generates_from_bos_not_nul() {
+    let mut a = tiny_engine(greedy());
+    let mut b = tiny_engine(greedy());
+    let from_empty = a.generate(&[], 6, None, |_| {}).unwrap();
+    let from_bos = b.generate(&[256], 6, None, |_| {}).unwrap();
+    assert_eq!(from_empty, from_bos);
+}
+
+#[test]
+fn sampler_config_validation_rejects_bad_values() {
+    assert!(greedy().validate().is_ok());
+    let base = greedy();
+    assert!(SamplerConfig { temperature: -0.1, ..base.clone() }.validate().is_err());
+    assert!(SamplerConfig { temperature: f32::NAN, ..base.clone() }.validate().is_err());
+    assert!(SamplerConfig { top_p: 0.0, ..base.clone() }.validate().is_err());
+    assert!(SamplerConfig { top_p: 1.5, ..base.clone() }.validate().is_err());
+    assert!(SamplerConfig { repetition_penalty: 0.0, ..base.clone() }.validate().is_err());
+    assert!(SamplerConfig { repetition_penalty: f32::INFINITY, ..base }.validate().is_err());
+}
+
+#[test]
+fn sampler_overrides_merge_with_base_config() {
+    use zero_infer::SamplerOverrides;
+    let base = SamplerConfig {
+        temperature: 0.7,
+        top_k: 40,
+        top_p: 0.9,
+        repetition_penalty: 1.1,
+        seed: 7,
+    };
+    let ov = SamplerOverrides { temperature: Some(0.0), top_k: None, top_p: Some(1.0), repetition_penalty: None, seed: Some(99) };
+    let merged = ov.apply(&base);
+    assert_eq!(merged.temperature, 0.0);
+    assert_eq!(merged.top_k, 40);
+    assert_eq!(merged.top_p, 1.0);
+    assert_eq!(merged.repetition_penalty, 1.1);
+    assert_eq!(merged.seed, 99);
+    assert!(ov == ov);
+    assert!(!ov.is_empty());
+    assert!(SamplerOverrides::default().is_empty());
 }

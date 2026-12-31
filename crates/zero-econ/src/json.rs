@@ -29,7 +29,19 @@ impl JsonValue {
     }
 
     pub fn as_u64(&self) -> Option<u64> {
-        self.as_f64().map(|v| v as u64)
+        // Only accept finite non-negative integral numbers that fit in u64;
+        // infallible float casts would silently truncate 1.5 -> 1 / -1 -> 0.
+        match self {
+            JsonValue::Number(v)
+                if v.is_finite()
+                    && *v >= 0.0
+                    && v.fract() == 0.0
+                    && *v < 18_446_744_073_709_551_616.0 =>
+            {
+                Some(*v as u64)
+            }
+            _ => None,
+        }
     }
 
     pub fn as_str(&self) -> Option<&str> {
@@ -361,5 +373,15 @@ mod tests {
         assert_eq!(parsed.get("flag").unwrap().as_bool(), Some(true));
         assert_eq!(parsed.get("arr").unwrap().as_array().unwrap().len(), 2);
         assert_eq!(parse_json(&"hello").unwrap_err().0.len() > 0, true);
+    }
+
+    #[test]
+    fn as_u64_rejects_fractional_negative_and_non_finite() {
+        assert_eq!(parse_json("12").unwrap().as_u64(), Some(12));
+        assert_eq!(parse_json("1.5").unwrap().as_u64(), None);
+        assert_eq!(parse_json("-1").unwrap().as_u64(), None);
+        assert_eq!(parse_json("1e100").unwrap().as_u64(), None);
+        assert_eq!(JsonValue::Number(f64::NAN).as_u64(), None);
+        assert_eq!(JsonValue::Number(-0.5).as_u64(), None);
     }
 }

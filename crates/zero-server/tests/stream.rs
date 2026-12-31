@@ -188,9 +188,64 @@ fn http_sse_completions_and_chat() {
             c.get("text")?.as_str().map(|s| s.to_string())
         })
         .collect();
+    let streamed_ids: Vec<u32> = events
+        .iter()
+        .flat_map(|e| {
+            e.get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|c| c[0].get("token_ids"))
+                .and_then(|ids| ids.as_array())
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|x| x.as_u64().map(|v| v as u32))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
     let mut engine = Engine::new(tiny_model(95), greedy(95));
     let expected = engine.generate(&prompt, 10, None, |_| {}).unwrap();
     assert_eq!(text, decode(&expected, &vocab));
+    // Every sampled token must be accounted for in token_ids even when its
+    // byte piece produces empty text (special / split UTF-8 tokens).
+    assert_eq!(streamed_ids, expected);
+
+    // EOS reached on the last allowed token reports finish_reason "stop".
+    let eos = expected[9];
+    let mut engine = Engine::new(tiny_model(95), greedy(95));
+    let expected_eos = engine.generate(&prompt, 10, Some(eos), |_| {}).unwrap();
+    let req_eos = JsonValue::Object(vec![
+        (
+            "prompt_ids".into(),
+            JsonValue::Array(prompt.iter().map(|&i| JsonValue::Number(i as f64)).collect()),
+        ),
+        ("max_tokens".into(), JsonValue::Number(10.0)),
+        ("eos".into(), JsonValue::Number(eos as f64)),
+        ("stream".into(), JsonValue::Bool(true)),
+    ])
+    .to_json_string();
+    let raw = raw_http(addr, "/v1/completions", &req_eos);
+    let (_, body) = decode_chunked(&raw);
+    let events = sse_events(&body);
+    let last = events.last().unwrap();
+    let choice = &last.get("choices").unwrap().as_array().unwrap()[0];
+    assert_eq!(choice.get("finish_reason").unwrap().as_str(), Some("stop"));
+    let ids: Vec<u32> = events
+        .iter()
+        .flat_map(|e| {
+            e.get("choices")
+                .and_then(|c| c.as_array())
+                .and_then(|c| c[0].get("token_ids"))
+                .and_then(|ids| ids.as_array())
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|x| x.as_u64().map(|v| v as u32))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(ids, expected_eos);
 
     // Non-stream still works and matches.
     let req_non = req.replace("\"stream\": true", "\"stream\": false");

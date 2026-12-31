@@ -131,6 +131,20 @@ fn kv_block_serialization_roundtrip_and_validation() {
 }
 
 #[test]
+fn decode_kv_batch_rejects_huge_count_without_panicking() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&zero_model::paged::KV_BATCH_MAGIC);
+    bytes.extend_from_slice(&1u32.to_le_bytes()); // version
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes()); // bogus block count
+    assert!(decode_kv_batch(&bytes).is_err());
+    // Bad magic and truncated header are also errors.
+    assert!(decode_kv_batch(b"short").is_err());
+    let mut bad_magic = bytes.clone();
+    bad_magic[0] = b'X';
+    assert_eq!(decode_kv_batch(&bad_magic), Err(KvError::BadMagic));
+}
+
+#[test]
 fn paged_cache_reset_import_errors_and_capacity() {
     let cfg = load_tiny();
     let mut cache = PagedKvCache::with_capacity(&cfg, 8, 4);
