@@ -144,3 +144,84 @@ fn matmul_selects_supported_runtime_kernel() {
         assert_eq!(select_kernel(), Kernel::Avx2);
     }
 }
+
+#[test]
+fn neon_fast_paths_match_scalar_reference_exactly() {
+    let mut seed = 0x0bad_f00d_cafe_babeu64;
+    let len = 37;
+
+    // add_scaled (exercises NEON unrolled + scalar tail)
+    let mut dst: Vec<f32> = (0..len).map(|_| pseudo_random(&mut seed)).collect();
+    let src: Vec<f32> = (0..len).map(|_| pseudo_random(&mut seed)).collect();
+    let mut expected_dst = dst.clone();
+    let scale = -0.375f32;
+    for i in 0..len {
+        expected_dst[i] += scale * src[i];
+    }
+    add_scaled(&mut dst, &src, scale);
+    assert_eq!(dst, expected_dst);
+
+    // rmsnorm (scalar mean, vectorized apply)
+    let x: Vec<f32> = (0..len).map(|_| pseudo_random(&mut seed)).collect();
+    let weight: Vec<f32> = (0..len).map(|_| pseudo_random(&mut seed)).collect();
+    let eps = 1e-5f32;
+    let mean_sq: f32 = x.iter().map(|&v| v * v).sum::<f32>() / len as f32;
+    let inv = 1.0 / (mean_sq + eps).sqrt();
+    let expected_rms: Vec<f32> = (0..len).map(|i| x[i] * inv * weight[i]).collect();
+    let mut rms = vec![0.0f32; len];
+    rmsnorm(&x, &weight, eps, &mut rms);
+    assert_eq!(rms, expected_rms);
+
+    // softmax normalization scaling
+    let mut sm: Vec<f32> = (0..len).map(|_| pseudo_random(&mut seed)).collect();
+    let mut expected_sm = sm.clone();
+    softmax(&mut sm);
+    let max = expected_sm
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, |a, b| if b > a { b } else { a });
+    let mut sum = 0.0f32;
+    for v in expected_sm.iter_mut() {
+        *v = (*v - max).exp();
+        sum += *v;
+    }
+    let inv_sum = 1.0 / sum;
+    for v in expected_sm.iter_mut() {
+        *v *= inv_sum;
+    }
+    assert_eq!(sm, expected_sm);
+
+    // rope hoisted angles across multiple heads
+    let mut rope_fast: Vec<f32> = (0..5 * 6).map(|_| pseudo_random(&mut seed)).collect();
+    let mut rope_ref = rope_fast.clone();
+    let (n_heads, head_dim, pos, theta) = (5usize, 6usize, 13usize, 10000.0f32);
+    let half = head_dim / 2;
+    for h in 0..n_heads {
+        let head = &mut rope_ref[h * head_dim..(h + 1) * head_dim];
+        for i in 0..half {
+            let freq = 1.0 / theta.powf((2 * i) as f32 / head_dim as f32);
+            let angle = pos as f32 * freq;
+            let (sin, cos) = angle.sin_cos();
+            let x0 = head[i];
+            let x1 = head[i + half];
+            head[i] = x0 * cos - x1 * sin;
+            head[i + half] = x0 * sin + x1 * cos;
+        }
+    }
+    rope(&mut rope_fast, n_heads, head_dim, pos, theta);
+    assert_eq!(rope_fast, rope_ref);
+}
+
+#[test]
+fn dot4_matches_individual_dot_products_exactly() {
+    let mut seed = 0xfeed_face_1234_5678;
+    let len = 37;
+    let a: Vec<f32> = (0..len).map(|_| pseudo_random(&mut seed)).collect();
+    let rows: Vec<Vec<f32>> = (0..4)
+        .map(|_| (0..len).map(|_| pseudo_random(&mut seed)).collect())
+        .collect();
+    let got = dot4(&a, &rows[0], &rows[1], &rows[2], &rows[3]);
+    for i in 0..4 {
+        assert_eq!(got[i], dot(&a, &rows[i]));
+    }
+}

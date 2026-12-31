@@ -1,5 +1,5 @@
 use zero_core::ModelConfig;
-use zero_cpu::{add_scaled, dot, matmul, rmsnorm, rope, softmax, swiglu};
+use zero_cpu::{add_scaled, dot, dot4, matmul, rmsnorm, rope, softmax, swiglu};
 
 use crate::kvcache::KvStore;
 use crate::weights::{BlockWeights, ExpertWeights, Weights};
@@ -63,10 +63,25 @@ fn attention_last_store<K: KvStore>(
     for h in 0..n_q_heads {
         let kv_h = h / group;
         let qh = &q[h * head_dim..(h + 1) * head_dim];
-        for (t, score) in scores.iter_mut().enumerate() {
+        let mut t = 0;
+        let lo = kv_h * head_dim;
+        let hi = lo + head_dim;
+        while t + 4 <= seq_len {
+            let k0 = cache.key_at(layer, t);
+            let k1 = cache.key_at(layer, t + 1);
+            let k2 = cache.key_at(layer, t + 2);
+            let k3 = cache.key_at(layer, t + 3);
+            let s = dot4(qh, &k0[lo..hi], &k1[lo..hi], &k2[lo..hi], &k3[lo..hi]);
+            for (j, &val) in s.iter().enumerate() {
+                scores[t + j] = val * scale;
+            }
+            t += 4;
+        }
+        while t < seq_len {
             let k = cache.key_at(layer, t);
-            let kh = &k[kv_h * head_dim..(kv_h + 1) * head_dim];
-            *score = dot(qh, kh) * scale;
+            let kh = &k[lo..hi];
+            scores[t] = dot(qh, kh) * scale;
+            t += 1;
         }
         softmax(scores);
         let oh = &mut out[h * head_dim..(h + 1) * head_dim];
@@ -74,9 +89,7 @@ fn attention_last_store<K: KvStore>(
         for (t, &p) in scores.iter().enumerate() {
             let v = cache.value_at(layer, t);
             let vh = &v[kv_h * head_dim..(kv_h + 1) * head_dim];
-            for d in 0..head_dim {
-                oh[d] += p * vh[d];
-            }
+            add_scaled(oh, vh, p);
         }
     }
 }
@@ -225,8 +238,23 @@ impl Model {
             Some(head) => matmul(&h, head, d, vocab, &mut logits),
             None => {
                 // Tied embeddings: logits[v] = dot(h, embed[v]).
-                for (tok, slot) in logits.iter_mut().enumerate() {
-                    *slot = dot(&h, &self.weights.embed[tok * d..(tok + 1) * d]);
+                let embed = &self.weights.embed;
+                let mut tok = 0;
+                while tok + 4 <= vocab {
+                    let b = tok * d;
+                    let s = dot4(
+                        &h,
+                        &embed[b..b + d],
+                        &embed[b + d..b + 2 * d],
+                        &embed[b + 2 * d..b + 3 * d],
+                        &embed[b + 3 * d..b + 4 * d],
+                    );
+                    logits[tok..tok + 4].copy_from_slice(&s);
+                    tok += 4;
+                }
+                while tok < vocab {
+                    logits[tok] = dot(&h, &embed[tok * d..(tok + 1) * d]);
+                    tok += 1;
                 }
             }
         }
