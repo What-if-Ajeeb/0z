@@ -16,8 +16,9 @@ Rust training and inference engine. No PyTorch, no third-party ML runtime.
 | Tokenizer | own BPE, vocab 48k (Bangla + Devanagari + English + code) |
 | Context | 2048–4096 |
 | Regularization | load-balance aux loss + router z-loss |
-| Loop training | deep supervision per loop + loop-index embedding |
+| Loop training | deep supervision only on the last unique block (`u=U-1`) for each loop pass (loss `1/L` each) + loop-index embedding |
 | Total / active params | ~1.41B / ~274M per pass |
+| Loop order | unique block outer (`u = 0..U`), loop pass inner (`l = 0..L`); KV layer = `u * L + l` |
 
 ## Languages
 
@@ -49,8 +50,9 @@ crates/
 - **P1** (done, reference fp32): CPU kernels, looped MoE forward, KV cache, sampling,
   CLI `tokenize` / `generate` / `chat` / `convert` (random tiny model for smoke tests)
 - **P2** (done, reference fp32 CPU): tape autograd for the full looped MoE graph,
-  CE + load-balance + router z-loss + deep supervision per loop, AdamW with grad
-  clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config;
+  CE + load-balance + router z-loss + deep supervision on the last unique
+  block's loop passes only, AdamW with grad clip, `.0zdata` token loader,
+  `0z train`; numerical gradient check on tiny config;
   staged pipeline (`pretrain` / `midtrain` / `posttrain` SFT / `finetune`) with
   recipes, multi-shard loading, shuffled windows, masked chat JSONL loader,
   batch/grad accumulation, shared serving/SFT chat template, optional

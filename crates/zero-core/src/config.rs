@@ -191,6 +191,9 @@ impl ModelConfig {
                 "unique_blocks and loops must be > 0".into(),
             ));
         }
+        if self.shared_experts == 0 {
+            return Err(ConfigError::Invalid("shared_experts must be > 0".into()));
+        }
         Ok(())
     }
 

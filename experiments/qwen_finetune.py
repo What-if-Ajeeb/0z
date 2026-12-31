@@ -54,7 +54,7 @@ CODING = [
 ]
 SWE = [
     ("swe rust add", "Fix this Rust function: fn add(a: i32, b: i32) -> i32 { a - b }", [r"\bfn\s+add\b", r"a\s*\+\s*b"]),
-    ("swe rust sum_to", "Fix the bug: fn sum_to(n: u32) -> u32 { (1..n).sum() }", [r"sum_to", r"1\s*\.\.\s*=?\s*n"]),
+    ("swe rust sum_to", "Fix the bug: fn sum_to(n: u32) -> u32 { (1..n).sum() }", [r"sum_to", r"1\s*\.\.\s*(?:=\s*n|n\s*\+\s*1)"]),
     ("swe python even", "Fix the bug in Python: def is_even(n): return n % 2 == 1", [r"is_even", r"%\s*2\s*==\s*0"]),
     ("swe js max", "Fix this bug in JavaScript: function max(a, b) { return a < b ? a : b; }", [r"function\s+max\b", r"(a\s*>\s*b\s*\?\s*a\s*:\s*b|Math\.max)"]),
     ("swe python div", "Add a zero-division guard to: def div(a, b): return a / b", [r"def\s+div\b", r"(b\s*==\s*0|b\s*!=\s*0|ZeroDivision|if\s+not\s+b)"]),

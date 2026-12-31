@@ -69,6 +69,16 @@ fn rejects_bad_dimensions() {
 }
 
 #[test]
+fn rejects_zero_shared_experts() {
+    let mut c = load("0z-tiny.toml");
+    c.shared_experts = 0;
+    assert!(matches!(
+        c.validate(),
+        Err(zero_core::ConfigError::Invalid(_))
+    ));
+}
+
+#[test]
 fn rng_is_deterministic() {
     let mut a = Rng::new(42);
     let mut b = Rng::new(42);

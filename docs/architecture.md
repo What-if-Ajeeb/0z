@@ -35,10 +35,17 @@ x = x + MoE(RMSNorm(x))
   - 1 shared expert always active.
   - top-2 routed experts by logit; combine with softmax over selected logits.
   - Each expert: `down(SwiGLU(gate(x), up(x)))`.
+- **Loop order**: the outer loop is over unique blocks (`u = 0..U`) and the
+  inner loop is over loop passes (`l = 0..L`), so `U=2, L=2` runs
+  `(u0,l0), (u0,l1), (u1,l0), (u1,l1)`. Each `(u, l)` pair uses KV layer
+  `u * L + l`.
 - **Loop index embedding**: a small learned vector per loop index added to `x`
   before the block pass, so the shared block can distinguish loop 0 from loop 1.
-- **Deep supervision**: during training, the final norm + LM head is applied after
-  every loop of the last unique block, with auxiliary losses weighted `1/L` each.
+- **Deep supervision is only on the last unique block**: during training, the
+  final norm + LM head is applied after each loop pass of block `u = U - 1`
+  (weights `1/L` each when `deep_supervision = true`). Earlier unique blocks do
+  not add auxiliary CE heads; only the final pass is used when
+  `deep_supervision = false`.
 
 ## Parameter count
 
