@@ -35,7 +35,10 @@ impl<W: Write> DocWriter<W> {
         if bytes.len() > MAX_DOC_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("document length {} exceeds limit {MAX_DOC_BYTES}", bytes.len()),
+                format!(
+                    "document length {} exceeds limit {MAX_DOC_BYTES}",
+                    bytes.len()
+                ),
             ));
         }
         self.w.write_all(&(bytes.len() as u32).to_le_bytes())?;

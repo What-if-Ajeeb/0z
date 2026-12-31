@@ -43,8 +43,7 @@ fn as_u64_rejects_fractional_negative_and_non_finite() {
 #[test]
 fn rejects_invalid_numbers() {
     for bad in [
-        "-", "--1", "1e", "1e+", "1.", ".5", "01", "-01", "+1", "0x10", "NaN", "Infinity",
-        "1e400",
+        "-", "--1", "1e", "1e+", "1.", ".5", "01", "-01", "+1", "0x10", "NaN", "Infinity", "1e400",
     ] {
         assert!(parse_json(bad).is_err(), "accepted {bad:?}");
     }

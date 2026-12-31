@@ -293,8 +293,8 @@ impl<'a> Parser<'a> {
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(JsonError("bad unicode escape".into()));
         }
-        let code = u16::from_str_radix(hex, 16)
-            .map_err(|_| JsonError("bad unicode escape".into()))?;
+        let code =
+            u16::from_str_radix(hex, 16).map_err(|_| JsonError("bad unicode escape".into()))?;
         self.pos += 4;
         Ok(code)
     }
@@ -326,9 +326,7 @@ impl<'a> Parser<'a> {
                         b'u' => {
                             let code = self.parse_hex4()?;
                             if (0xD800..=0xDBFF).contains(&code) {
-                                if self.bytes.get(self.pos..self.pos + 2)
-                                    != Some(&b"\\u"[..])
-                                {
+                                if self.bytes.get(self.pos..self.pos + 2) != Some(&b"\\u"[..]) {
                                     return Err(JsonError("lone high surrogate".into()));
                                 }
                                 self.pos += 2;
@@ -392,9 +390,7 @@ impl<'a> Parser<'a> {
             Some(b'0') => {
                 self.pos += 1;
                 if matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    return Err(JsonError(format!(
-                        "leading zero in number at byte {start}"
-                    )));
+                    return Err(JsonError(format!("leading zero in number at byte {start}")));
                 }
             }
             Some(b'1'..=b'9') => {

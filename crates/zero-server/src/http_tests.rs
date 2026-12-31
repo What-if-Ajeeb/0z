@@ -126,9 +126,7 @@ fn http_reader_enforces_framing_and_header_limits() {
     assert_eq!(req_status(b"GET / HTTP/1.1\r\nBad\x01Name: x\r\n\r\n"), 400);
     // Conflicting/duplicate lengths and request smuggling attempts.
     assert_eq!(
-        req_status(
-            b"POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"
-        ),
+        req_status(b"POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"),
         400
     );
     assert_eq!(
@@ -228,7 +226,6 @@ fn sse_chat_flags_unclosed_reasoning_block() {
     }
     assert!(truncated, "{out}");
 }
-
 
 #[test]
 fn configured_header_and_drain_limits_are_enforced() {

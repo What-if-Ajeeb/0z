@@ -447,7 +447,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
             .chars()
             .any(|c| c == '/' || c == '\\' || c == '\0' || c.is_control())
     {
-        return Err("--run-name must be a non-empty file-name component without path separators".into());
+        return Err(
+            "--run-name must be a non-empty file-name component without path separators".into(),
+        );
     }
     if a.stage.is_supervised() {
         if a.vocab.is_none() {

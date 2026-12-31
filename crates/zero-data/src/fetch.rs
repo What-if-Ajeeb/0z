@@ -51,7 +51,9 @@ pub struct FetchStats {
 
 fn safe_dest_path(dest: &str) -> DResult<PathBuf> {
     if dest.is_empty() || dest.contains('\0') {
-        return Err(DataError::Invalid("empty or invalid destination path".into()));
+        return Err(DataError::Invalid(
+            "empty or invalid destination path".into(),
+        ));
     }
     let path = Path::new(dest);
     if path.is_absolute() {
@@ -291,7 +293,9 @@ fn decode_chunked_limited(mut body: &[u8], max_bytes: usize) -> DResult<Vec<u8>>
             };
             body = &body[trailer_end + 4..];
             if !body.is_empty() {
-                return Err(DataError::Invalid("trailing bytes after chunked body".into()));
+                return Err(DataError::Invalid(
+                    "trailing bytes after chunked body".into(),
+                ));
             }
             break;
         }
@@ -384,14 +388,10 @@ fn read_http_response(stream: &mut TcpStream, cfg: &FetchConfig) -> DResult<Vec<
                 raw.extend_from_slice(&chunk[..n]);
                 if let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
                     if hdr_end > cfg.max_header_bytes {
-                        return Err(DataError::Invalid(
-                            "HTTP response headers too large".into(),
-                        ));
+                        return Err(DataError::Invalid("HTTP response headers too large".into()));
                     }
                 } else if raw.len() > cfg.max_header_bytes.saturating_add(4) {
-                    return Err(DataError::Invalid(
-                        "HTTP response headers too large".into(),
-                    ));
+                    return Err(DataError::Invalid("HTTP response headers too large".into()));
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -524,7 +524,7 @@ pub fn http_get(url: &str) -> DResult<Vec<u8>> {
 fn url_filename(url: &str) -> String {
     let rest = url.strip_prefix("http://").unwrap_or(url);
     let path = rest.find('/').map(|i| &rest[i..]).unwrap_or("/");
-    let path = path.split(|c| c == '?' || c == '#').next().unwrap_or(path);
+    let path = path.split(['?', '#']).next().unwrap_or(path);
     let seg = path.rsplit('/').next().unwrap_or("");
     let seg = seg.replace('\\', "_");
     if seg.is_empty() || seg == "." || seg == ".." {
@@ -613,9 +613,8 @@ pub fn fetch_manifest_with_config(
             )));
         }
         let target_name = match dest {
-            Some(d) => safe_dest_path(d).map_err(|e| {
-                DataError::Invalid(format!("manifest line {}: {e}", lineno + 1))
-            })?,
+            Some(d) => safe_dest_path(d)
+                .map_err(|e| DataError::Invalid(format!("manifest line {}: {e}", lineno + 1)))?,
             None => src_path
                 .file_name()
                 .map(PathBuf::from)

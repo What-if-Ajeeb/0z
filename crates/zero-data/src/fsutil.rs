@@ -49,9 +49,9 @@ impl PendingFile {
                 Err(e) => return Err(e.into()),
             }
         }
-        Err(last_err
-            .map(Into::into)
-            .unwrap_or_else(|| DataError::Invalid("could not allocate temporary output file".into())))
+        Err(last_err.map(Into::into).unwrap_or_else(|| {
+            DataError::Invalid("could not allocate temporary output file".into())
+        }))
     }
 
     /// Flush metadata, then atomically replace the destination with the

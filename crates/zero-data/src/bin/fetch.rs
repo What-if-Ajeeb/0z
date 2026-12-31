@@ -40,28 +40,45 @@ fn main() {
             }
             "--connect-timeout-secs" => {
                 i += 1;
-                let v = raw.get(i).unwrap_or_else(|| fail("missing value for --connect-timeout-secs"));
+                let v = raw
+                    .get(i)
+                    .unwrap_or_else(|| fail("missing value for --connect-timeout-secs"));
                 cfg.connect_timeout = Duration::from_secs(
-                    v.parse::<u64>().ok().filter(|&n| n > 0).unwrap_or_else(|| fail("invalid --connect-timeout-secs")),
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .unwrap_or_else(|| fail("invalid --connect-timeout-secs")),
                 );
             }
             "--io-timeout-secs" => {
                 i += 1;
-                let v = raw.get(i).unwrap_or_else(|| fail("missing value for --io-timeout-secs"));
+                let v = raw
+                    .get(i)
+                    .unwrap_or_else(|| fail("missing value for --io-timeout-secs"));
                 cfg.io_timeout = Duration::from_secs(
-                    v.parse::<u64>().ok().filter(|&n| n > 0).unwrap_or_else(|| fail("invalid --io-timeout-secs")),
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .unwrap_or_else(|| fail("invalid --io-timeout-secs")),
                 );
             }
             "--read-deadline-secs" => {
                 i += 1;
-                let v = raw.get(i).unwrap_or_else(|| fail("missing value for --read-deadline-secs"));
+                let v = raw
+                    .get(i)
+                    .unwrap_or_else(|| fail("missing value for --read-deadline-secs"));
                 cfg.read_deadline = Duration::from_secs(
-                    v.parse::<u64>().ok().filter(|&n| n > 0).unwrap_or_else(|| fail("invalid --read-deadline-secs")),
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .unwrap_or_else(|| fail("invalid --read-deadline-secs")),
                 );
             }
             "--max-header-bytes" => {
                 i += 1;
-                let v = raw.get(i).unwrap_or_else(|| fail("missing value for --max-header-bytes"));
+                let v = raw
+                    .get(i)
+                    .unwrap_or_else(|| fail("missing value for --max-header-bytes"));
                 cfg.max_header_bytes = v
                     .parse::<usize>()
                     .ok()
@@ -70,7 +87,9 @@ fn main() {
             }
             "--max-body-bytes" => {
                 i += 1;
-                let v = raw.get(i).unwrap_or_else(|| fail("missing value for --max-body-bytes"));
+                let v = raw
+                    .get(i)
+                    .unwrap_or_else(|| fail("missing value for --max-body-bytes"));
                 cfg.max_body_bytes = v
                     .parse::<usize>()
                     .ok()

@@ -103,7 +103,7 @@ pub struct HttpResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    stream: Option<SseStream>,
+    stream: Option<Box<SseStream>>,
 }
 
 impl HttpResponse {
@@ -127,7 +127,7 @@ impl HttpResponse {
                 ("Cache-Control".into(), "no-cache".into()),
             ],
             body: Vec::new(),
-            stream: Some(stream),
+            stream: Some(Box::new(stream)),
         }
     }
 
@@ -425,7 +425,8 @@ fn accept_loop(listener: TcpListener, state: Arc<AppState>, stop: Arc<AtomicBool
         match listener.accept() {
             Ok((mut stream, _peer)) => {
                 if active.load(Ordering::SeqCst) >= state.max_concurrent_connections {
-                    let _ = stream.set_write_timeout(Some(state.write_timeout.min(Duration::from_secs(1))));
+                    let _ = stream
+                        .set_write_timeout(Some(state.write_timeout.min(Duration::from_secs(1))));
                     let _ = HttpResponse::error(503, "too many connections").write_to(&mut stream);
                     continue;
                 }
@@ -519,7 +520,7 @@ fn handle_connection(stream: TcpStream, state: Arc<AppState>) {
         Err(resp) => resp,
     };
     if let Some(stream) = response.stream {
-        let _ = write_sse(&mut writer, stream, &state.vocab);
+        let _ = write_sse(&mut writer, *stream, &state.vocab);
     } else {
         let _ = response.write_to(&mut writer);
     }
@@ -553,9 +554,7 @@ fn read_http_line<R: BufRead>(reader: &mut R, max_len: usize) -> Result<Vec<u8>,
     }
     let mut line = Vec::new();
     loop {
-        let buf = reader
-            .fill_buf()
-            .map_err(|e| request_read_error(&e))?;
+        let buf = reader.fill_buf().map_err(|e| request_read_error(&e))?;
         if buf.is_empty() {
             return Err(HttpResponse::error(400, "empty or truncated request"));
         }
@@ -587,9 +586,7 @@ fn parse_request_line(line: &[u8]) -> Result<(String, String), HttpResponse> {
         .map_err(|_| HttpResponse::error(400, "malformed request method"))?
         .to_ascii_uppercase();
     let target = parts[1];
-    if !target.starts_with(b"/")
-        || !target.iter().all(|&b| (0x21..=0x7E).contains(&b))
-    {
+    if !target.starts_with(b"/") || !target.iter().all(|&b| (0x21..=0x7E).contains(&b)) {
         return Err(HttpResponse::error(400, "malformed request target"));
     }
     if parts[2] != b"HTTP/1.1" && parts[2] != b"HTTP/1.0" {
@@ -656,10 +653,7 @@ fn read_request_with_limits<R: BufRead>(
             return Err(HttpResponse::error(400, "malformed header name"));
         }
         let mut value = &content[colon + 1..];
-        if value
-            .iter()
-            .any(|&b| (b < 0x20 && b != b'\t') || b == 0x7f)
-        {
+        if value.iter().any(|&b| (b < 0x20 && b != b'\t') || b == 0x7f) {
             return Err(HttpResponse::error(400, "invalid header value"));
         }
         while matches!(value.first(), Some(b' ' | b'\t')) {
@@ -724,15 +718,13 @@ fn read_request_with_limits<R: BufRead>(
     }
     let mut body = vec![0u8; content_length];
     if content_length > 0 {
-        reader
-            .read_exact(&mut body)
-            .map_err(|e| {
-                if e.kind() == io::ErrorKind::TimedOut {
-                    HttpResponse::error(408, "request read timed out")
-                } else {
-                    HttpResponse::error(400, "truncated request body")
-                }
-            })?;
+        reader.read_exact(&mut body).map_err(|e| {
+            if e.kind() == io::ErrorKind::TimedOut {
+                HttpResponse::error(408, "request read timed out")
+            } else {
+                HttpResponse::error(400, "truncated request body")
+            }
+        })?;
     }
     Ok(HttpRequest {
         method,

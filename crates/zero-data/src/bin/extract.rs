@@ -119,7 +119,9 @@ fn run() -> Result<(), String> {
         .into_inner()
         .and_then(|buf| buf.into_inner().map_err(|e| e.into_error()))
         .map_err(|e| format!("flush error: {e}"))?;
-    pending.commit(file).map_err(|e| format!("commit error: {e}"))?;
+    pending
+        .commit(file)
+        .map_err(|e| format!("commit error: {e}"))?;
     println!(
         "extract: files={} docs={} skipped={} out={out_path}",
         files.len(),

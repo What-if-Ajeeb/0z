@@ -624,9 +624,9 @@ impl PagedKvCache {
         for logical in 0..nblocks {
             let page_id = self.block_table[logical];
             let page = &self.pages[page_id];
-            let start = logical.checked_mul(self.block_size).ok_or_else(|| {
-                KvError::Corrupt("logical block offset overflow".into())
-            })?;
+            let start = logical
+                .checked_mul(self.block_size)
+                .ok_or_else(|| KvError::Corrupt("logical block offset overflow".into()))?;
             let valid = self.block_size.min(num_tokens.saturating_sub(start));
             if page.filled < valid {
                 return Err(KvError::Corrupt(format!(
@@ -712,10 +712,7 @@ impl PagedKvCache {
         }
         if blocks.len() > self.pages.len() {
             return Err(KvError::CapacityExceeded {
-                requested: blocks
-                    .len()
-                    .checked_mul(self.block_size)
-                    .unwrap_or(usize::MAX),
+                requested: blocks.len().saturating_mul(self.block_size),
                 max: self.max_seq,
             });
         }

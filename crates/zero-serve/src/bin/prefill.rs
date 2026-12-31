@@ -132,8 +132,9 @@ fn run() -> Result<(), String> {
     if rpc.max_connections == 0 || rpc.max_message_bytes == 0 {
         return Err("--max-connections and --max-message-bytes must be > 0".into());
     }
-    let handle = spawn_prefill_service_with_config(&addr, Arc::new(model), sampler, block_size, rpc)
-        .map_err(|e| format!("failed to bind {addr}: {e}"))?;
+    let handle =
+        spawn_prefill_service_with_config(&addr, Arc::new(model), sampler, block_size, rpc)
+            .map_err(|e| format!("failed to bind {addr}: {e}"))?;
     println!(
         "0z-prefill listening on {} (block_size={block_size})",
         handle.addr()

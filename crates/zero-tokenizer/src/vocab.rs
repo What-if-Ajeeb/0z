@@ -218,10 +218,15 @@ impl BpeVocab {
 
     pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> std::io::Result<()> {
         let path = path.as_ref();
-        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| std::path::Path::new("."));
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
         let name = path
             .file_name()
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid tokenizer path"))?
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid tokenizer path")
+            })?
             .to_string_lossy();
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let mut last_err = None;
@@ -254,7 +259,10 @@ impl BpeVocab {
             }
         }
         Err(last_err.unwrap_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not allocate temporary tokenizer file")
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "could not allocate temporary tokenizer file",
+            )
         }))
     }
 
@@ -264,7 +272,6 @@ impl BpeVocab {
         Self::from_bytes(&bytes)
     }
 }
-
 
 #[cfg(test)]
 mod tests {

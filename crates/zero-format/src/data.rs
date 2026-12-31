@@ -77,9 +77,9 @@ impl DataShard {
             )));
         }
         let mut payload = Vec::new();
-        payload.try_reserve_exact(raw_payload.len()).map_err(|_| {
-            FormatError::InvalidHeader("out of memory while parsing shard".into())
-        })?;
+        payload
+            .try_reserve_exact(raw_payload.len())
+            .map_err(|_| FormatError::InvalidHeader("out of memory while parsing shard".into()))?;
         payload.extend_from_slice(raw_payload);
         Ok(DataShard {
             vocab_size,

@@ -785,12 +785,8 @@ impl Drop for ActiveRpcConnection {
     }
 }
 
-fn accept_loop<F>(
-    listener: TcpListener,
-    stop: Arc<AtomicBool>,
-    cfg: Arc<RpcConfig>,
-    handler: F,
-) where
+fn accept_loop<F>(listener: TcpListener, stop: Arc<AtomicBool>, cfg: Arc<RpcConfig>, handler: F)
+where
     F: Fn(TcpStream) + Send + Sync + 'static,
 {
     let handler = Arc::new(handler);
@@ -1080,10 +1076,7 @@ impl PrefillClient {
     }
 }
 
-fn resolve_addr<A: ToSocketAddrs>(
-    addr: A,
-    service: &str,
-) -> Result<SocketAddr, TransportError> {
+fn resolve_addr<A: ToSocketAddrs>(addr: A, service: &str) -> Result<SocketAddr, TransportError> {
     addr.to_socket_addrs()
         .map_err(|e| TransportError::Io(e.to_string()))?
         .next()

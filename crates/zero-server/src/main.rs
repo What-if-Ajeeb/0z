@@ -94,9 +94,7 @@ fn run() -> Result<(), String> {
             }
             "--max-new-limit" => sched.max_new_limit = parse("--max-new-limit", &args, &mut i)?,
             "--max-body-bytes" => max_body_bytes = parse("--max-body-bytes", &args, &mut i)?,
-            "--max-header-bytes" => {
-                max_header_bytes = parse("--max-header-bytes", &args, &mut i)?
-            }
+            "--max-header-bytes" => max_header_bytes = parse("--max-header-bytes", &args, &mut i)?,
             "--max-connections" => max_connections = parse("--max-connections", &args, &mut i)?,
             "--max-error-drain" => max_error_drain = parse("--max-error-drain", &args, &mut i)?,
             "--request-timeout-secs" => {

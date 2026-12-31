@@ -266,7 +266,10 @@ impl ModelConfig {
         let router = d
             .checked_mul(self.routed_experts as u64)?
             .checked_mul(self.unique_blocks as u64)?;
-        let total = embedding.checked_add(attention)?.checked_add(experts)?.checked_add(router)?;
+        let total = embedding
+            .checked_add(attention)?
+            .checked_add(experts)?
+            .checked_add(router)?;
         let active_experts = (self.shared_experts as u64).checked_add(self.top_k as u64)?;
         let active = embedding
             .checked_add(attention)?

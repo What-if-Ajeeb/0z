@@ -127,10 +127,7 @@ fn parse_base(base: &str) -> Result<String, String> {
     let rest = base
         .strip_prefix("http://")
         .ok_or_else(|| format!("only http:// URLs are supported, got {base}"))?;
-    let host = rest
-        .split(|c| matches!(c, '/' | '?' | '#'))
-        .next()
-        .unwrap_or("");
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
     if host.is_empty() || host.contains('@') {
         return Err(format!("invalid base URL: {base}"));
     }
@@ -198,7 +195,9 @@ fn build_http_request(
     if host.is_empty() || invalid_header(host) || host.bytes().any(|b| b.is_ascii_control()) {
         return Err("invalid Host header".into());
     }
-    if method.is_empty() || invalid_header(method) || !method.bytes().all(|b| b.is_ascii_uppercase())
+    if method.is_empty()
+        || invalid_header(method)
+        || !method.bytes().all(|b| b.is_ascii_uppercase())
     {
         return Err("invalid HTTP method".into());
     }
@@ -1113,7 +1112,10 @@ mod tests {
 
     #[test]
     fn parse_base_validates_host_and_port() {
-        assert_eq!(parse_base("http://127.0.0.1:8080").unwrap(), "127.0.0.1:8080");
+        assert_eq!(
+            parse_base("http://127.0.0.1:8080").unwrap(),
+            "127.0.0.1:8080"
+        );
         assert_eq!(parse_base("http://localhost/").unwrap(), "localhost");
         assert_eq!(parse_base("http://[::1]:8080").unwrap(), "[::1]:8080");
         for bad in [

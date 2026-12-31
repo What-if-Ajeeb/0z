@@ -50,10 +50,7 @@ fn atomic_write_replaces_file_without_leaving_temp() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "0z-train-atomic-{}-{stamp}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("0z-train-atomic-{}-{stamp}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("out.bin");
     let path_s = path.to_string_lossy().to_string();

@@ -195,10 +195,10 @@ fn http_get_once(response: &[u8]) -> DResult<Vec<u8>> {
 
 #[test]
 fn http_get_rejects_smuggling_and_malformed_responses() {
-    assert!(http_get_once(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab"
-    )
-    .is_err());
+    assert!(
+        http_get_once(b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab")
+            .is_err()
+    );
     assert!(http_get_once(
         b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
     )
@@ -215,12 +215,16 @@ fn http_get_rejects_smuggling_and_malformed_responses() {
 #[test]
 fn http_get_config_limits_and_absolute_deadline() {
     let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-    let mut cfg = FetchConfig::default();
-    cfg.max_header_bytes = 16;
+    let cfg = FetchConfig {
+        max_header_bytes: 16,
+        ..Default::default()
+    };
     assert!(http_get_once_with_config(response, &cfg).is_err());
 
-    let mut cfg = FetchConfig::default();
-    cfg.max_body_bytes = 1;
+    let cfg = FetchConfig {
+        max_body_bytes: 1,
+        ..Default::default()
+    };
     assert!(http_get_once_with_config(response, &cfg).is_err());
 
     // A server that trickles bytes forever must still hit the absolute

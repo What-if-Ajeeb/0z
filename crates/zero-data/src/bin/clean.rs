@@ -141,9 +141,8 @@ fn run() -> Result<(), String> {
     let reader_file = File::open(&input).map_err(|e| format!("cannot open {input}: {e}"))?;
     let docs = DocReader::new(BufReader::new(reader_file))
         .map_err(|e| format!("bad docs file {input}: {e}"))?;
-    let (pending, out_file) =
-        zero_data::fsutil::PendingFile::create(std::path::Path::new(&out))
-            .map_err(|e| format!("cannot create {out}: {e}"))?;
+    let (pending, out_file) = zero_data::fsutil::PendingFile::create(std::path::Path::new(&out))
+        .map_err(|e| format!("cannot create {out}: {e}"))?;
     let mut writer =
         DocWriter::new(BufWriter::new(out_file)).map_err(|e| format!("cannot write {out}: {e}"))?;
 
@@ -193,7 +192,9 @@ fn run() -> Result<(), String> {
         .into_inner()
         .and_then(|buf| buf.into_inner().map_err(|e| e.into_error()))
         .map_err(|e| format!("flush error: {e}"))?;
-    pending.commit(file).map_err(|e| format!("commit error: {e}"))?;
+    pending
+        .commit(file)
+        .map_err(|e| format!("commit error: {e}"))?;
     let mut reasons: Vec<(&str, u64)> = rejected.into_iter().collect();
     reasons.sort_by_key(|(k, _)| *k);
     let reason_str: Vec<String> = reasons.iter().map(|(k, v)| format!("{k}:{v}")).collect();

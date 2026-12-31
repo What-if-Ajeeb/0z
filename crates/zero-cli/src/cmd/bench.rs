@@ -42,20 +42,26 @@ pub fn run(args: &[String]) -> i32 {
                 Ok(v) => a.config = v,
                 Err(e) => return fail(&e),
             },
-            "--seed" => match val(&mut i).and_then(|v| {
-                v.parse().map_err(|_| "invalid --seed".to_string())
-            }) {
+            "--seed" => match val(&mut i)
+                .and_then(|v| v.parse().map_err(|_| "invalid --seed".to_string()))
+            {
                 Ok(v) => a.seed = v,
                 Err(e) => return fail(&e),
             },
             "--prompt-tokens" => match val(&mut i).and_then(|v| {
-                v.parse().ok().filter(|&n| n > 0).ok_or_else(|| "invalid --prompt-tokens".to_string())
+                v.parse()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| "invalid --prompt-tokens".to_string())
             }) {
                 Ok(v) => prompt_tokens = v,
                 Err(e) => return fail(&e),
             },
             "--decode-tokens" => match val(&mut i).and_then(|v| {
-                v.parse().ok().filter(|&n| n > 0).ok_or_else(|| "invalid --decode-tokens".to_string())
+                v.parse()
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| "invalid --decode-tokens".to_string())
             }) {
                 Ok(v) => decode_tokens = v,
                 Err(e) => return fail(&e),

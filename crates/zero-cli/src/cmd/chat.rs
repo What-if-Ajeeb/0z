@@ -99,7 +99,6 @@ pub fn run(args: &[String]) -> i32 {
     0
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::effective_max_new;
