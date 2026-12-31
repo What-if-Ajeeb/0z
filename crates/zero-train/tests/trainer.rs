@@ -35,12 +35,21 @@ fn adamw_clips_global_grad_norm() {
     let mut params = vec![vec![0.0f32; 2]];
     // grad norm = 5.0, clip to 1.0.
     let grads = vec![vec![3.0f32, 4.0]];
-    let mut cfg = AdamWConfig { lr: 0.0, weight_decay: 0.0, grad_clip: 1.0, ..AdamWConfig::default() };
+    let mut cfg = AdamWConfig {
+        lr: 0.0,
+        weight_decay: 0.0,
+        grad_clip: 1.0,
+        ..AdamWConfig::default()
+    };
     cfg.lr = 0.0;
     let mut opt = AdamW::new(cfg);
     let norm = opt.step(&mut params, &grads);
     assert!((norm - 5.0).abs() < 1e-5);
-    assert_eq!(params[0], vec![0.0, 0.0], "lr=0 must leave params unchanged");
+    assert_eq!(
+        params[0],
+        vec![0.0, 0.0],
+        "lr=0 must leave params unchanged"
+    );
 }
 
 #[test]
@@ -49,10 +58,15 @@ fn batch_masked_step_matches_single_step_and_restores_global_step() {
     use zero_model::Weights;
     use zero_train::{flatten_weights, Trainer};
 
-    let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+    let cfg =
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let mut rng = Rng::new(11);
     let w = Weights::random(&cfg, &mut rng);
-    let opt_cfg = AdamWConfig { lr: 0.01, weight_decay: 0.0, ..AdamWConfig::default() };
+    let opt_cfg = AdamWConfig {
+        lr: 0.01,
+        weight_decay: 0.0,
+        ..AdamWConfig::default()
+    };
     let mut single = Trainer::new(cfg.clone(), w.clone(), opt_cfg.clone());
     let mut batched = Trainer::new(cfg.clone(), w, opt_cfg);
 
@@ -66,8 +80,18 @@ fn batch_masked_step_matches_single_step_and_restores_global_step() {
         (&input, &targets, Some(&mask)),
         (&input, &targets, Some(&mask)),
     ]);
-    assert!((s1.loss - s2.loss).abs() < 1e-5, "{} vs {}", s1.loss, s2.loss);
-    assert!((s1.grad_norm - s2.grad_norm).abs() < 1e-4, "{} vs {}", s1.grad_norm, s2.grad_norm);
+    assert!(
+        (s1.loss - s2.loss).abs() < 1e-5,
+        "{} vs {}",
+        s1.loss,
+        s2.loss
+    );
+    assert!(
+        (s1.grad_norm - s2.grad_norm).abs() < 1e-4,
+        "{} vs {}",
+        s1.grad_norm,
+        s2.grad_norm
+    );
     assert_eq!(s1.tokens * 2, s2.tokens);
     assert_eq!(single.steps, 1);
     assert_eq!(batched.steps, 1);
@@ -82,7 +106,8 @@ fn batch_masked_step_matches_single_step_and_restores_global_step() {
     // Optimizer sidecar resume restores the trainer's global step so LR
     // schedules continue instead of rewinding.
     let state = single.optimizer_state();
-    let fresh_cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+    let fresh_cfg =
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let mut fresh = Trainer::new(fresh_cfg, single.weights.clone(), AdamWConfig::default());
     fresh.load_optimizer_state(&state).unwrap();
     assert_eq!(fresh.steps, 1);

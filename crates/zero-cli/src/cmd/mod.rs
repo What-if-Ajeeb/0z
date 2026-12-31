@@ -10,5 +10,5 @@ pub mod swebench;
 pub mod swebench_tasks;
 pub mod tokenize;
 pub mod train;
-pub mod train_recipe;
 pub mod train_gpu;
+pub mod train_recipe;

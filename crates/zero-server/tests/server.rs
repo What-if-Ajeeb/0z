@@ -22,7 +22,13 @@ fn tiny_model(seed: u64) -> Model {
 }
 
 fn greedy(seed: u64) -> SamplerConfig {
-    SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 1.0, seed }
+    SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 1.0,
+        seed,
+    }
 }
 
 fn sched_cfg() -> SchedulerConfig {
@@ -35,7 +41,12 @@ fn sched_cfg() -> SchedulerConfig {
     }
 }
 
-fn http_request(addr: std::net::SocketAddr, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
+fn http_request(
+    addr: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> (u16, String) {
     let mut stream = TcpStream::connect(addr).unwrap();
     let body = body.unwrap_or("");
     let req = format!(
@@ -46,7 +57,12 @@ fn http_request(addr: std::net::SocketAddr, method: &str, path: &str, body: Opti
     let mut resp = String::new();
     stream.read_to_string(&mut resp).unwrap();
     let (head, body) = resp.split_once("\r\n\r\n").unwrap();
-    let status = head.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u16>()
+        .unwrap();
     (status, body.to_string())
 }
 
@@ -65,7 +81,9 @@ fn scheduler_matches_single_engine_and_interleaves() {
     for prompt in requests.clone() {
         let h = handle.clone();
         let p = prompt.clone();
-        threads.push(thread::spawn(move || (p, h.generate(prompt, 12, None).unwrap())));
+        threads.push(thread::spawn(move || {
+            (p, h.generate(prompt, 12, None).unwrap())
+        }));
     }
     for t in threads {
         let (prompt, gen) = t.join().unwrap();
@@ -123,7 +141,10 @@ fn scheduler_prefix_cache_reuses_aligned_blocks() {
     let eos = expected[2];
     let r_eos = handle.generate(prompt.clone(), 8, Some(eos)).unwrap();
     assert_eq!(r_eos.tokens.last().copied(), Some(eos));
-    assert_eq!(r_eos.tokens, engine.generate(&prompt, 8, Some(eos), |_| {}).unwrap());
+    assert_eq!(
+        r_eos.tokens,
+        engine.generate(&prompt, 8, Some(eos), |_| {}).unwrap()
+    );
 }
 
 #[test]
@@ -145,14 +166,19 @@ fn http_server_endpoints_and_errors() {
         vocab.clone(),
         greedy(31),
         sched_cfg(),
-        ServerConfig { max_body_bytes: 64 * 1024 },
+        ServerConfig {
+            max_body_bytes: 64 * 1024,
+        },
     )
     .unwrap();
     let addr = handle.addr();
 
     let (status, body) = http_request(addr, "GET", "/health", None);
     assert_eq!(status, 200);
-    assert_eq!(parse_json(&body).unwrap().get("status").unwrap().as_str(), Some("ok"));
+    assert_eq!(
+        parse_json(&body).unwrap().get("status").unwrap().as_str(),
+        Some("ok")
+    );
 
     let (status, body) = http_request(addr, "GET", "/v1/models", None);
     assert_eq!(status, 200);
@@ -162,7 +188,8 @@ fn http_server_endpoints_and_errors() {
 
     // Tokenize / detokenize roundtrip.
     let text = "hello 0z";
-    let body = JsonValue::Object(vec![("text".into(), JsonValue::String(text.into()))]).to_json_string();
+    let body =
+        JsonValue::Object(vec![("text".into(), JsonValue::String(text.into()))]).to_json_string();
     let (status, resp) = http_request(addr, "POST", "/v1/tokenize", Some(&body));
     assert_eq!(status, 200);
     let ids: Vec<u32> = parse_json(&resp)
@@ -183,14 +210,22 @@ fn http_server_endpoints_and_errors() {
     .to_json_string();
     let (status, resp) = http_request(addr, "POST", "/v1/detokenize", Some(&db));
     assert_eq!(status, 200);
-    assert_eq!(parse_json(&resp).unwrap().get("text").unwrap().as_str(), Some(decode(&ids, &vocab).as_str()));
+    assert_eq!(
+        parse_json(&resp).unwrap().get("text").unwrap().as_str(),
+        Some(decode(&ids, &vocab).as_str())
+    );
 
     // Completions with prompt_ids matches a single engine.
     let prompt: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9];
     let req = JsonValue::Object(vec![
         (
             "prompt_ids".into(),
-            JsonValue::Array(prompt.iter().map(|&i| JsonValue::Number(i as f64)).collect()),
+            JsonValue::Array(
+                prompt
+                    .iter()
+                    .map(|&i| JsonValue::Number(i as f64))
+                    .collect(),
+            ),
         ),
         ("max_tokens".into(), JsonValue::Number(10.0)),
         ("eos".into(), JsonValue::Null),
@@ -211,16 +246,32 @@ fn http_server_endpoints_and_errors() {
     let mut engine = Engine::new(tiny_model(31), greedy(31));
     let expected = engine.generate(&prompt, 10, None, |_| {}).unwrap();
     assert_eq!(ids, expected);
-    assert_eq!(choice.get("text").unwrap().as_str(), Some(decode(&ids, &vocab).as_str()));
-    assert_eq!(v.get("usage").unwrap().get("completion_tokens").unwrap().as_u64(), Some(10));
+    assert_eq!(
+        choice.get("text").unwrap().as_str(),
+        Some(decode(&ids, &vocab).as_str())
+    );
+    assert_eq!(
+        v.get("usage")
+            .unwrap()
+            .get("completion_tokens")
+            .unwrap()
+            .as_u64(),
+        Some(10)
+    );
 
     // Same prompt again hits the prefix cache (8 cached tokens).
     let (status, resp) = http_request(addr, "POST", "/v1/completions", Some(&req));
     assert_eq!(status, 200);
     let v = parse_json(&resp).unwrap();
     let choice = &v.get("choices").unwrap().as_array().unwrap()[0];
-    assert_eq!(choice.get("prefix_cache_hit_tokens").unwrap().as_u64(), Some(8));
-    assert_eq!(choice.get("finish_reason").unwrap().as_str(), Some("length"));
+    assert_eq!(
+        choice.get("prefix_cache_hit_tokens").unwrap().as_u64(),
+        Some(8)
+    );
+    assert_eq!(
+        choice.get("finish_reason").unwrap().as_str(),
+        Some("length")
+    );
 
     // Text prompt + EOS handling via base vocab.
     let eos_req = JsonValue::Object(vec![
@@ -243,7 +294,9 @@ fn http_server_endpoints_and_errors() {
         .collect();
     let mut engine = Engine::new(tiny_model(31), greedy(31));
     let prompt_ids = encode_prompt("hi", &vocab);
-    let expected = engine.generate(&prompt_ids, 4, Some(EOS_ID), |_| {}).unwrap();
+    let expected = engine
+        .generate(&prompt_ids, 4, Some(EOS_ID), |_| {})
+        .unwrap();
     assert_eq!(ids, expected);
 
     // Chat completions shape.
@@ -282,12 +335,24 @@ fn http_server_endpoints_and_errors() {
     // Error paths.
     assert_eq!(http_request(addr, "GET", "/nope", None).0, 404);
     assert_eq!(http_request(addr, "GET", "/v1/completions", None).0, 405);
-    assert_eq!(http_request(addr, "POST", "/v1/completions", Some("not json")).0, 400);
-    assert_eq!(http_request(addr, "POST", "/v1/completions", Some("{}")).0, 400);
+    assert_eq!(
+        http_request(addr, "POST", "/v1/completions", Some("not json")).0,
+        400
+    );
+    assert_eq!(
+        http_request(addr, "POST", "/v1/completions", Some("{}")).0,
+        400
+    );
     let bad_tok = r#"{"prompt_ids":[512],"max_tokens":2}"#;
-    assert_eq!(http_request(addr, "POST", "/v1/completions", Some(bad_tok)).0, 400);
+    assert_eq!(
+        http_request(addr, "POST", "/v1/completions", Some(bad_tok)).0,
+        400
+    );
     let big = format!(r#"{{"prompt":"{}"}}"#, "a".repeat(70 * 1024));
-    assert_eq!(http_request(addr, "POST", "/v1/completions", Some(&big)).0, 413);
+    assert_eq!(
+        http_request(addr, "POST", "/v1/completions", Some(&big)).0,
+        413
+    );
 
     // Pending requests never hang: server stays healthy.
     let (status, _) = http_request(addr, "GET", "/health", None);
@@ -317,11 +382,19 @@ fn http_sampling_overrides_validation_and_finish_reason() {
     let addr = handle.addr();
     let prompt: Vec<u32> = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     let prompt_json = JsonValue::Array(
-        prompt.iter().map(|&i| JsonValue::Number(i as f64)).collect(),
+        prompt
+            .iter()
+            .map(|&i| JsonValue::Number(i as f64))
+            .collect(),
     );
 
     let post = |body: JsonValue| {
-        let (status, text) = http_request(addr, "POST", "/v1/completions", Some(&body.to_json_string()));
+        let (status, text) = http_request(
+            addr,
+            "POST",
+            "/v1/completions",
+            Some(&body.to_json_string()),
+        );
         let parsed = parse_json(&text).unwrap_or(JsonValue::Null);
         (status, parsed, text)
     };
@@ -455,7 +528,14 @@ fn http_sampling_overrides_validation_and_finish_reason() {
         ("temperature".into(), JsonValue::Number(0.0)),
     ]));
     assert_eq!(status, 200, "{raw}");
-    assert_eq!(resp.get("usage").unwrap().get("prompt_tokens").unwrap().as_u64(), Some(1));
+    assert_eq!(
+        resp.get("usage")
+            .unwrap()
+            .get("prompt_tokens")
+            .unwrap()
+            .as_u64(),
+        Some(1)
+    );
     let mut engine = Engine::new(tiny_model(31), greedy(31));
     let expected_bos = engine.generate(&[256], 4, None, |_| {}).unwrap();
     assert_eq!(response_ids(&resp), expected_bos);
@@ -490,13 +570,20 @@ fn web_ui_assets_are_served() {
         let mut resp = String::new();
         stream.read_to_string(&mut resp).unwrap();
         let (head, body) = resp.split_once("\r\n\r\n").unwrap();
-        let status = head.split_whitespace().nth(1).unwrap().parse::<u16>().unwrap();
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
         (status, head.to_string(), body.to_string())
     }
 
     let (status, head, body) = raw_get(addr, "/");
     assert_eq!(status, 200);
-    assert!(head.to_ascii_lowercase().contains("content-type: text/html"));
+    assert!(head
+        .to_ascii_lowercase()
+        .contains("content-type: text/html"));
     assert!(body.contains("<title>0z"));
     assert!(body.contains("/app.css"));
     assert!(body.contains("/app.js"));
@@ -508,13 +595,17 @@ fn web_ui_assets_are_served() {
 
     let (status, head, body) = raw_get(addr, "/app.js");
     assert_eq!(status, 200);
-    assert!(head.to_ascii_lowercase().contains("content-type: application/javascript"));
+    assert!(head
+        .to_ascii_lowercase()
+        .contains("content-type: application/javascript"));
     assert!(body.contains("/v1/chat/completions"));
     assert!(body.contains("/v1/completions"));
 
     // Non-GET on UI routes is rejected with 405.
     let mut stream = TcpStream::connect(addr).unwrap();
-    stream.write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").unwrap();
+    stream
+        .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
     let mut resp = String::new();
     stream.read_to_string(&mut resp).unwrap();
     assert!(resp.starts_with("HTTP/1.1 405"));

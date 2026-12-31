@@ -52,28 +52,37 @@ fn save_gpu_checkpoint(
 fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     let a = parse(args).map_err(|e| (2, e))?;
     let Some(config_path) = &a.config else {
-        return Err((2, "--config is required (or set model_config in --train-config)".into()));
+        return Err((
+            2,
+            "--config is required (or set model_config in --train-config)".into(),
+        ));
     };
     let cfg_src = std::fs::read_to_string(config_path)
         .map_err(|e| (1, format!("cannot read config {config_path}: {e}")))?;
-    let cfg = ModelConfig::from_toml_str(&cfg_src)
-        .map_err(|e| (1, format!("config error: {e}")))?;
+    let cfg =
+        ModelConfig::from_toml_str(&cfg_src).map_err(|e| (1, format!("config error: {e}")))?;
     if a.seq_len > cfg.context_len {
         return Err((
             2,
-            format!("--seq-len {} exceeds model context_len {}", a.seq_len, cfg.context_len),
+            format!(
+                "--seq-len {} exceeds model context_len {}",
+                a.seq_len, cfg.context_len
+            ),
         ));
     }
-    let max_len = if a.seq_len_explicit { a.seq_len } else { cfg.context_len };
+    let max_len = if a.seq_len_explicit {
+        a.seq_len
+    } else {
+        cfg.context_len
+    };
     if max_len == 0 {
         return Err((2, "effective sequence length is 0".into()));
     }
 
     let vocab: Option<BpeVocab> = match &a.vocab {
-        Some(path) => Some(
-            BpeVocab::load(path)
-                .map_err(|e| (1, format!("cannot load vocab {path}: {e}")))?,
-        ),
+        Some(path) => {
+            Some(BpeVocab::load(path).map_err(|e| (1, format!("cannot load vocab {path}: {e}")))?)
+        }
         None => None,
     };
 
@@ -137,9 +146,14 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
 
     let kind = if data_kind == DataKind::Jsonl || by_doc {
         if train_samples.is_empty() {
-            return Err((1, "no training samples produced (check --by-doc/--mask-prompt/data)".into()));
+            return Err((
+                1,
+                "no training samples produced (check --by-doc/--mask-prompt/data)".into(),
+            ));
         }
-        SourceKind::Samples { samples: train_samples }
+        SourceKind::Samples {
+            samples: train_samples,
+        }
     } else {
         if data_tokens.len() < a.seq_len + 1 {
             return Err((
@@ -151,10 +165,19 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
                 ),
             ));
         }
-        let stride = if a.stride > 0 { a.stride.min(a.seq_len) } else { a.seq_len };
+        let stride = if a.stride > 0 {
+            a.stride.min(a.seq_len)
+        } else {
+            a.seq_len
+        };
         let max_start = data_tokens.len() - a.seq_len - 1;
         let count = max_start / stride + 1;
-        SourceKind::Windows { tokens: data_tokens, seq_len: a.seq_len, stride, count }
+        SourceKind::Windows {
+            tokens: data_tokens,
+            seq_len: a.seq_len,
+            stride,
+            count,
+        }
     };
 
     let mut rng = Rng::new(a.seed);
@@ -165,7 +188,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         let (val_files, val_kind) = resolve_files(&a.val_data, "val").map_err(|e| (1, e))?;
         if val_kind == DataKind::Jsonl {
             if !a.stage.is_supervised() {
-                return Err((2, "JSONL validation data requires --stage posttrain or finetune".into()));
+                return Err((
+                    2,
+                    "JSONL validation data requires --stage posttrain or finetune".into(),
+                ));
             }
             val_samples = load_jsonl_samples(
                 &val_files,
@@ -197,8 +223,8 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     );
 
     let weights = if let Some(path) = &a.resume {
-        let bytes = std::fs::read(path)
-            .map_err(|e| (1, format!("cannot read resume file {path}: {e}")))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| (1, format!("cannot read resume file {path}: {e}")))?;
         let file = ModelFile::parse(&bytes)
             .map_err(|e| (1, format!("cannot parse resume file {path}: {e}")))?;
         let w = Weights::from_model_file_with_config(&file, &cfg)
@@ -229,7 +255,9 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
                             trainer.steps
                         );
                     }
-                    Err(e) => return Err((1, format!("cannot load optimizer state {opt_path}: {e}"))),
+                    Err(e) => {
+                        return Err((1, format!("cannot load optimizer state {opt_path}: {e}")))
+                    }
                 },
                 Err(_) => {
                     println!("no optimizer state sidecar at {opt_path}; starting fresh optimizer");
@@ -288,7 +316,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     };
 
     if let Some(vloss) = eval_val(&trainer, usize::MAX) {
-        println!("initial val_loss={vloss:.4} val_samples={}", val_samples.len());
+        println!(
+            "initial val_loss={vloss:.4} val_samples={}",
+            val_samples.len()
+        );
     }
 
     let mut tokens_seen = 0usize;
@@ -305,6 +336,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         for _ in 0..batch_total {
             batch.push(source.next_cyclic(&mut rng));
         }
+        #[allow(clippy::type_complexity)]
         let refs: Vec<(&[u32], &[u32], Option<&[f32]>)> = batch
             .iter()
             .map(|s| (s.input.as_slice(), s.targets.as_slice(), s.mask.as_deref()))
@@ -356,7 +388,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     );
 
     if let Some(vloss) = eval_val(&trainer, usize::MAX) {
-        println!("final val_loss={vloss:.4} val_samples={}", val_samples.len());
+        println!(
+            "final val_loss={vloss:.4} val_samples={}",
+            val_samples.len()
+        );
     }
 
     if let Some(path) = final_save_path(&a) {

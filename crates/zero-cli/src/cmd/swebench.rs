@@ -107,7 +107,12 @@ fn jnum(n: f64) -> JsonValue {
 }
 
 fn jobj(fields: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    JsonValue::Object(
+        fields
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
 }
 
 fn parse_base(base: &str) -> Result<String, String> {
@@ -159,7 +164,9 @@ fn http_request(
     let head = String::from_utf8_lossy(&raw[..split]);
     let body_raw = &raw[split + 4..];
     let mut lines = head.split("\r\n");
-    let status_line = lines.next().ok_or_else(|| "empty HTTP response".to_string())?;
+    let status_line = lines
+        .next()
+        .ok_or_else(|| "empty HTTP response".to_string())?;
     let status = status_line
         .split_whitespace()
         .nth(1)
@@ -209,7 +216,10 @@ fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn health_ok(host: &str, timeout: Duration) -> bool {
-    matches!(http_request(host, "GET", "/health", None, timeout), Ok((200, _)))
+    matches!(
+        http_request(host, "GET", "/health", None, timeout),
+        Ok((200, _))
+    )
 }
 
 fn chat_request(
@@ -232,9 +242,17 @@ fn chat_request(
     .to_json_string();
     let (status, bytes) = http_request(host, "POST", "/v1/chat/completions", Some(&body), timeout)?;
     let text = String::from_utf8_lossy(&bytes);
-    let parsed = parse_json(&text).map_err(|e| format!("invalid JSON response: {e}; body={:?}", &text[..text.len().min(200)]))?;
+    let parsed = parse_json(&text).map_err(|e| {
+        format!(
+            "invalid JSON response: {e}; body={:?}",
+            &text[..text.len().min(200)]
+        )
+    })?;
     if status != 200 {
-        return Err(format!("HTTP {status}: {}", text.chars().take(240).collect::<String>()));
+        return Err(format!(
+            "HTTP {status}: {}",
+            text.chars().take(240).collect::<String>()
+        ));
     }
     let content = parsed
         .get("choices")
@@ -253,8 +271,12 @@ fn chat_request(
 }
 
 fn strip_role(text: &str) -> String {
-    let t = text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '?' | '!' | '.' | ','));
-    if t.get(..10).map(|p| p.eq_ignore_ascii_case("assistant:")).unwrap_or(false) {
+    let t =
+        text.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '?' | '!' | '.' | ','));
+    if t.get(..10)
+        .map(|p| p.eq_ignore_ascii_case("assistant:"))
+        .unwrap_or(false)
+    {
         t[10..].trim_start().to_string()
     } else {
         t.to_string()
@@ -269,13 +291,13 @@ fn is_lang_label(s: &str) -> bool {
 }
 
 fn lang_matches(lang: Lang, label: &str) -> bool {
-    match (lang, label) {
-        (Lang::Rust, "rust" | "rs") => true,
-        (Lang::Python, "python" | "py") => true,
-        (Lang::JavaScript, "javascript" | "js" | "node") => true,
-        (Lang::C, "c" | "h") => true,
-        _ => false,
-    }
+    matches!(
+        (lang, label),
+        (Lang::Rust, "rust" | "rs")
+            | (Lang::Python, "python" | "py")
+            | (Lang::JavaScript, "javascript" | "js" | "node")
+            | (Lang::C, "c" | "h")
+    )
 }
 
 /// Extract a code block from a model reply, supporting both normal fenced
@@ -295,7 +317,10 @@ fn extract_code(reply: &str, lang: Lang) -> Option<String> {
         if !inner.is_empty() {
             if let Some(nl) = inner.find('\n') {
                 let first = inner[..nl].trim();
-                if !first.is_empty() && first.split_whitespace().count() == 1 && is_lang_label(first) {
+                if !first.is_empty()
+                    && first.split_whitespace().count() == 1
+                    && is_lang_label(first)
+                {
                     info = Some(first.to_ascii_lowercase());
                     inner = inner[nl + 1..].trim_start().to_string();
                 }
@@ -409,11 +434,8 @@ fn compile_error(out: &Output) -> String {
 }
 
 fn run_code(task: &Task, code: &str, timeout: Duration) -> Result<(), String> {
-    let workdir = std::env::temp_dir().join(format!(
-        "0z-swebench-{}-{}",
-        std::process::id(),
-        task.id
-    ));
+    let workdir =
+        std::env::temp_dir().join(format!("0z-swebench-{}-{}", std::process::id(), task.id));
     if workdir.exists() {
         let _ = std::fs::remove_dir_all(&workdir);
     }
@@ -451,7 +473,8 @@ fn run_code_inner(
         }
         Lang::Rust => {
             let mut c = Command::new("rustc");
-            c.args(["--edition=2021", filename, "-o", "prog"]).current_dir(workdir);
+            c.args(["--edition=2021", filename, "-o", "prog"])
+                .current_dir(workdir);
             let build = run_cmd(c, compile_timeout)?;
             if !build.status.success() {
                 return Err(compile_error(&build));
@@ -463,7 +486,8 @@ fn run_code_inner(
         }
         Lang::C => {
             let mut c = Command::new("gcc");
-            c.args(["-std=c11", filename, "-o", "prog", "-lm"]).current_dir(workdir);
+            c.args(["-std=c11", filename, "-o", "prog", "-lm"])
+                .current_dir(workdir);
             let build = run_cmd(c, compile_timeout)?;
             if !build.status.success() {
                 return Err(compile_error(&build));
@@ -602,7 +626,11 @@ fn build_report(opts: &Opts, results: &[TaskResult]) -> JsonValue {
         ("passed", jnum(passed as f64)),
         (
             "score",
-            jnum(if total == 0 { 0.0 } else { passed as f64 / total as f64 }),
+            jnum(if total == 0 {
+                0.0
+            } else {
+                passed as f64 / total as f64
+            }),
         ),
         ("by_language", json_stats(&by_lang)),
         ("by_category", json_stats(&by_cat)),
@@ -624,7 +652,10 @@ fn run_live(opts: &Opts, tasks: &[&'static Task]) -> i32 {
         }
     };
     if !health_ok(&host, opts.timeout) {
-        eprintln!("cannot reach 0z server at {} (GET /health failed)", opts.base);
+        eprintln!(
+            "cannot reach 0z server at {} (GET /health failed)",
+            opts.base
+        );
         return 2;
     }
     if !opts.json {
@@ -637,29 +668,25 @@ fn run_live(opts: &Opts, tasks: &[&'static Task]) -> i32 {
     let mut results = Vec::with_capacity(tasks.len());
     for &task in tasks {
         let start = Instant::now();
-        let (reply, tokens, error, code) = match chat_request(
-            &host,
-            task.prompt,
-            opts.max_tokens,
-            opts.timeout,
-        ) {
-            Ok((reply, tokens)) => {
-                let code = extract_code(&reply, task.lang);
-                match &code {
-                    Some(c) => match run_code(task, c, Duration::from_secs(5)) {
-                        Ok(()) => (reply, tokens, None, code),
-                        Err(e) => (reply, tokens, Some(e), code),
-                    },
-                    None => (
-                        reply,
-                        tokens,
-                        Some("no code found in model reply".to_string()),
-                        code,
-                    ),
+        let (reply, tokens, error, code) =
+            match chat_request(&host, task.prompt, opts.max_tokens, opts.timeout) {
+                Ok((reply, tokens)) => {
+                    let code = extract_code(&reply, task.lang);
+                    match &code {
+                        Some(c) => match run_code(task, c, Duration::from_secs(5)) {
+                            Ok(()) => (reply, tokens, None, code),
+                            Err(e) => (reply, tokens, Some(e), code),
+                        },
+                        None => (
+                            reply,
+                            tokens,
+                            Some("no code found in model reply".to_string()),
+                            code,
+                        ),
+                    }
                 }
-            }
-            Err(e) => (String::new(), None, Some(e), None),
-        };
+                Err(e) => (String::new(), None, Some(e), None),
+            };
         let passed = error.is_none();
         let duration_ms = start.elapsed().as_secs_f64() * 1000.0;
         let r = TaskResult {
@@ -827,7 +854,13 @@ pub fn run(args: &[String]) -> i32 {
     }
     if opts.list {
         for t in &tasks {
-            println!("{:<24} {:<10} {:<10} {}", t.id, t.lang.name(), t.category, t.prompt);
+            println!(
+                "{:<24} {:<10} {:<10} {}",
+                t.id,
+                t.lang.name(),
+                t.category,
+                t.prompt
+            );
         }
         return 0;
     }

@@ -28,11 +28,11 @@ pub use protocol::{
     decode_transfer_frame, encode_transfer_frame, validate_transfer, KvHandle, TransportError,
     KV_FRAME_HEADER_LEN, KV_FRAME_MAGIC, KV_FRAME_VERSION,
 };
-pub use transport::{InProcessTransport, KvTransport, TcpTransport};
 pub use rpc::{
     spawn_decode_service, spawn_prefill_service, CaptureTransport, DecodeClient, OneShotTransport,
     PrefillClient, ServiceHandle,
 };
+pub use transport::{InProcessTransport, KvTransport, TcpTransport};
 pub use worker::{
     DecodeRequest, DecodeResult, DecodeWorker, PrefillResult, PrefillWorker, ServeError,
 };

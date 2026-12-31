@@ -28,7 +28,9 @@ fn parse(raw: &[String]) -> Result<Args, String> {
         let flag = raw[i].as_str();
         let val = |i: &mut usize| -> Result<String, String> {
             *i += 1;
-            raw.get(*i).cloned().ok_or_else(|| format!("missing value for {flag}"))
+            raw.get(*i)
+                .cloned()
+                .ok_or_else(|| format!("missing value for {flag}"))
         };
         let f = |s: String, name: &str| -> Result<f64, String> {
             s.parse::<f64>().map_err(|_| format!("invalid {name}: {s}"))
@@ -37,18 +39,21 @@ fn parse(raw: &[String]) -> Result<Args, String> {
             "--report" => a.report = Some(val(&mut i)?),
             "--prompt-tokens" => {
                 a.workload.prompt_tokens = val(&mut i)?
-                    .parse().map_err(|_| "invalid --prompt-tokens".to_string())?;
+                    .parse()
+                    .map_err(|_| "invalid --prompt-tokens".to_string())?;
             }
             "--output-tokens" => {
                 a.workload.output_tokens = val(&mut i)?
-                    .parse().map_err(|_| "invalid --output-tokens".to_string())?;
+                    .parse()
+                    .map_err(|_| "invalid --output-tokens".to_string())?;
             }
             "--ttft-ms" => a.slo.ttft_ms = f(val(&mut i)?, "--ttft-ms")?,
             "--tpot-ms" => a.slo.tpot_ms = f(val(&mut i)?, "--tpot-ms")?,
             "--gpu-usd-hour" => a.cluster.gpu_usd_per_hour = f(val(&mut i)?, "--gpu-usd-hour")?,
             "--gpus" => {
                 a.cluster.gpus = val(&mut i)?
-                    .parse().map_err(|_| "invalid --gpus".to_string())?;
+                    .parse()
+                    .map_err(|_| "invalid --gpus".to_string())?;
             }
             "--kv-bandwidth-gbps" => {
                 a.cluster.kv_bandwidth_gbps = f(val(&mut i)?, "--kv-bandwidth-gbps")?

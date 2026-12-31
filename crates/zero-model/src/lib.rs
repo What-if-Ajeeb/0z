@@ -9,10 +9,10 @@ pub mod paged;
 pub mod weights;
 
 pub use kvcache::{KvCache, KvStore};
+pub use model::Model;
 pub use paged::{
     decode_kv_batch, encode_kv_batch, kv_block_size_for_model, KvBlock, KvError, PagedKvCache,
 };
-pub use model::Model;
 pub use weights::{BlockWeights, ExpertWeights, Weights};
 
 use zero_core::ConfigError;
@@ -23,9 +23,19 @@ pub enum ModelError {
     Format(FormatError),
     Config(ConfigError),
     MissingTensor(String),
-    ShapeMismatch { name: String, expected: Vec<usize>, got: Vec<usize> },
-    ContextOverflow { pos: usize, max_seq: usize },
-    InvalidToken { token: u32, vocab_size: u32 },
+    ShapeMismatch {
+        name: String,
+        expected: Vec<usize>,
+        got: Vec<usize>,
+    },
+    ContextOverflow {
+        pos: usize,
+        max_seq: usize,
+    },
+    InvalidToken {
+        token: u32,
+        vocab_size: u32,
+    },
 }
 
 impl std::fmt::Display for ModelError {
@@ -34,8 +44,15 @@ impl std::fmt::Display for ModelError {
             ModelError::Format(e) => write!(f, "format error: {e}"),
             ModelError::Config(e) => write!(f, "config error: {e}"),
             ModelError::MissingTensor(n) => write!(f, "missing tensor '{n}'"),
-            ModelError::ShapeMismatch { name, expected, got } => {
-                write!(f, "shape mismatch for '{name}': expected {expected:?}, got {got:?}")
+            ModelError::ShapeMismatch {
+                name,
+                expected,
+                got,
+            } => {
+                write!(
+                    f,
+                    "shape mismatch for '{name}': expected {expected:?}, got {got:?}"
+                )
             }
             ModelError::ContextOverflow { pos, max_seq } => {
                 write!(f, "context overflow: pos {pos} >= max_seq {max_seq}")

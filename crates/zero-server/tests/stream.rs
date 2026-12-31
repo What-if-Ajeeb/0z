@@ -22,7 +22,13 @@ fn tiny_model(seed: u64) -> Model {
 }
 
 fn greedy(seed: u64) -> SamplerConfig {
-    SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 1.0, seed }
+    SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 1.0,
+        seed,
+    }
 }
 
 fn sched_cfg() -> SchedulerConfig {
@@ -157,7 +163,12 @@ fn http_sse_completions_and_chat() {
     let req = JsonValue::Object(vec![
         (
             "prompt_ids".into(),
-            JsonValue::Array(prompt.iter().map(|&i| JsonValue::Number(i as f64)).collect()),
+            JsonValue::Array(
+                prompt
+                    .iter()
+                    .map(|&i| JsonValue::Number(i as f64))
+                    .collect(),
+            ),
         ),
         ("max_tokens".into(), JsonValue::Number(10.0)),
         ("eos".into(), JsonValue::Null),
@@ -174,9 +185,26 @@ fn http_sse_completions_and_chat() {
     assert!(events.len() >= 2, "expected token chunks + final: {body}");
     let last = events.last().unwrap();
     let choice = &last.get("choices").unwrap().as_array().unwrap()[0];
-    assert_eq!(choice.get("finish_reason").unwrap().as_str(), Some("length"));
-    assert_eq!(last.get("usage").unwrap().get("completion_tokens").unwrap().as_u64(), Some(10));
-    assert_eq!(last.get("usage").unwrap().get("prompt_tokens").unwrap().as_u64(), Some(9));
+    assert_eq!(
+        choice.get("finish_reason").unwrap().as_str(),
+        Some("length")
+    );
+    assert_eq!(
+        last.get("usage")
+            .unwrap()
+            .get("completion_tokens")
+            .unwrap()
+            .as_u64(),
+        Some(10)
+    );
+    assert_eq!(
+        last.get("usage")
+            .unwrap()
+            .get("prompt_tokens")
+            .unwrap()
+            .as_u64(),
+        Some(9)
+    );
     let text: String = events
         .iter()
         .filter_map(|e| {
@@ -217,7 +245,12 @@ fn http_sse_completions_and_chat() {
     let req_eos = JsonValue::Object(vec![
         (
             "prompt_ids".into(),
-            JsonValue::Array(prompt.iter().map(|&i| JsonValue::Number(i as f64)).collect()),
+            JsonValue::Array(
+                prompt
+                    .iter()
+                    .map(|&i| JsonValue::Number(i as f64))
+                    .collect(),
+            ),
         ),
         ("max_tokens".into(), JsonValue::Number(10.0)),
         ("eos".into(), JsonValue::Number(eos as f64)),
@@ -280,12 +313,17 @@ fn http_sse_completions_and_chat() {
     let (head, body) = decode_chunked(&raw);
     assert!(head.contains("text/event-stream"));
     let events = sse_events(&body);
-    assert!(events.iter().all(|e| e.get("object").unwrap().as_str() == Some("chat.completion.chunk")));
+    assert!(events
+        .iter()
+        .all(|e| e.get("object").unwrap().as_str() == Some("chat.completion.chunk")));
     let content: String = events
         .iter()
         .filter_map(|e| {
             let c = &e.get("choices")?.as_array()?[0];
-            c.get("delta")?.get("content")?.as_str().map(|s| s.to_string())
+            c.get("delta")?
+                .get("content")?
+                .as_str()
+                .map(|s| s.to_string())
         })
         .collect();
     let mut engine = Engine::new(tiny_model(95), greedy(95));
@@ -343,7 +381,10 @@ fn http_sse_disconnect_cancels_generation() {
         }
         seen.extend_from_slice(&buf[..n]);
     }
-    assert!(seen.windows(4).any(|w| w == b"\r\n\r\n"), "no headers received");
+    assert!(
+        seen.windows(4).any(|w| w == b"\r\n\r\n"),
+        "no headers received"
+    );
     drop(stream);
     let scheduler = handle.scheduler().unwrap().clone();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -352,7 +393,10 @@ fn http_sse_disconnect_cancels_generation() {
         if s.canceled >= 1 {
             break;
         }
-        assert!(Instant::now() < deadline, "expected cancellation, stats: {s:?}");
+        assert!(
+            Instant::now() < deadline,
+            "expected cancellation, stats: {s:?}"
+        );
         thread::sleep(Duration::from_millis(5));
     }
     handle.shutdown();

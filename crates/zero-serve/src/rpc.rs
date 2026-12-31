@@ -67,7 +67,11 @@ impl CaptureTransport {
 }
 
 impl KvTransport for CaptureTransport {
-    fn send_blocks(&mut self, handle: &KvHandle, blocks: Vec<KvBlock>) -> Result<(), TransportError> {
+    fn send_blocks(
+        &mut self,
+        handle: &KvHandle,
+        blocks: Vec<KvBlock>,
+    ) -> Result<(), TransportError> {
         validate_transfer(handle, &blocks)?;
         if self.queued.is_some() {
             return Err(TransportError::DuplicateRequest(handle.request_id));
@@ -81,7 +85,9 @@ impl KvTransport for CaptureTransport {
             Some((h, blocks)) if &h == handle => Ok(blocks),
             Some((h, blocks)) => {
                 self.queued = Some((h, blocks));
-                Err(TransportError::HandleMismatch("queued handle differs".into()))
+                Err(TransportError::HandleMismatch(
+                    "queued handle differs".into(),
+                ))
             }
             None => Err(TransportError::NotFound(handle.request_id)),
         }
@@ -102,8 +108,14 @@ impl OneShotTransport {
 }
 
 impl KvTransport for OneShotTransport {
-    fn send_blocks(&mut self, _handle: &KvHandle, _blocks: Vec<KvBlock>) -> Result<(), TransportError> {
-        Err(TransportError::Io("OneShotTransport is receive-only".into()))
+    fn send_blocks(
+        &mut self,
+        _handle: &KvHandle,
+        _blocks: Vec<KvBlock>,
+    ) -> Result<(), TransportError> {
+        Err(TransportError::Io(
+            "OneShotTransport is receive-only".into(),
+        ))
     }
 
     fn recv_blocks(&mut self, handle: &KvHandle) -> Result<Vec<KvBlock>, TransportError> {
@@ -300,7 +312,8 @@ impl<'a> Reader<'a> {
             return Ok(SamplerOverrides::default());
         }
         let mask = self.u8()?;
-        if mask & !(SAMPLER_TEMP | SAMPLER_TOP_K | SAMPLER_TOP_P | SAMPLER_REP | SAMPLER_SEED) != 0 {
+        if mask & !(SAMPLER_TEMP | SAMPLER_TOP_K | SAMPLER_TOP_P | SAMPLER_REP | SAMPLER_SEED) != 0
+        {
             return Err(TransportError::Corrupt(format!(
                 "unknown sampler override mask {mask}"
             )));
@@ -338,7 +351,9 @@ fn send_msg(stream: &mut TcpStream, msg: &[u8]) -> Result<(), TransportError> {
     stream
         .write_all(msg)
         .map_err(|e| TransportError::Io(e.to_string()))?;
-    stream.flush().map_err(|e| TransportError::Io(e.to_string()))
+    stream
+        .flush()
+        .map_err(|e| TransportError::Io(e.to_string()))
 }
 
 fn recv_msg(stream: &mut TcpStream) -> Result<Vec<u8>, TransportError> {
@@ -427,7 +442,10 @@ fn encode_prefill_err(message: &str) -> Vec<u8> {
 }
 
 enum PrefillReply {
-    Ok { result: PrefillResult, blocks: Vec<KvBlock> },
+    Ok {
+        result: PrefillResult,
+        blocks: Vec<KvBlock>,
+    },
     Err(String),
 }
 
@@ -462,7 +480,11 @@ fn parse_prefill_reply(bytes: &[u8]) -> Result<PrefillReply, TransportError> {
         .map_err(|e| TransportError::Corrupt(format!("KV batch decode failed: {e}")))?;
     validate_transfer(&handle, &blocks)?;
     Ok(PrefillReply::Ok {
-        result: PrefillResult { handle, first_token, context_tail },
+        result: PrefillResult {
+            handle,
+            first_token,
+            context_tail,
+        },
         blocks,
     })
 }
@@ -538,7 +560,13 @@ fn parse_decode_request(
     validate_transfer(&handle, &blocks)?;
     Ok((
         streaming,
-        DecodeRequest { handle, first_token, max_new, eos, context_tail },
+        DecodeRequest {
+            handle,
+            first_token,
+            max_new,
+            eos,
+            context_tail,
+        },
         blocks,
         overrides,
     ))
@@ -684,9 +712,10 @@ pub fn spawn_prefill_service(
                         .map_err(|e| e.to_string());
                     match result {
                         Ok(pr) => {
-                            let blocks = w.transport.take_blocks(&pr.handle).ok_or_else(|| {
-                                "prefill worker did not emit KV blocks".to_string()
-                            });
+                            let blocks = w
+                                .transport
+                                .take_blocks(&pr.handle)
+                                .ok_or_else(|| "prefill worker did not emit KV blocks".to_string());
                             match blocks {
                                 Ok(blocks) => Ok(encode_prefill_ok(&pr, &blocks)),
                                 Err(e) => Ok(encode_prefill_err(&e)),
@@ -700,7 +729,11 @@ pub fn spawn_prefill_service(
                 }
             });
         })?;
-    Ok(ServiceHandle { addr: local_addr, stop, requests })
+    Ok(ServiceHandle {
+        addr: local_addr,
+        stop,
+        requests,
+    })
 }
 
 /// Spawn a TCP decode worker service on `addr` (e.g. `127.0.0.1:0`).
@@ -718,10 +751,7 @@ pub fn spawn_decode_service(
         model,
         sampler,
         block_size,
-        OneShotTransport::new(
-            KvHandle::new(0, 0, block_size, 1, 1, 1),
-            Vec::new(),
-        ),
+        OneShotTransport::new(KvHandle::new(0, 0, block_size, 1, 1, 1), Vec::new()),
     )));
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = Arc::clone(&stop);
@@ -780,7 +810,11 @@ pub fn spawn_decode_service(
                 }
             });
         })?;
-    Ok(ServiceHandle { addr: local_addr, stop, requests })
+    Ok(ServiceHandle {
+        addr: local_addr,
+        stop,
+        requests,
+    })
 }
 
 // ---- clients ----
@@ -966,4 +1000,3 @@ impl DecodeClient {
         }
     }
 }
-

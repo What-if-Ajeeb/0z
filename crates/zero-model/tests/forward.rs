@@ -25,7 +25,11 @@ fn forward_shapes_and_finite() {
     assert!(logits.iter().all(|v| v.is_finite()));
     // KV cache was written for every unique block.
     for layer in 0..model.cfg.effective_depth() {
-        assert!(cache.keys(layer).iter().take(cache.kv_dim()).any(|&v| v != 0.0));
+        assert!(cache
+            .keys(layer)
+            .iter()
+            .take(cache.kv_dim())
+            .any(|&v| v != 0.0));
     }
 }
 
@@ -49,7 +53,10 @@ fn context_overflow_is_reported() {
     assert!(model.forward_token(1, &mut cache, 0).is_ok());
     assert!(model.forward_token(1, &mut cache, 1).is_ok());
     let err = model.forward_token(1, &mut cache, 2).unwrap_err();
-    assert!(matches!(err, ModelError::ContextOverflow { pos: 2, max_seq: 2 }));
+    assert!(matches!(
+        err,
+        ModelError::ContextOverflow { pos: 2, max_seq: 2 }
+    ));
     assert!(matches!(
         model.forward_token(9999, &mut cache, 0),
         Err(ModelError::InvalidToken { .. })

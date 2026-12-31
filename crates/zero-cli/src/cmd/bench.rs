@@ -35,7 +35,12 @@ pub fn run(args: &[String]) -> i32 {
             "--vocab" => a.vocab = Some(val(&mut i)),
             "--random" => a.random = true,
             "--config" => a.config = val(&mut i),
-            "--seed" => a.seed = match val(&mut i).parse() { Ok(v) => v, Err(_) => return fail("invalid --seed") },
+            "--seed" => {
+                a.seed = match val(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => return fail("invalid --seed"),
+                }
+            }
             "--prompt-tokens" => {
                 prompt_tokens = match val(&mut i).parse() {
                     Ok(v) if v > 0 => v,

@@ -42,20 +42,48 @@ pub enum Op {
     Leaf,
     Add(Id, Id),
     /// `A [R, C] + table[row]` broadcast over rows.
-    RowBroadcastAdd { a: Id, table: Id, row: usize },
+    RowBroadcastAdd {
+        a: Id,
+        table: Id,
+        row: usize,
+    },
     Scale(Id, f32),
     /// `A [R, K] @ B [K, N]`
     MatMul(Id, Id),
     /// `A [R, K] @ W^T` where `W [N, K]` -> `[R, N]`
     MatMulT(Id, Id),
-    RmsNorm { x: Id, w: Id, eps: f32 },
-    Rope { x: Id, pos: Vec<usize>, n_heads: usize, head_dim: usize, theta: f32 },
+    RmsNorm {
+        x: Id,
+        w: Id,
+        eps: f32,
+    },
+    Rope {
+        x: Id,
+        pos: Vec<usize>,
+        n_heads: usize,
+        head_dim: usize,
+        theta: f32,
+    },
     SwiGLU(Id, Id),
-    Attention { q: Id, k: Id, v: Id, n_q: usize, n_kv: usize, head_dim: usize },
-    Embedding { w: Id, ids: Vec<u32> },
+    Attention {
+        q: Id,
+        k: Id,
+        v: Id,
+        n_q: usize,
+        n_kv: usize,
+        head_dim: usize,
+    },
+    Embedding {
+        w: Id,
+        ids: Vec<u32>,
+    },
     Moe(MoeCache),
     RouterLoss(RouterLossCache),
-    CrossEntropy { logits: Id, targets: Vec<u32>, mask: Vec<f32> },
+    CrossEntropy {
+        logits: Id,
+        targets: Vec<u32>,
+        mask: Vec<f32>,
+    },
 }
 
 #[derive(Clone)]
@@ -73,7 +101,13 @@ pub struct Tape {
 
 fn matmul_2d(a: &[f32], b: &[f32], m: usize, k: usize, n: usize, out: &mut [f32]) {
     for r in 0..m {
-        matmul_vec(&a[r * k..(r + 1) * k], b, k, n, &mut out[r * n..(r + 1) * n]);
+        matmul_vec(
+            &a[r * k..(r + 1) * k],
+            b,
+            k,
+            n,
+            &mut out[r * n..(r + 1) * n],
+        );
     }
 }
 
@@ -209,8 +243,18 @@ impl Tape {
         requires_grad: bool,
     ) -> Id {
         debug_assert_eq!(rows * cols, data.len());
-        let grad = if requires_grad { vec![0.0; data.len()] } else { Vec::new() };
-        self.nodes.push(Node { rows, cols, data, grad, op });
+        let grad = if requires_grad {
+            vec![0.0; data.len()]
+        } else {
+            Vec::new()
+        };
+        self.nodes.push(Node {
+            rows,
+            cols,
+            data,
+            grad,
+            op,
+        });
         self.nodes.len() - 1
     }
 
@@ -310,9 +354,27 @@ impl Tape {
         assert_eq!(pos.len(), r);
         let mut out = nx.data.clone();
         for i in 0..r {
-            zero_cpu::rope(&mut out[i * c..(i + 1) * c], n_heads, head_dim, pos[i], theta);
+            zero_cpu::rope(
+                &mut out[i * c..(i + 1) * c],
+                n_heads,
+                head_dim,
+                pos[i],
+                theta,
+            );
         }
-        self.push(r, c, out, Op::Rope { x, pos, n_heads, head_dim, theta }, true)
+        self.push(
+            r,
+            c,
+            out,
+            Op::Rope {
+                x,
+                pos,
+                n_heads,
+                head_dim,
+                theta,
+            },
+            true,
+        )
     }
 
     pub fn swiglu(&mut self, g: Id, u: Id) -> Id {
@@ -323,7 +385,15 @@ impl Tape {
         self.push(ng.rows, ng.cols, out, Op::SwiGLU(g, u), true)
     }
 
-    pub fn attention(&mut self, q: Id, k: Id, v: Id, n_q: usize, n_kv: usize, head_dim: usize) -> Id {
+    pub fn attention(
+        &mut self,
+        q: Id,
+        k: Id,
+        v: Id,
+        n_q: usize,
+        n_kv: usize,
+        head_dim: usize,
+    ) -> Id {
         let (nq, nk, nv) = (&self.nodes[q], &self.nodes[k], &self.nodes[v]);
         let t = nq.rows;
         assert_eq!(nk.rows, t);
@@ -342,13 +412,15 @@ impl Tape {
                 let qh = &nq.data[row * q_dim + h * head_dim..row * q_dim + (h + 1) * head_dim];
                 let mut scores = vec![0.0f32; row + 1];
                 for s in 0..=row {
-                    let kh = &nk.data[s * kv_dim + kv_h * head_dim..s * kv_dim + (kv_h + 1) * head_dim];
+                    let kh =
+                        &nk.data[s * kv_dim + kv_h * head_dim..s * kv_dim + (kv_h + 1) * head_dim];
                     scores[s] = dot(qh, kh) * scale;
                 }
                 softmax(&mut scores);
                 let oh = &mut out[row * q_dim + h * head_dim..row * q_dim + (h + 1) * head_dim];
                 for s in 0..=row {
-                    let vh = &nv.data[s * kv_dim + kv_h * head_dim..s * kv_dim + (kv_h + 1) * head_dim];
+                    let vh =
+                        &nv.data[s * kv_dim + kv_h * head_dim..s * kv_dim + (kv_h + 1) * head_dim];
                     let p = scores[s];
                     for dd in 0..head_dim {
                         oh[dd] += p * vh[dd];
@@ -356,7 +428,20 @@ impl Tape {
                 }
             }
         }
-        self.push(t, q_dim, out, Op::Attention { q, k, v, n_q, n_kv, head_dim }, true)
+        self.push(
+            t,
+            q_dim,
+            out,
+            Op::Attention {
+                q,
+                k,
+                v,
+                n_q,
+                n_kv,
+                head_dim,
+            },
+            true,
+        )
     }
 
     pub fn embedding(&mut self, w: Id, ids: &[u32]) -> Id {
@@ -367,7 +452,16 @@ impl Tape {
             let t = t as usize;
             data.extend_from_slice(&nw.data[t * d..(t + 1) * d]);
         }
-        self.push(ids.len(), d, data, Op::Embedding { w, ids: ids.to_vec() }, true)
+        self.push(
+            ids.len(),
+            d,
+            data,
+            Op::Embedding {
+                w,
+                ids: ids.to_vec(),
+            },
+            true,
+        )
     }
 
     pub fn cross_entropy(&mut self, logits: Id, targets: &[u32]) -> Id {
@@ -410,7 +504,11 @@ impl Tape {
             1,
             1,
             vec![loss],
-            Op::CrossEntropy { logits, targets: targets.to_vec(), mask: weights },
+            Op::CrossEntropy {
+                logits,
+                targets: targets.to_vec(),
+                mask: weights,
+            },
             true,
         )
     }
@@ -437,7 +535,13 @@ impl Tape {
         // Router logits + softmax (all experts) for RouterLoss.
         let mut logits = vec![0.0f32; r * n_exp];
         for t in 0..r {
-            matmul_vec(&nx.data[t * d..(t + 1) * d], &rw.data, d, n_exp, &mut logits[t * n_exp..(t + 1) * n_exp]);
+            matmul_vec(
+                &nx.data[t * d..(t + 1) * d],
+                &rw.data,
+                d,
+                n_exp,
+                &mut logits[t * n_exp..(t + 1) * n_exp],
+            );
         }
         let mut probs = logits.clone();
         for t in 0..r {
@@ -483,7 +587,14 @@ impl Tape {
             let xrow = &nx.data[t * d..(t + 1) * d];
             let mut y = vec![0.0f32; d];
             for (g, u, dn) in &shared {
-                let eo = expert_out(xrow, d, ff, &self.nodes[*g].data, &self.nodes[*u].data, &self.nodes[*dn].data);
+                let eo = expert_out(
+                    xrow,
+                    d,
+                    ff,
+                    &self.nodes[*g].data,
+                    &self.nodes[*u].data,
+                    &self.nodes[*dn].data,
+                );
                 for i in 0..d {
                     y[i] += eo[i];
                 }
@@ -491,7 +602,14 @@ impl Tape {
             let mut tok_outs = Vec::with_capacity(selected[t].len());
             for &(e, w) in &selected[t] {
                 let (g, u, dn) = routed[e];
-                let eo = expert_out(xrow, d, ff, &self.nodes[g].data, &self.nodes[u].data, &self.nodes[dn].data);
+                let eo = expert_out(
+                    xrow,
+                    d,
+                    ff,
+                    &self.nodes[g].data,
+                    &self.nodes[u].data,
+                    &self.nodes[dn].data,
+                );
                 for i in 0..d {
                     y[i] += w * eo[i];
                 }
@@ -501,7 +619,18 @@ impl Tape {
             outs.push(tok_outs);
         }
 
-        let cache = MoeCache { x, router_w, shared, routed, r, d, ff, top_k, selected, outs };
+        let cache = MoeCache {
+            x,
+            router_w,
+            shared,
+            routed,
+            r,
+            d,
+            ff,
+            top_k,
+            selected,
+            outs,
+        };
         let out_id = self.push(r, d, out, Op::Moe(cache), true);
         let rcache = RouterLossCache {
             x,
@@ -625,17 +754,23 @@ impl Tape {
                 self.add_grad(x, &dx);
                 self.add_grad(w, &dw);
             }
-            Op::Rope { x, pos, n_heads, head_dim, theta } => {
+            Op::Rope {
+                x,
+                pos,
+                n_heads,
+                head_dim,
+                theta,
+            } => {
                 let nx = self.nodes[x].clone();
                 let c = n_heads * head_dim;
                 let half = head_dim / 2;
                 let mut dx = vec![0.0f32; nx.rows * c];
-                for row in 0..nx.rows {
+                for (row, &p) in pos.iter().take(nx.rows).enumerate() {
                     for h in 0..n_heads {
                         let base = row * c + h * head_dim;
                         for i in 0..half {
                             let freq = 1.0 / theta.powf((2 * i) as f32 / head_dim as f32);
-                            let (sin, cos) = (pos[row] as f32 * freq).sin_cos();
+                            let (sin, cos) = (p as f32 * freq).sin_cos();
                             let g0 = g[base + i];
                             let g1 = g[base + half + i];
                             dx[base + i] = g0 * cos + g1 * sin;
@@ -660,7 +795,14 @@ impl Tape {
                 self.add_grad(gate, &dg);
                 self.add_grad(up, &du);
             }
-            Op::Attention { q, k, v, n_q, n_kv, head_dim } => {
+            Op::Attention {
+                q,
+                k,
+                v,
+                n_q,
+                n_kv,
+                head_dim,
+            } => {
                 let (nq, nk, nv) = (
                     self.nodes[q].clone(),
                     self.nodes[k].clone(),
@@ -680,9 +822,9 @@ impl Tape {
                         let qo = row * q_dim + h * head_dim;
                         let qh = &nq.data[qo..qo + head_dim];
                         let mut scores = vec![0.0f32; row + 1];
-                        for s in 0..=row {
+                        for (s, score) in scores.iter_mut().enumerate() {
                             let ko = s * kv_dim + kv_h * head_dim;
-                            scores[s] = dot(qh, &nk.data[ko..ko + head_dim]) * scale;
+                            *score = dot(qh, &nk.data[ko..ko + head_dim]) * scale;
                         }
                         softmax(&mut scores);
                         let dout = &g[qo..qo + head_dim];
@@ -722,7 +864,11 @@ impl Tape {
                 }
                 self.add_grad(w, &dw);
             }
-            Op::CrossEntropy { logits, targets, mask } => {
+            Op::CrossEntropy {
+                logits,
+                targets,
+                mask,
+            } => {
                 let nl = self.nodes[logits].clone();
                 let (t, v) = (nl.rows, nl.cols);
                 let gs = g[0];

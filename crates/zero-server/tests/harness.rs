@@ -69,30 +69,58 @@ fn user_simulating_harness_binary_passes_against_server() {
         "harness failed\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     let report = parse_json(&stdout).expect("harness JSON report");
-    assert_eq!(report.get("object").unwrap().as_str(), Some("0z.harness.v1"));
+    assert_eq!(
+        report.get("object").unwrap().as_str(),
+        Some("0z.harness.v1")
+    );
     assert_eq!(report.get("status").unwrap().as_str(), Some("pass"));
     assert_eq!(report.get("failed").unwrap().as_u64(), Some(0));
     assert_eq!(report.get("users").unwrap().as_u64(), Some(2));
     assert_eq!(report.get("completions").unwrap().as_u64(), Some(4));
     assert_eq!(report.get("stream_completions").unwrap().as_u64(), Some(2));
     assert_eq!(
-        report.get("checks").unwrap().get("preflight_ok").unwrap().as_u64(),
+        report
+            .get("checks")
+            .unwrap()
+            .get("preflight_ok")
+            .unwrap()
+            .as_u64(),
         Some(3)
     );
     assert_eq!(
-        report.get("checks").unwrap().get("health_ok").unwrap().as_u64(),
+        report
+            .get("checks")
+            .unwrap()
+            .get("health_ok")
+            .unwrap()
+            .as_u64(),
         Some(2)
     );
     assert_eq!(
-        report.get("checks").unwrap().get("models_ok").unwrap().as_u64(),
+        report
+            .get("checks")
+            .unwrap()
+            .get("models_ok")
+            .unwrap()
+            .as_u64(),
         Some(2)
     );
     assert_eq!(
-        report.get("checks").unwrap().get("tokenize_ok").unwrap().as_u64(),
+        report
+            .get("checks")
+            .unwrap()
+            .get("tokenize_ok")
+            .unwrap()
+            .as_u64(),
         Some(2)
     );
     assert_eq!(
-        report.get("checks").unwrap().get("chat_ok").unwrap().as_u64(),
+        report
+            .get("checks")
+            .unwrap()
+            .get("chat_ok")
+            .unwrap()
+            .as_u64(),
         Some(2)
     );
     assert_eq!(report.get("tokens_generated").unwrap().as_u64(), Some(16));

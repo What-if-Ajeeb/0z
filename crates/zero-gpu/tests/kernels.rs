@@ -42,7 +42,9 @@ fn rand_vec(seed: u64, n: usize) -> Vec<f32> {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     };
-    (0..n).map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0).collect()
+    (0..n)
+        .map(|_| ((next() >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0)
+        .collect()
 }
 
 fn assert_close(got: &[f32], want: &[f32], what: &str, tol: f32) {
@@ -127,7 +129,9 @@ fn kernels_elementwise_and_memory_ops() {
     let g = upload(&dev, &g0);
     let m = upload(&dev, &m0);
     let v = upload(&dev, &v0);
-    let (lr, b1, b2, eps, wd, bc1, bc2, gs) = (1e-3f32, 0.9f32, 0.95f32, 1e-8f32, 0.01f32, 0.5f32, 0.75f32, 0.8f32);
+    let (lr, b1, b2, eps, wd, bc1, bc2, gs) = (
+        1e-3f32, 0.9f32, 0.95f32, 1e-8f32, 0.01f32, 0.5f32, 0.75f32, 0.8f32,
+    );
     dev.adamw_step_f32(&p, &g, &m, &v, n, lr, b1, b2, eps, wd, bc1, bc2, gs)
         .unwrap();
     for j in 0..n {
@@ -182,7 +186,8 @@ fn kernels_gemm_all_transposes_and_accum() {
             let ab = upload(&dev, &stored_a);
             let bb = upload(&dev, &stored_b);
             let out = zeros(&dev, m * n);
-            dev.gemm_f32(&ab, &bb, &out, m, k, n, ta, tb, false).unwrap();
+            dev.gemm_f32(&ab, &bb, &out, m, k, n, ta, tb, false)
+                .unwrap();
             assert_close(&download(&out, m * n), &expected, "gemm", 1e-4);
 
             let c0 = rand_vec(13, m * n);
@@ -240,7 +245,12 @@ fn kernels_rmsnorm_rope_swiglu_fwd_bwd() {
             want_dx[r * cols + j] = dyr[j] * w[j] * inv - xr[j] * coeff;
         }
     }
-    assert_close(&download(&dxb, rows * cols), &want_dx, "rmsnorm bwd dx", 1e-4);
+    assert_close(
+        &download(&dxb, rows * cols),
+        &want_dx,
+        "rmsnorm bwd dx",
+        1e-4,
+    );
     assert_close(&download(&dwb, cols), &want_dw, "rmsnorm bwd dw", 1e-4);
 
     // SwiGLU forward + backward.
@@ -277,10 +287,17 @@ fn kernels_rmsnorm_rope_swiglu_fwd_bwd() {
     let xb = upload(&dev, &x);
     let yb = zeros(&dev, rows * cols);
     yb.copy_from_device(&xb).unwrap();
-    dev.rope_f32(&yb, rows, n_heads, head_dim, 2, 10000.0).unwrap();
+    dev.rope_f32(&yb, rows, n_heads, head_dim, 2, 10000.0)
+        .unwrap();
     let mut want_y = x.clone();
     for r in 0..rows {
-        zero_cpu::rope(&mut want_y[r * cols..(r + 1) * cols], n_heads, head_dim, 2 + r, 10000.0);
+        zero_cpu::rope(
+            &mut want_y[r * cols..(r + 1) * cols],
+            n_heads,
+            head_dim,
+            2 + r,
+            10000.0,
+        );
     }
     assert_close(&download(&yb, rows * cols), &want_y, "rope fwd", 1e-4);
 
@@ -332,13 +349,13 @@ fn kernels_attention_fwd_bwd() {
             let kv_h = h / group;
             let qo = row * q_dim + h * head_dim;
             let mut scores = vec![0.0f32; row + 1];
-            for s in 0..=row {
+            for (s, score) in scores.iter_mut().enumerate() {
                 let ko = s * kv_dim + kv_h * head_dim;
                 let mut d = 0.0f32;
                 for i in 0..head_dim {
                     d += q[qo + i] * k[ko + i];
                 }
-                scores[s] = d * scale;
+                *score = d * scale;
             }
             let p = softmax_host(&scores);
             for s in 0..=row {
@@ -357,18 +374,7 @@ fn kernels_attention_fwd_bwd() {
     let dkb = zeros(&dev, t * kv_dim);
     let dvb = zeros(&dev, t * kv_dim);
     dev.attention_bwd_f32(
-        &qb,
-        &kb,
-        &vb,
-        &outb,
-        &doutb,
-        &dqb,
-        &dkb,
-        &dvb,
-        t,
-        n_q,
-        n_kv,
-        head_dim,
+        &qb, &kb, &vb, &outb, &doutb, &dqb, &dkb, &dvb, t, n_q, n_kv, head_dim,
     )
     .unwrap();
 
@@ -428,14 +434,20 @@ fn kernels_row_ops_and_cross_entropy() {
     let src = rand_vec(42, rows * cols);
     let srcb = upload(&dev, &src);
     let dstb = zeros(&dev, table_rows * cols);
-    dev.scatter_add_rows_f32(&dstb, &idsb, &srcb, rows, cols).unwrap();
+    dev.scatter_add_rows_f32(&dstb, &idsb, &srcb, rows, cols)
+        .unwrap();
     let mut want_dst = vec![0.0f32; table_rows * cols];
     for (r, &id) in ids_u.iter().enumerate() {
         for j in 0..cols {
             want_dst[id as usize * cols + j] += src[r * cols + j];
         }
     }
-    assert_close(&download(&dstb, table_rows * cols), &want_dst, "scatter_add_rows", 1e-5);
+    assert_close(
+        &download(&dstb, table_rows * cols),
+        &want_dst,
+        "scatter_add_rows",
+        1e-5,
+    );
 
     let weights = rand_vec(43, rows);
     let wb = upload(&dev, &weights);
@@ -461,7 +473,12 @@ fn kernels_row_ops_and_cross_entropy() {
     let want_scaled: Vec<f32> = (0..rows * cols)
         .map(|i| srows[i] * weights[i / cols])
         .collect();
-    assert_close(&download(&srowsb, rows * cols), &want_scaled, "scale_rows", 1e-6);
+    assert_close(
+        &download(&srowsb, rows * cols),
+        &want_scaled,
+        "scale_rows",
+        1e-6,
+    );
 
     // row_dot
     let a = rand_vec(45, rows * cols);
@@ -480,11 +497,17 @@ fn kernels_row_ops_and_cross_entropy() {
     let xb = upload(&dev, &rand_vec(48, rows * cols));
     let x = download(&xb, rows * cols);
     let outb = zeros(&dev, rows * cols);
-    dev.row_broadcast_add_f32(&xb, &table3b, &outb, 2, rows, cols).unwrap();
+    dev.row_broadcast_add_f32(&xb, &table3b, &outb, 2, rows, cols)
+        .unwrap();
     let want_bc: Vec<f32> = (0..rows * cols)
         .map(|i| x[i] + table3[2 * cols + (i % cols)])
         .collect();
-    assert_close(&download(&outb, rows * cols), &want_bc, "row_broadcast_add", 1e-6);
+    assert_close(
+        &download(&outb, rows * cols),
+        &want_bc,
+        "row_broadcast_add",
+        1e-6,
+    );
 
     let dy = rand_vec(49, rows * cols);
     let dyb = upload(&dev, &dy);
@@ -513,12 +536,17 @@ fn kernels_row_ops_and_cross_entropy() {
         let mx = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let lse = mx + row.iter().map(|x| (x - mx).exp()).sum::<f32>().ln();
         let stable = lse - row[targets_u[r] as usize];
-        assert!((loss_host[r] - stable).abs() < 1e-4, "ce row {r}: {} vs {stable}", loss_host[r]);
+        assert!(
+            (loss_host[r] - stable).abs() < 1e-4,
+            "ce row {r}: {} vs {stable}",
+            loss_host[r]
+        );
     }
 
     let gs = 0.7f32;
     let dlogitsb = zeros(&dev, t * v);
-    dev.cross_entropy_bwd_f32(&lb, &tb, &dlogitsb, t, v, gs).unwrap();
+    dev.cross_entropy_bwd_f32(&lb, &tb, &dlogitsb, t, v, gs)
+        .unwrap();
     let got_dl = download(&dlogitsb, t * v);
     let mut want_dl = vec![0.0f32; t * v];
     for r in 0..t {

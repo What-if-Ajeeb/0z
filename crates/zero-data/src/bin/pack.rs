@@ -25,37 +25,58 @@ fn main() {
         let flag = raw[i].as_str();
         let value = |i: &mut usize| -> String {
             *i += 1;
-            if *i >= raw.len() { fail(&format!("missing value for {flag}")); }
+            if *i >= raw.len() {
+                fail(&format!("missing value for {flag}"));
+            }
             raw[*i].clone()
         };
         match flag {
             "--out-dir" => out_dir = Some(value(&mut i)),
             "--name" => name = value(&mut i),
             "--tokens-per-shard" => {
-                tokens_per_shard = match value(&mut i).parse() { Ok(v) if v > 0 => v, _ => fail("invalid --tokens-per-shard") };
+                tokens_per_shard = match value(&mut i).parse() {
+                    Ok(v) if v > 0 => v,
+                    _ => fail("invalid --tokens-per-shard"),
+                };
             }
-            "-h" | "--help" => { eprintln!("{USAGE}"); std::process::exit(0); }
+            "-h" | "--help" => {
+                eprintln!("{USAGE}");
+                std::process::exit(0);
+            }
             other if other.starts_with("--") => fail(&format!("unknown argument: {other}")),
             other => inputs.push(other.to_string()),
         }
         i += 1;
     }
-    let Some(out_dir) = out_dir else { fail("--out-dir is required"); };
-    if inputs.is_empty() { fail("at least one input shard is required"); }
+    let Some(out_dir) = out_dir else {
+        fail("--out-dir is required");
+    };
+    if inputs.is_empty() {
+        fail("at least one input shard is required");
+    }
     let mut shards = Vec::new();
     for path in &inputs {
         match fs::read(path) {
             Ok(b) => shards.push(b),
-            Err(e) => { eprintln!("cannot read {path}: {e}"); std::process::exit(1); }
+            Err(e) => {
+                eprintln!("cannot read {path}: {e}");
+                std::process::exit(1);
+            }
         }
     }
     let packed = match pack_shards(&shards, tokens_per_shard) {
         Ok(p) => p,
-        Err(e) => { eprintln!("pack failed: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("pack failed: {e}");
+            std::process::exit(1);
+        }
     };
     let files = match write_shards(Path::new(&out_dir), &name, &packed) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot write shards: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot write shards: {e}");
+            std::process::exit(1);
+        }
     };
     let mut total = 0u64;
     for f in &files {

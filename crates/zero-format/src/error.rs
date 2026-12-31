@@ -3,13 +3,21 @@ use std::fmt;
 #[derive(Debug)]
 pub enum FormatError {
     Io(std::io::Error),
-    BadMagic { expected: &'static str, got: [u8; 8] },
+    BadMagic {
+        expected: &'static str,
+        got: [u8; 8],
+    },
     UnsupportedVersion(u32),
     InvalidHeader(String),
     InvalidUtf8,
     DuplicateTensor(String),
     TensorNotFound(String),
-    OutOfBounds { name: String, offset: u64, len: u64, data_len: u64 },
+    OutOfBounds {
+        name: String,
+        offset: u64,
+        len: u64,
+        data_len: u64,
+    },
 }
 
 impl fmt::Display for FormatError {
@@ -24,7 +32,12 @@ impl fmt::Display for FormatError {
             FormatError::InvalidUtf8 => write!(f, "invalid utf-8 in config"),
             FormatError::DuplicateTensor(n) => write!(f, "duplicate tensor '{n}'"),
             FormatError::TensorNotFound(n) => write!(f, "tensor '{n}' not found"),
-            FormatError::OutOfBounds { name, offset, len, data_len } => write!(
+            FormatError::OutOfBounds {
+                name,
+                offset,
+                len,
+                data_len,
+            } => write!(
                 f,
                 "tensor '{name}' out of bounds: offset={offset} len={len} data_len={data_len}"
             ),

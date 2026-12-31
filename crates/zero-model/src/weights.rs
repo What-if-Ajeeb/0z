@@ -111,7 +111,7 @@ impl Weights {
 
     /// Total number of stored floats.
     pub fn numel(&self) -> usize {
-        let mut n = self.embed.len() + self.blocks.len() * 0 + self.loop_embed.len() + self.final_norm.len();
+        let mut n = self.embed.len() + self.loop_embed.len() + self.final_norm.len();
         if let Some(h) = &self.head {
             n += h.len();
         }
@@ -169,9 +169,13 @@ impl Weights {
                 });
             }
             let mut v = Vec::with_capacity(numel);
-            for c in bytes.chunks_exact(4) {
-                v.push(f32::from_le_bytes(c.try_into().unwrap()));
-            }
+            v.extend(
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| f32::from_le_bytes(*c)),
+            );
             Ok(v)
         };
 
@@ -208,7 +212,13 @@ impl Weights {
             });
         }
 
-        Ok(Weights { embed, blocks, loop_embed, final_norm, head })
+        Ok(Weights {
+            embed,
+            blocks,
+            loop_embed,
+            final_norm,
+            head,
+        })
     }
 
     /// Convert to a `.0z` model file writer. `config_toml` is stored verbatim.
@@ -228,7 +238,11 @@ impl Weights {
             w.add_tensor(name, Dtype::F32, shape, 0, bytes);
         };
 
-        put("embed.weight".into(), &[vocab as u32, d as u32], &self.embed);
+        put(
+            "embed.weight".into(),
+            &[vocab as u32, d as u32],
+            &self.embed,
+        );
         put(
             "loop_embed.weight".into(),
             &[cfg.loops as u32, d as u32],
@@ -236,7 +250,10 @@ impl Weights {
         );
         put("final_norm.weight".into(), &[d as u32], &self.final_norm);
         if !cfg.tie_embeddings {
-            let head = self.head.as_ref().expect("untied config must have head.weight");
+            let head = self
+                .head
+                .as_ref()
+                .expect("untied config must have head.weight");
             put("head.weight".into(), &[d as u32, vocab as u32], head);
         }
         for (u, b) in self.blocks.iter().enumerate() {
@@ -283,7 +300,15 @@ fn put_expert(
     ff: usize,
     e: &ExpertWeights,
 ) {
-    put(format!("{prefix}.gate.weight"), &[d as u32, ff as u32], &e.gate);
+    put(
+        format!("{prefix}.gate.weight"),
+        &[d as u32, ff as u32],
+        &e.gate,
+    );
     put(format!("{prefix}.up.weight"), &[d as u32, ff as u32], &e.up);
-    put(format!("{prefix}.down.weight"), &[ff as u32, d as u32], &e.down);
+    put(
+        format!("{prefix}.down.weight"),
+        &[ff as u32, d as u32],
+        &e.down,
+    );
 }

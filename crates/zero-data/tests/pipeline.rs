@@ -99,7 +99,12 @@ fn pipeline_binaries_produce_valid_shards() {
     let staged = base.join("staged");
     let out = run(
         env!("CARGO_BIN_EXE_0z-data-fetch"),
-        &["--manifest", manifest.to_str().unwrap(), "--out", staged.to_str().unwrap()],
+        &[
+            "--manifest",
+            manifest.to_str().unwrap(),
+            "--out",
+            staged.to_str().unwrap(),
+        ],
     );
     assert!(out.contains("fetch:"), "fetch output: {out}");
     assert!(staged.join("staged/en.txt").exists());
@@ -108,7 +113,12 @@ fn pipeline_binaries_produce_valid_shards() {
     let docs = base.join("docs.0zdocs");
     let extracted = run(
         env!("CARGO_BIN_EXE_0z-data-extract"),
-        &["--input", staged.join("staged").to_str().unwrap(), "--out", docs.to_str().unwrap()],
+        &[
+            "--input",
+            staged.join("staged").to_str().unwrap(),
+            "--out",
+            docs.to_str().unwrap(),
+        ],
     );
     assert!(extracted.contains("docs="), "extract output: {extracted}");
     assert!(read_docs(&docs).len() >= 17);
@@ -139,7 +149,12 @@ fn pipeline_binaries_produce_valid_shards() {
     assert!(!kept.iter().any(|d| d.contains("secret()")));
     assert!(!kept.iter().any(|d| d.contains("color: red")));
     // English doc kept exactly once (duplicate removed).
-    assert_eq!(kept.iter().filter(|d| d.contains("The quick brown fox")).count(), 1);
+    assert_eq!(
+        kept.iter()
+            .filter(|d| d.contains("The quick brown fox"))
+            .count(),
+        1
+    );
 
     // tok -> train/val shards
     let vocab_path = base.join("base.0ztok");

@@ -166,7 +166,9 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn skip_ws(&mut self) {
-        while self.pos < self.bytes.len() && matches!(self.bytes[self.pos], b' ' | b'\n' | b'\r' | b'\t') {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\n' | b'\r' | b'\t')
+        {
             self.pos += 1;
         }
     }
@@ -182,7 +184,10 @@ impl<'a> Parser<'a> {
             self.pos += 1;
             Ok(())
         } else {
-            Err(JsonError(format!("expected '{}' at byte {}", b as char, self.pos)))
+            Err(JsonError(format!(
+                "expected '{}' at byte {}",
+                b as char, self.pos
+            )))
         }
     }
 
@@ -216,7 +221,12 @@ impl<'a> Parser<'a> {
                             self.pos += 1;
                             break;
                         }
-                        _ => return Err(JsonError(format!("expected ',' or ']' at byte {}", self.pos))),
+                        _ => {
+                            return Err(JsonError(format!(
+                                "expected ',' or ']' at byte {}",
+                                self.pos
+                            )))
+                        }
                     }
                 }
                 Ok(JsonValue::Array(items))
@@ -239,7 +249,12 @@ impl<'a> Parser<'a> {
                             self.pos += 1;
                             break;
                         }
-                        _ => return Err(JsonError(format!("expected ',' or '}}' at byte {}", self.pos))),
+                        _ => {
+                            return Err(JsonError(format!(
+                                "expected ',' or '}}' at byte {}",
+                                self.pos
+                            )))
+                        }
                     }
                 }
                 Ok(JsonValue::Object(fields))
@@ -329,19 +344,27 @@ impl<'a> Parser<'a> {
             self.pos += 1;
         }
         while self.pos < self.bytes.len()
-            && matches!(self.bytes[self.pos], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+            && matches!(
+                self.bytes[self.pos],
+                b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-'
+            )
         {
             self.pos += 1;
         }
         let s = std::str::from_utf8(&self.bytes[start..self.pos])
             .map_err(|_| JsonError("bad number".into()))?;
-        let v: f64 = s.parse().map_err(|_| JsonError(format!("bad number '{s}'")))?;
+        let v: f64 = s
+            .parse()
+            .map_err(|_| JsonError(format!("bad number '{s}'")))?;
         Ok(JsonValue::Number(v))
     }
 }
 
 pub fn parse_json(text: &str) -> Result<JsonValue, JsonError> {
-    let mut p = Parser { bytes: text.as_bytes(), pos: 0 };
+    let mut p = Parser {
+        bytes: text.as_bytes(),
+        pos: 0,
+    };
     let v = p.parse_value()?;
     p.skip_ws();
     if p.pos != p.bytes.len() {
@@ -357,22 +380,31 @@ mod tests {
     #[test]
     fn roundtrip_object_with_unicode_and_escapes() {
         let v = JsonValue::Object(vec![
-            ("name".into(), JsonValue::String("বাংলা \"quoted\"\nline".into())),
+            (
+                "name".into(),
+                JsonValue::String("বাংলা \"quoted\"\nline".into()),
+            ),
             ("n".into(), JsonValue::Number(12.5)),
             ("zero".into(), JsonValue::Number(0.0)),
             ("flag".into(), JsonValue::Bool(true)),
-            ("arr".into(), JsonValue::Array(vec![
-                JsonValue::Null,
-                JsonValue::Object(vec![("k".into(), JsonValue::String("v\\x".into()))]),
-            ])),
+            (
+                "arr".into(),
+                JsonValue::Array(vec![
+                    JsonValue::Null,
+                    JsonValue::Object(vec![("k".into(), JsonValue::String("v\\x".into()))]),
+                ]),
+            ),
         ]);
         let s = v.to_json_string();
         let parsed = parse_json(&s).unwrap();
-        assert_eq!(parsed.get("name").unwrap().as_str(), Some("বাংলা \"quoted\"\nline"));
+        assert_eq!(
+            parsed.get("name").unwrap().as_str(),
+            Some("বাংলা \"quoted\"\nline")
+        );
         assert_eq!(parsed.get("n").unwrap().as_f64(), Some(12.5));
         assert_eq!(parsed.get("flag").unwrap().as_bool(), Some(true));
         assert_eq!(parsed.get("arr").unwrap().as_array().unwrap().len(), 2);
-        assert_eq!(parse_json(&"hello").unwrap_err().0.len() > 0, true);
+        assert!(!parse_json("hello").unwrap_err().0.is_empty());
     }
 
     #[test]

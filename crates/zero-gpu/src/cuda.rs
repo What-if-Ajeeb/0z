@@ -190,11 +190,18 @@ impl CudaLib {
         let cu_get_error_string = sym!("cuGetErrorString", CuGetErrorString);
 
         // Optional: some very old drivers only export the unversioned name.
-        let mut release_ptr =
-            unsafe { dlsym(handle, "cuDevicePrimaryCtxRelease_v2\0".as_ptr() as *const c_char) };
+        let mut release_ptr = unsafe {
+            dlsym(
+                handle,
+                c"cuDevicePrimaryCtxRelease_v2".as_ptr() as *const c_char,
+            )
+        };
         if release_ptr.is_null() {
             release_ptr = unsafe {
-                dlsym(handle, "cuDevicePrimaryCtxRelease\0".as_ptr() as *const c_char)
+                dlsym(
+                    handle,
+                    c"cuDevicePrimaryCtxRelease".as_ptr() as *const c_char,
+                )
             };
         }
         let cu_device_primary_ctx_release = if release_ptr.is_null() {
@@ -246,7 +253,11 @@ impl CudaLib {
         if code == CUDA_SUCCESS {
             Ok(())
         } else {
-            Err(GpuError::Cuda { function, code, message: self.error_message(code) })
+            Err(GpuError::Cuda {
+                function,
+                code,
+                message: self.error_message(code),
+            })
         }
     }
 }
@@ -350,7 +361,10 @@ impl CudaDevice {
                 )));
             }
             let mut device: CUdevice = 0;
-            lib.check("cuDeviceGet", (lib.cu_device_get)(&mut device, ordinal as c_int))?;
+            lib.check(
+                "cuDeviceGet",
+                (lib.cu_device_get)(&mut device, ordinal as c_int),
+            )?;
 
             let mut ctx: CUcontext = std::ptr::null_mut();
             lib.check(
@@ -421,9 +435,9 @@ impl CudaDevice {
 
     pub fn synchronize(&self) -> Result<(), GpuError> {
         self.inner.set_current()?;
-        self.inner
-            .lib
-            .check("cuCtxSynchronize", unsafe { (self.inner.lib.cu_ctx_synchronize)() })
+        self.inner.lib.check("cuCtxSynchronize", unsafe {
+            (self.inner.lib.cu_ctx_synchronize)()
+        })
     }
 
     /// Allocate `bytes` of device memory. Zero-sized allocations are rejected.
@@ -445,7 +459,11 @@ impl CudaDevice {
                 ),
             });
         }
-        Ok(DeviceBuffer { inner: Arc::clone(&self.inner), ptr, bytes })
+        Ok(DeviceBuffer {
+            inner: Arc::clone(&self.inner),
+            ptr,
+            bytes,
+        })
     }
 
     /// Allocate zero-filled device memory.
@@ -540,11 +558,16 @@ impl CudaDevice {
     }
 
     fn grid_1d(n: usize) -> (u32, u32, u32) {
-        (((n + 255) / 256).max(1) as u32, 1, 1)
+        (n.div_ceil(256).max(1) as u32, 1, 1)
     }
 
     /// Cast f32 -> bf16 elementwise: `y[0..n] = bf16(x[0..n])`.
-    pub fn cast_f32_to_bf16(&self, x: &DeviceBuffer, y: &DeviceBuffer, n: usize) -> Result<(), GpuError> {
+    pub fn cast_f32_to_bf16(
+        &self,
+        x: &DeviceBuffer,
+        y: &DeviceBuffer,
+        n: usize,
+    ) -> Result<(), GpuError> {
         Self::require_bytes(x, n * 4, "cast_f32_to_bf16 x")?;
         Self::require_bytes(y, n * 2, "cast_f32_to_bf16 y")?;
         let mut args = KernelArgs::new();
@@ -553,7 +576,12 @@ impl CudaDevice {
     }
 
     /// Cast bf16 -> f32 elementwise.
-    pub fn cast_bf16_to_f32(&self, x: &DeviceBuffer, y: &DeviceBuffer, n: usize) -> Result<(), GpuError> {
+    pub fn cast_bf16_to_f32(
+        &self,
+        x: &DeviceBuffer,
+        y: &DeviceBuffer,
+        n: usize,
+    ) -> Result<(), GpuError> {
         Self::require_bytes(x, n * 2, "cast_bf16_to_f32 x")?;
         Self::require_bytes(y, n * 4, "cast_bf16_to_f32 y")?;
         let mut args = KernelArgs::new();
@@ -576,7 +604,9 @@ impl CudaDevice {
         accum: bool,
     ) -> Result<(), GpuError> {
         if m == 0 || k == 0 || n == 0 {
-            return Err(GpuError::InvalidArgument("gemm_f32 dimensions must be > 0".into()));
+            return Err(GpuError::InvalidArgument(
+                "gemm_f32 dimensions must be > 0".into(),
+            ));
         }
         Self::require_bytes(a, m * k * 4, "gemm_f32 A")?;
         Self::require_bytes(b, k * n * 4, "gemm_f32 B")?;
@@ -591,7 +621,7 @@ impl CudaDevice {
             .i32(trans_a as i32)
             .i32(trans_b as i32)
             .i32(accum as i32);
-        let grid = (((n + 15) / 16) as u32, ((m + 15) / 16) as u32, 1);
+        let grid = (n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1);
         args.launch(self, "gemm_f32", grid, (16, 16, 1), 0)
     }
 
@@ -610,7 +640,9 @@ impl CudaDevice {
         accum: bool,
     ) -> Result<(), GpuError> {
         if m == 0 || k == 0 || n == 0 {
-            return Err(GpuError::InvalidArgument("gemm_bf16 dimensions must be > 0".into()));
+            return Err(GpuError::InvalidArgument(
+                "gemm_bf16 dimensions must be > 0".into(),
+            ));
         }
         Self::require_bytes(a, m * k * 2, "gemm_bf16 A")?;
         Self::require_bytes(b, k * n * 2, "gemm_bf16 B")?;
@@ -625,7 +657,7 @@ impl CudaDevice {
             .i32(trans_a as i32)
             .i32(trans_b as i32)
             .i32(accum as i32);
-        let grid = (((n + 15) / 16) as u32, ((m + 15) / 16) as u32, 1);
+        let grid = (n.div_ceil(16) as u32, m.div_ceil(16) as u32, 1);
         args.launch(self, "gemm_bf16", grid, (16, 16, 1), 0)
     }
 
@@ -780,7 +812,12 @@ impl CudaDevice {
         Self::require_bytes(dgate, n * 4, "swiglu_bwd dgate")?;
         Self::require_bytes(dup, n * 4, "swiglu_bwd dup")?;
         let mut args = KernelArgs::new();
-        args.ptr(gate).ptr(up).ptr(dout).ptr(dgate).ptr(dup).i32(n as i32);
+        args.ptr(gate)
+            .ptr(up)
+            .ptr(dout)
+            .ptr(dgate)
+            .ptr(dup)
+            .i32(n as i32);
         args.launch(self, "swiglu_bwd_f32", Self::grid_1d(n), (256, 1, 1), 0)
     }
 
@@ -797,7 +834,7 @@ impl CudaDevice {
         n_kv: usize,
         head_dim: usize,
     ) -> Result<(), GpuError> {
-        if t == 0 || n_kv == 0 || n_q % n_kv != 0 {
+        if t == 0 || n_kv == 0 || !n_q.is_multiple_of(n_kv) {
             return Err(GpuError::InvalidArgument(
                 "attention: invalid t / head counts".into(),
             ));
@@ -844,7 +881,7 @@ impl CudaDevice {
         n_kv: usize,
         head_dim: usize,
     ) -> Result<(), GpuError> {
-        if t == 0 || n_kv == 0 || n_q % n_kv != 0 {
+        if t == 0 || n_kv == 0 || !n_q.is_multiple_of(n_kv) {
             return Err(GpuError::InvalidArgument(
                 "attention_bwd: invalid t / head counts".into(),
             ));
@@ -896,9 +933,19 @@ impl CudaDevice {
         Self::require_bytes(out, rows * cols * 4, "gather out")?;
         Self::require_bytes(table, cols * 4, "gather table")?;
         let mut args = KernelArgs::new();
-        args.ptr(table).ptr(ids).ptr(out).i32(rows as i32).i32(cols as i32);
-        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
-        args.launch(self, "gather_rows_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+        args.ptr(table)
+            .ptr(ids)
+            .ptr(out)
+            .i32(rows as i32)
+            .i32(cols as i32);
+        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
+        args.launch(
+            self,
+            "gather_rows_f32",
+            (blocks.min(65535), 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Scatter-add rows: `dst[ids[r], :] += src[r, :]` (atomicAdd).
@@ -913,9 +960,19 @@ impl CudaDevice {
         Self::require_bytes(ids, rows * 4, "scatter ids")?;
         Self::require_bytes(src, rows * cols * 4, "scatter src")?;
         let mut args = KernelArgs::new();
-        args.ptr(dst).ptr(ids).ptr(src).i32(rows as i32).i32(cols as i32);
-        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
-        args.launch(self, "scatter_add_rows_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+        args.ptr(dst)
+            .ptr(ids)
+            .ptr(src)
+            .i32(rows as i32)
+            .i32(cols as i32);
+        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
+        args.launch(
+            self,
+            "scatter_add_rows_f32",
+            (blocks.min(65535), 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Scatter-add weighted rows: `dst[ids[r], :] += weights[r] * src[r, :]`.
@@ -933,8 +990,13 @@ impl CudaDevice {
         Self::require_bytes(weights, rows * 4, "scatter_w weights")?;
         Self::require_bytes(src, rows * cols * 4, "scatter_w src")?;
         let mut args = KernelArgs::new();
-        args.ptr(dst).ptr(ids).ptr(weights).ptr(src).i32(rows as i32).i32(cols as i32);
-        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
+        args.ptr(dst)
+            .ptr(ids)
+            .ptr(weights)
+            .ptr(src)
+            .i32(rows as i32)
+            .i32(cols as i32);
+        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
         args.launch(
             self,
             "scatter_add_weighted_rows_f32",
@@ -956,8 +1018,14 @@ impl CudaDevice {
         Self::require_bytes(weights, rows * 4, "scale_rows weights")?;
         let mut args = KernelArgs::new();
         args.ptr(x).ptr(weights).i32(rows as i32).i32(cols as i32);
-        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
-        args.launch(self, "scale_rows_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
+        args.launch(
+            self,
+            "scale_rows_f32",
+            (blocks.min(65535), 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Row-wise dot products: `out[r] = dot(a[r], b[r])`.
@@ -974,7 +1042,11 @@ impl CudaDevice {
         Self::require_bytes(b, rows * cols * 4, "row_dot b")?;
         Self::require_bytes(out, rows * 4, "row_dot out")?;
         let mut args = KernelArgs::new();
-        args.ptr(a).ptr(b).ptr(out).i32(rows as i32).i32(cols as i32);
+        args.ptr(a)
+            .ptr(b)
+            .ptr(out)
+            .i32(rows as i32)
+            .i32(cols as i32);
         args.launch(self, "row_dot_f32", (rows as u32, 1, 1), (256, 1, 1), 0)
     }
 
@@ -999,8 +1071,14 @@ impl CudaDevice {
             .i32(row as i32)
             .i32(rows as i32)
             .i32(cols as i32);
-        let blocks = ((rows * cols + 255) / 256).max(1) as u32;
-        args.launch(self, "row_broadcast_add_f32", (blocks.min(65535), 1, 1), (256, 1, 1), 0)
+        let blocks = (rows * cols).div_ceil(256).max(1) as u32;
+        args.launch(
+            self,
+            "row_broadcast_add_f32",
+            (blocks.min(65535), 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// `dw[row, j] += sum_r dy[r, j]`.
@@ -1038,8 +1116,18 @@ impl CudaDevice {
         Self::require_bytes(targets, t * 4, "ce_fwd targets")?;
         Self::require_bytes(losses, t * 4, "ce_fwd losses")?;
         let mut args = KernelArgs::new();
-        args.ptr(logits).ptr(targets).ptr(losses).i32(t as i32).i32(v as i32);
-        args.launch(self, "cross_entropy_fwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+        args.ptr(logits)
+            .ptr(targets)
+            .ptr(losses)
+            .i32(t as i32)
+            .i32(v as i32);
+        args.launch(
+            self,
+            "cross_entropy_fwd_f32",
+            (t as u32, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Cross-entropy backward: `dlogits = grad_scale * (softmax - onehot) / t`.
@@ -1063,7 +1151,13 @@ impl CudaDevice {
             .i32(t as i32)
             .i32(v as i32)
             .f32(grad_scale);
-        args.launch(self, "cross_entropy_bwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "cross_entropy_bwd_f32",
+            (t as u32, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Masked cross-entropy forward: writes `weights[row] * CE[row]` per row.
@@ -1088,7 +1182,13 @@ impl CudaDevice {
             .ptr(losses)
             .i32(t as i32)
             .i32(v as i32);
-        args.launch(self, "cross_entropy_masked_fwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "cross_entropy_masked_fwd_f32",
+            (t as u32, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Masked cross-entropy backward:
@@ -1118,7 +1218,13 @@ impl CudaDevice {
             .i32(v as i32)
             .f32(grad_scale)
             .f32(inv_denom);
-        args.launch(self, "cross_entropy_masked_bwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+        args.launch(
+            self,
+            "cross_entropy_masked_bwd_f32",
+            (t as u32, 1, 1),
+            (256, 1, 1),
+            0,
+        )
     }
 
     /// Elementwise AdamW update.
@@ -1171,11 +1277,17 @@ impl CudaDevice {
     /// Sum of squares over all elements (two-stage reduction on device).
     pub fn sum_sq_f32(&self, x: &DeviceBuffer, n: usize) -> Result<f64, GpuError> {
         Self::require_bytes(x, n * 4, "sum_sq x")?;
-        let blocks = (((n + 255) / 256).max(1)).min(1024) as usize;
+        let blocks = n.div_ceil(256).clamp(1, 1024);
         let partial = self.alloc_zeroed(blocks * 4)?;
         let mut args = KernelArgs::new();
         args.ptr(x).ptr(&partial).i32(n as i32);
-        args.launch(self, "sum_sq_partial_f32", (blocks as u32, 1, 1), (256, 1, 1), 0)?;
+        args.launch(
+            self,
+            "sum_sq_partial_f32",
+            (blocks as u32, 1, 1),
+            (256, 1, 1),
+            0,
+        )?;
         let mut host = vec![0.0f32; blocks];
         partial.copy_to_f32(&mut host)?;
         Ok(host.iter().map(|&v| v as f64).sum())
@@ -1334,9 +1446,8 @@ impl DeviceBuffer {
                 data.len()
             )));
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)
-        };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
         self.copy_from_host(bytes)
     }
 
@@ -1348,9 +1459,8 @@ impl DeviceBuffer {
                 data.len()
             )));
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4)
-        };
+        let bytes =
+            unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4) };
         self.copy_to_host(bytes)
     }
 
@@ -1362,9 +1472,8 @@ impl DeviceBuffer {
                 data.len()
             )));
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)
-        };
+        let bytes =
+            unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
         self.copy_from_host(bytes)
     }
 
@@ -1376,9 +1485,8 @@ impl DeviceBuffer {
                 data.len()
             )));
         }
-        let bytes = unsafe {
-            std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4)
-        };
+        let bytes =
+            unsafe { std::slice::from_raw_parts_mut(data.as_mut_ptr() as *mut u8, data.len() * 4) };
         self.copy_to_host(bytes)
     }
 }

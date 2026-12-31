@@ -75,7 +75,9 @@ impl PrefixCache {
         while self.order.len() >= self.max_entries
             || self.total_tokens + key.len() > self.max_tokens
         {
-            let Some(old) = self.order.pop_front() else { break };
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
             if let Some(removed) = self.entries.remove(&old) {
                 let _ = removed;
                 self.total_tokens -= old.len();

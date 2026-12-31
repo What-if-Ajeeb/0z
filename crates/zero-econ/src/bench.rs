@@ -132,19 +132,40 @@ impl BenchReport {
         let num = |v: f64| JsonValue::Number(v);
         JsonValue::Object(vec![
             ("kind".into(), JsonValue::String("0z.bench.v1".into())),
-            ("prompt_tokens".into(), JsonValue::Number(self.prompt_tokens as f64)),
-            ("decode_tokens".into(), JsonValue::Number(self.decode_tokens as f64)),
+            (
+                "prompt_tokens".into(),
+                JsonValue::Number(self.prompt_tokens as f64),
+            ),
+            (
+                "decode_tokens".into(),
+                JsonValue::Number(self.decode_tokens as f64),
+            ),
             ("prefill_ms".into(), num(self.prefill_ms)),
             ("decode_ms".into(), num(self.decode_ms)),
-            ("prefill_tokens_per_sec".into(), num(self.prefill_tokens_per_sec)),
-            ("decode_tokens_per_sec".into(), num(self.decode_tokens_per_sec)),
+            (
+                "prefill_tokens_per_sec".into(),
+                num(self.prefill_tokens_per_sec),
+            ),
+            (
+                "decode_tokens_per_sec".into(),
+                num(self.decode_tokens_per_sec),
+            ),
             ("ttft_ms".into(), num(self.ttft_ms)),
             ("tpot_ms".into(), num(self.tpot_ms)),
-            ("unique_blocks".into(), JsonValue::Number(self.unique_blocks as f64)),
+            (
+                "unique_blocks".into(),
+                JsonValue::Number(self.unique_blocks as f64),
+            ),
             ("loops".into(), JsonValue::Number(self.loops as f64)),
             ("d_model".into(), JsonValue::Number(self.d_model as f64)),
-            ("vocab_size".into(), JsonValue::Number(self.vocab_size as f64)),
-            ("n_kv_heads".into(), JsonValue::Number(self.n_kv_heads as f64)),
+            (
+                "vocab_size".into(),
+                JsonValue::Number(self.vocab_size as f64),
+            ),
+            (
+                "n_kv_heads".into(),
+                JsonValue::Number(self.n_kv_heads as f64),
+            ),
             ("head_dim".into(), JsonValue::Number(self.head_dim as f64)),
             ("kv_bytes_per_token".into(), num(self.kv_bytes_per_token)),
         ])
@@ -156,9 +177,7 @@ impl BenchReport {
                 .and_then(|x| x.as_f64())
                 .ok_or_else(|| format!("missing numeric field '{k}'"))
         };
-        let get_u = |k: &str| -> Result<usize, String> {
-            Ok(get_num(k)? as usize)
-        };
+        let get_u = |k: &str| -> Result<usize, String> { Ok(get_num(k)? as usize) };
         Ok(BenchReport {
             prompt_tokens: get_u("prompt_tokens")?,
             decode_tokens: get_u("decode_tokens")?,

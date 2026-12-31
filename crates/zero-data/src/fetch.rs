@@ -12,7 +12,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{DataError, DResult};
+use crate::{DResult, DataError};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FetchStats {
@@ -113,7 +113,9 @@ pub fn http_get(url: &str) -> DResult<Vec<u8>> {
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw)?;
     let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return Err(DataError::Invalid("bad HTTP response (no header terminator)".into()));
+        return Err(DataError::Invalid(
+            "bad HTTP response (no header terminator)".into(),
+        ));
     };
     let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
     let mut lines = head.lines();
@@ -183,7 +185,12 @@ pub fn fetch_manifest(manifest: &Path, out_dir: &Path) -> DResult<FetchStats> {
             let bytes = http_get(src)?;
             let name = dest
                 .map(PathBuf::from)
-                .or_else(|| src.rsplit('/').next().filter(|s| !s.is_empty()).map(PathBuf::from))
+                .or_else(|| {
+                    src.rsplit('/')
+                        .next()
+                        .filter(|s| !s.is_empty())
+                        .map(PathBuf::from)
+                })
                 .unwrap_or_else(|| PathBuf::from("download.bin"));
             let n = write_file(&out_dir.join(name), &bytes)?;
             stats.files += 1;
@@ -192,7 +199,11 @@ pub fn fetch_manifest(manifest: &Path, out_dir: &Path) -> DResult<FetchStats> {
         }
         let src_path = {
             let p = PathBuf::from(src);
-            if p.is_absolute() { p } else { base_dir.join(p) }
+            if p.is_absolute() {
+                p
+            } else {
+                base_dir.join(p)
+            }
         };
         if !src_path.exists() {
             return Err(DataError::Invalid(format!(
@@ -233,7 +244,15 @@ mod tests {
         fs::write(src_dir.join("a.txt"), b"hello").unwrap();
         fs::write(src_dir.join("sub/b.txt"), b"world").unwrap();
         let manifest = base.join("manifest.txt");
-        fs::write(&manifest, format!("# test\n{}\n{}\n", src_dir.display(), "local.txt\trenamed.txt")).unwrap();
+        fs::write(
+            &manifest,
+            format!(
+                "# test\n{}\n{}\n",
+                src_dir.display(),
+                "local.txt\trenamed.txt"
+            ),
+        )
+        .unwrap();
         fs::write(base.join("local.txt"), b"data").unwrap();
 
         // Tiny local HTTP server.
@@ -266,7 +285,10 @@ mod tests {
         assert_eq!(fs::read(out_dir.join("src/a.txt")).unwrap(), b"hello");
         assert_eq!(fs::read(out_dir.join("src/sub/b.txt")).unwrap(), b"world");
         assert_eq!(fs::read(out_dir.join("renamed.txt")).unwrap(), b"data");
-        assert_eq!(fs::read(out_dir.join("from_http.txt")).unwrap(), b"http-body");
+        assert_eq!(
+            fs::read(out_dir.join("from_http.txt")).unwrap(),
+            b"http-body"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 

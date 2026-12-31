@@ -36,7 +36,10 @@ impl<C> Pool<C> {
         Pool {
             replicas: clients
                 .into_iter()
-                .map(|client| Replica { client, inflight: AtomicUsize::new(0) })
+                .map(|client| Replica {
+                    client,
+                    inflight: AtomicUsize::new(0),
+                })
                 .collect(),
             state: Mutex::new(0),
         }
@@ -56,8 +59,10 @@ impl<C> Pool<C> {
     /// Select the least-loaded replica (ties broken by round-robin cursor) and
     /// bump its in-flight count until the returned guard is dropped.
     fn pick(&self) -> (&C, LoadGuard<'_>) {
-        let mut cursor: MutexGuard<'_, usize> =
-            self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cursor: MutexGuard<'_, usize> = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let n = self.replicas.len();
         let start = *cursor % n;
         *cursor = cursor.wrapping_add(1);
@@ -196,12 +201,19 @@ impl DisaggRouter {
         eos: Option<u32>,
         sampler: &SamplerOverrides,
     ) -> Result<Generation, String> {
-        let prompt = if prompt.is_empty() { vec![self.bos_id] } else { prompt };
+        let prompt = if prompt.is_empty() {
+            vec![self.bos_id]
+        } else {
+            prompt
+        };
         let request_id = self.next_request_id();
         let result = (|| {
             self.validate_max_new(max_new)?;
             if max_new == 0 {
-                return Ok(Generation { tokens: Vec::new(), prefix_cache_hit_tokens: 0 });
+                return Ok(Generation {
+                    tokens: Vec::new(),
+                    prefix_cache_hit_tokens: 0,
+                });
             }
             let (pre, pre_guard) = self.prefill.pick();
             let (pr, blocks) = pre
@@ -249,7 +261,13 @@ impl DisaggRouter {
         eos: Option<u32>,
         on_token: F,
     ) -> Result<Generation, String> {
-        self.generate_stream_with_sampler(prompt, max_new, eos, &SamplerOverrides::default(), on_token)
+        self.generate_stream_with_sampler(
+            prompt,
+            max_new,
+            eos,
+            &SamplerOverrides::default(),
+            on_token,
+        )
     }
 
     pub fn generate_stream_with_sampler<F: FnMut(u32) -> bool>(
@@ -260,13 +278,20 @@ impl DisaggRouter {
         sampler: &SamplerOverrides,
         mut on_token: F,
     ) -> Result<Generation, String> {
-        let prompt = if prompt.is_empty() { vec![self.bos_id] } else { prompt };
+        let prompt = if prompt.is_empty() {
+            vec![self.bos_id]
+        } else {
+            prompt
+        };
         let request_id = self.next_request_id();
         let mut stopped = false;
         let result = (|| {
             self.validate_max_new(max_new)?;
             if max_new == 0 {
-                return Ok(Generation { tokens: Vec::new(), prefix_cache_hit_tokens: 0 });
+                return Ok(Generation {
+                    tokens: Vec::new(),
+                    prefix_cache_hit_tokens: 0,
+                });
             }
             let (pre, pre_guard) = self.prefill.pick();
             let (pr, blocks) = pre

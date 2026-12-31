@@ -29,10 +29,16 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    let eos = if vocab.len() > EOS_ID { Some(EOS_ID) } else { None };
+    let eos = if vocab.len() > EOS_ID {
+        Some(EOS_ID)
+    } else {
+        None
+    };
     println!("0z chat — random/tiny weights or loaded model. Type 'exit' to quit.");
-    println!("(model: vocab={} loops={} blocks={})", engine.model.cfg.vocab_size,
-        engine.model.cfg.loops, engine.model.cfg.unique_blocks);
+    println!(
+        "(model: vocab={} loops={} blocks={})",
+        engine.model.cfg.vocab_size, engine.model.cfg.loops, engine.model.cfg.unique_blocks
+    );
 
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();

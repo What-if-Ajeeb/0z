@@ -28,7 +28,10 @@ fn main() {
 
     if let Some(prebuilt) = env::var_os("ZERO_CUDA_PTX") {
         fs::copy(&prebuilt, &dest).unwrap_or_else(|e| {
-            panic!("cannot copy ZERO_CUDA_PTX {:?} to {:?}: {e}", prebuilt, dest)
+            panic!(
+                "cannot copy ZERO_CUDA_PTX {:?} to {:?}: {e}",
+                prebuilt, dest
+            )
         });
         return;
     }

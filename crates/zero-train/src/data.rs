@@ -10,11 +10,13 @@ pub struct TokenData {
 impl TokenData {
     pub fn from_shard_bytes(bytes: &[u8]) -> Result<Self, FormatError> {
         let shard = DataShard::parse(bytes)?;
-        Ok(TokenData { tokens: shard.tokens() })
+        Ok(TokenData {
+            tokens: shard.tokens(),
+        })
     }
 
     pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self, FormatError> {
-        Ok(Self::from_shard_bytes(&std::fs::read(path)?)?)
+        Self::from_shard_bytes(&std::fs::read(path)?)
     }
 
     pub fn len(&self) -> usize {

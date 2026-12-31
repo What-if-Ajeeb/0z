@@ -28,7 +28,11 @@ impl Engine<KvCache> {
     }
 
     /// Engine backed by a paged KV cache with the given page size.
-    pub fn new_paged(model: Model, sampler: SamplerConfig, block_size: usize) -> Engine<PagedKvCache> {
+    pub fn new_paged(
+        model: Model,
+        sampler: SamplerConfig,
+        block_size: usize,
+    ) -> Engine<PagedKvCache> {
         Self::from_shared_model_paged(Arc::new(model), sampler, block_size)
     }
 
@@ -49,7 +53,12 @@ impl<C: KvStore> Engine<C> {
 
     pub fn with_shared_cache(model: Arc<Model>, sampler: SamplerConfig, cache: C) -> Self {
         let rng = Rng::new(sampler.seed);
-        Engine { model, cache, sampler, rng }
+        Engine {
+            model,
+            cache,
+            sampler,
+            rng,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -115,7 +124,11 @@ impl<C: KvStore> Engine<C> {
         // rather than NUL byte token 0.
         let fallback_bos;
         let prompt = if prompt.is_empty() {
-            fallback_bos = [if self.model.cfg.vocab_size > 256 { 256u32 } else { 0u32 }];
+            fallback_bos = [if self.model.cfg.vocab_size > 256 {
+                256u32
+            } else {
+                0u32
+            }];
             &fallback_bos[..]
         } else {
             prompt

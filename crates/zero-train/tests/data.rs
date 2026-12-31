@@ -13,7 +13,10 @@ fn token_data_reads_shard_and_slices_batches() {
     let (input, targets) = data.batch(2, 4).unwrap();
     assert_eq!(input, vec![3, 4, 5, 6]);
     assert_eq!(targets, vec![4, 5, 6, 7]);
-    assert!(data.batch(5, 4).is_none(), "window needs seq_len + 1 tokens");
+    assert!(
+        data.batch(5, 4).is_none(),
+        "window needs seq_len + 1 tokens"
+    );
     assert!(data.batch(0, 0).is_none());
 }
 

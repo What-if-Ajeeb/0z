@@ -96,7 +96,10 @@ impl HttpResponse {
         HttpResponse {
             status: 200,
             headers: vec![
-                ("Content-Type".into(), "text/event-stream; charset=utf-8".into()),
+                (
+                    "Content-Type".into(),
+                    "text/event-stream; charset=utf-8".into(),
+                ),
                 ("Cache-Control".into(), "no-cache".into()),
             ],
             body: Vec::new(),
@@ -105,11 +108,19 @@ impl HttpResponse {
     }
 
     pub fn json(status: u16, value: &JsonValue) -> Self {
-        Self::new(status, "application/json", value.to_json_string().into_bytes())
+        Self::new(
+            status,
+            "application/json",
+            value.to_json_string().into_bytes(),
+        )
     }
 
     pub fn text(status: u16, text: impl Into<String>) -> Self {
-        Self::new(status, "text/plain; charset=utf-8", text.into().into_bytes())
+        Self::new(
+            status,
+            "text/plain; charset=utf-8",
+            text.into().into_bytes(),
+        )
     }
 
     pub fn error(status: u16, message: &str) -> Self {
@@ -294,7 +305,10 @@ impl Server {
             block_size,
             server_cfg,
         )?;
-        Ok(ServerHandle { scheduler: Some(scheduler), ..handle })
+        Ok(ServerHandle {
+            scheduler: Some(scheduler),
+            ..handle
+        })
     }
 
     /// Bind and start the HTTP accept loop backed by remote prefill/decode
@@ -455,11 +469,13 @@ fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpReque
         let _ = std::io::copy(&mut reader.take(drain as u64), &mut sink);
         return Err(HttpResponse::error(413, "request body too large"));
     }
-    if headers
-        .iter()
-        .any(|(k, v)| k.eq_ignore_ascii_case("transfer-encoding") && v.to_lowercase().contains("chunked"))
-    {
-        return Err(HttpResponse::error(411, "chunked transfer encoding is not supported"));
+    if headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("transfer-encoding") && v.to_lowercase().contains("chunked")
+    }) {
+        return Err(HttpResponse::error(
+            411,
+            "chunked transfer encoding is not supported",
+        ));
     }
     let mut body = vec![0u8; content_length];
     if content_length > 0 {
@@ -467,7 +483,12 @@ fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpReque
             .read_exact(&mut body)
             .map_err(|_| HttpResponse::error(400, "truncated request body"))?;
     }
-    Ok(HttpRequest { method, path, headers, body })
+    Ok(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
 }
 
 const WEB_INDEX_HTML: &str = include_str!("../web/index.html");
@@ -476,27 +497,29 @@ const WEB_APP_JS: &str = include_str!("../web/app.js");
 
 fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") | ("GET", "/index.html") => {
-            HttpResponse::new(200, "text/html; charset=utf-8", WEB_INDEX_HTML.as_bytes().to_vec())
-        }
-        ("GET", "/app.css") => {
-            HttpResponse::new(200, "text/css; charset=utf-8", WEB_APP_CSS.as_bytes().to_vec())
-        }
-        ("GET", "/app.js") => {
-            HttpResponse::new(
-                200,
-                "application/javascript; charset=utf-8",
-                WEB_APP_JS.as_bytes().to_vec(),
-            )
-        }
-        ("GET", "/health") => {
-            HttpResponse::json(200, &JsonValue::Object(vec![("status".into(), JsonValue::String("ok".into()))]))
-        }
+        ("GET", "/") | ("GET", "/index.html") => HttpResponse::new(
+            200,
+            "text/html; charset=utf-8",
+            WEB_INDEX_HTML.as_bytes().to_vec(),
+        ),
+        ("GET", "/app.css") => HttpResponse::new(
+            200,
+            "text/css; charset=utf-8",
+            WEB_APP_CSS.as_bytes().to_vec(),
+        ),
+        ("GET", "/app.js") => HttpResponse::new(
+            200,
+            "application/javascript; charset=utf-8",
+            WEB_APP_JS.as_bytes().to_vec(),
+        ),
+        ("GET", "/health") => HttpResponse::json(
+            200,
+            &JsonValue::Object(vec![("status".into(), JsonValue::String("ok".into()))]),
+        ),
         ("GET", "/stats") => stats_response(&state.backend.stats()),
         ("GET", "/v1/models") => {
             let cfg = &state.cfg;
-            let kv_bytes_per_token =
-                2 * cfg.effective_depth() * cfg.n_kv_heads * cfg.head_dim * 4;
+            let kv_bytes_per_token = 2 * cfg.effective_depth() * cfg.n_kv_heads * cfg.head_dim * 4;
             HttpResponse::json(
                 200,
                 &JsonValue::Object(vec![
@@ -506,12 +529,27 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
                         JsonValue::Array(vec![JsonValue::Object(vec![
                             ("id".into(), JsonValue::String("0z".into())),
                             ("object".into(), JsonValue::String("model".into())),
-                            ("vocab_size".into(), JsonValue::Number(cfg.vocab_size as f64)),
-                            ("context_len".into(), JsonValue::Number(cfg.context_len as f64)),
-                            ("unique_blocks".into(), JsonValue::Number(cfg.unique_blocks as f64)),
+                            (
+                                "vocab_size".into(),
+                                JsonValue::Number(cfg.vocab_size as f64),
+                            ),
+                            (
+                                "context_len".into(),
+                                JsonValue::Number(cfg.context_len as f64),
+                            ),
+                            (
+                                "unique_blocks".into(),
+                                JsonValue::Number(cfg.unique_blocks as f64),
+                            ),
                             ("loops".into(), JsonValue::Number(cfg.loops as f64)),
-                            ("block_size".into(), JsonValue::Number(state.block_size as f64)),
-                            ("kv_bytes_per_token".into(), JsonValue::Number(kv_bytes_per_token as f64)),
+                            (
+                                "block_size".into(),
+                                JsonValue::Number(state.block_size as f64),
+                            ),
+                            (
+                                "kv_bytes_per_token".into(),
+                                JsonValue::Number(kv_bytes_per_token as f64),
+                            ),
                         ])]),
                     ),
                 ]),
@@ -521,10 +559,15 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
             Ok(v) => match v.get("text").and_then(|t| t.as_str()) {
                 Some(text) => {
                     let ids = encode(text, &state.vocab);
-                    HttpResponse::json(200, &JsonValue::Object(vec![(
-                        "ids".into(),
-                        JsonValue::Array(ids.iter().map(|&i| JsonValue::Number(i as f64)).collect()),
-                    )]))
+                    HttpResponse::json(
+                        200,
+                        &JsonValue::Object(vec![(
+                            "ids".into(),
+                            JsonValue::Array(
+                                ids.iter().map(|&i| JsonValue::Number(i as f64)).collect(),
+                            ),
+                        )]),
+                    )
                 }
                 None => HttpResponse::error(400, "missing string field `text`"),
             },
@@ -534,10 +577,10 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
             Ok(v) => match parse_id_array(&v, "ids") {
                 Ok(ids) => {
                     let text = decode(&ids, &state.vocab);
-                    HttpResponse::json(200, &JsonValue::Object(vec![(
-                        "text".into(),
-                        JsonValue::String(text),
-                    )]))
+                    HttpResponse::json(
+                        200,
+                        &JsonValue::Object(vec![("text".into(), JsonValue::String(text))]),
+                    )
                 }
                 Err(e) => HttpResponse::error(400, &e),
             },
@@ -667,13 +710,28 @@ fn stats_response(stats: &SchedulerStats) -> HttpResponse {
         200,
         &JsonValue::Object(vec![
             ("admitted".into(), JsonValue::Number(stats.admitted as f64)),
-            ("completed".into(), JsonValue::Number(stats.completed as f64)),
+            (
+                "completed".into(),
+                JsonValue::Number(stats.completed as f64),
+            ),
             ("failed".into(), JsonValue::Number(stats.failed as f64)),
             ("canceled".into(), JsonValue::Number(stats.canceled as f64)),
-            ("tokens_generated".into(), JsonValue::Number(stats.tokens_generated as f64)),
-            ("prefix_lookups".into(), JsonValue::Number(stats.prefix_lookups as f64)),
-            ("prefix_hits".into(), JsonValue::Number(stats.prefix_hits as f64)),
-            ("prefix_tokens_saved".into(), JsonValue::Number(stats.prefix_tokens_saved as f64)),
+            (
+                "tokens_generated".into(),
+                JsonValue::Number(stats.tokens_generated as f64),
+            ),
+            (
+                "prefix_lookups".into(),
+                JsonValue::Number(stats.prefix_lookups as f64),
+            ),
+            (
+                "prefix_hits".into(),
+                JsonValue::Number(stats.prefix_hits as f64),
+            ),
+            (
+                "prefix_tokens_saved".into(),
+                JsonValue::Number(stats.prefix_tokens_saved as f64),
+            ),
         ]),
     )
 }
@@ -752,7 +810,10 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
     };
     let prompt_tokens = prompt.len();
     if let Some(&bad) = prompt.iter().find(|&&t| t >= cfg.vocab_size) {
-        return HttpResponse::error(400, &format!("prompt token {bad} >= vocab_size {}", cfg.vocab_size));
+        return HttpResponse::error(
+            400,
+            &format!("prompt token {bad} >= vocab_size {}", cfg.vocab_size),
+        );
     }
     if stream {
         let rx = match state.backend.stream(prompt, max_tokens, eos, sampler) {
@@ -773,11 +834,22 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
     };
     let text = decode(&gen.tokens, &state.vocab);
     let finish = finish_reason(&gen.tokens, eos, max_tokens);
-    let ids = JsonValue::Array(gen.tokens.iter().map(|&t| JsonValue::Number(t as f64)).collect());
+    let ids = JsonValue::Array(
+        gen.tokens
+            .iter()
+            .map(|&t| JsonValue::Number(t as f64))
+            .collect(),
+    );
     let total = (prompt_tokens + gen.tokens.len()) as f64;
     let usage = JsonValue::Object(vec![
-        ("prompt_tokens".into(), JsonValue::Number(prompt_tokens as f64)),
-        ("completion_tokens".into(), JsonValue::Number(gen.tokens.len() as f64)),
+        (
+            "prompt_tokens".into(),
+            JsonValue::Number(prompt_tokens as f64),
+        ),
+        (
+            "completion_tokens".into(),
+            JsonValue::Number(gen.tokens.len() as f64),
+        ),
         ("total_tokens".into(), JsonValue::Number(total)),
     ]);
     let body = if chat {
@@ -830,7 +902,6 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
     HttpResponse::json(200, &body)
 }
 
-
 /// Best-effort incremental UTF-8 decoder over token byte pieces. Holds back
 /// incomplete multi-byte sequences (e.g. Bangla/Devanagari bytes split across
 /// tokens) until the remaining bytes arrive.
@@ -840,7 +911,9 @@ struct IncrementalText {
 
 impl IncrementalText {
     fn new() -> Self {
-        IncrementalText { pending: Vec::new() }
+        IncrementalText {
+            pending: Vec::new(),
+        }
     }
 
     fn push(&mut self, token: u32, vocab: &BpeVocab) -> String {
@@ -1006,7 +1079,12 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
             (
                 "object".into(),
                 JsonValue::String(
-                    if chat { "chat.completion.chunk" } else { "text_completion" }.into(),
+                    if chat {
+                        "chat.completion.chunk"
+                    } else {
+                        "text_completion"
+                    }
+                    .into(),
                 ),
             ),
             ("model".into(), JsonValue::String("0z".into())),
@@ -1066,8 +1144,14 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
             fields.push((
                 "usage".into(),
                 JsonValue::Object(vec![
-                    ("prompt_tokens".into(), JsonValue::Number(prompt_tokens as f64)),
-                    ("completion_tokens".into(), JsonValue::Number(gen.tokens.len() as f64)),
+                    (
+                        "prompt_tokens".into(),
+                        JsonValue::Number(prompt_tokens as f64),
+                    ),
+                    (
+                        "completion_tokens".into(),
+                        JsonValue::Number(gen.tokens.len() as f64),
+                    ),
                     (
                         "total_tokens".into(),
                         JsonValue::Number((prompt_tokens + gen.tokens.len()) as f64),

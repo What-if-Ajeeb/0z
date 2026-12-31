@@ -20,26 +20,40 @@ fn main() {
         match raw[i].as_str() {
             "--manifest" => {
                 i += 1;
-                if i >= raw.len() { fail("missing value for --manifest"); }
+                if i >= raw.len() {
+                    fail("missing value for --manifest");
+                }
                 manifest = Some(raw[i].clone());
             }
             "--out" => {
                 i += 1;
-                if i >= raw.len() { fail("missing value for --out"); }
+                if i >= raw.len() {
+                    fail("missing value for --out");
+                }
                 out = Some(raw[i].clone());
             }
-            "-h" | "--help" => { eprintln!("{USAGE}"); std::process::exit(0); }
+            "-h" | "--help" => {
+                eprintln!("{USAGE}");
+                std::process::exit(0);
+            }
             other => fail(&format!("unknown argument: {other}")),
         }
         i += 1;
     }
-    let Some(manifest) = manifest else { fail("--manifest is required"); };
-    let Some(out) = out else { fail("--out is required"); };
+    let Some(manifest) = manifest else {
+        fail("--manifest is required");
+    };
+    let Some(out) = out else {
+        fail("--out is required");
+    };
     match fetch_manifest(Path::new(&manifest), Path::new(&out)) {
         Ok(s) => println!(
             "fetch: entries={} files={} bytes={} skipped={} out={out}",
             s.entries, s.files, s.bytes, s.skipped
         ),
-        Err(e) => { eprintln!("fetch failed: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("fetch failed: {e}");
+            std::process::exit(1);
+        }
     }
 }

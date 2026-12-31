@@ -20,8 +20,12 @@ fn tiny_cfg() -> ModelConfig {
 fn batch(cfg: &ModelConfig, t: usize, seed: u64) -> (Vec<u32>, Vec<u32>) {
     let mut rng = Rng::new(seed);
     let vocab = cfg.vocab_size;
-    let input: Vec<u32> = (0..t).map(|_| (rng.next_u64() % vocab as u64) as u32).collect();
-    let targets: Vec<u32> = (0..t).map(|_| (rng.next_u64() % vocab as u64) as u32).collect();
+    let input: Vec<u32> = (0..t)
+        .map(|_| (rng.next_u64() % vocab as u64) as u32)
+        .collect();
+    let targets: Vec<u32> = (0..t)
+        .map(|_| (rng.next_u64() % vocab as u64) as u32)
+        .collect();
     (input, targets)
 }
 
@@ -65,8 +69,15 @@ fn gpu_graph_matches_tape_reference() {
             .iter()
             .map(|p| be.alloc_zeros(p.rows * p.cols).unwrap())
             .collect();
-        let graph = DeviceGraph { be: &be, cfg: &cfg, layout: &layout, params: &params };
-        let stats = graph.forward_backward(&input, &targets, &mut grads, checkpoint).unwrap();
+        let graph = DeviceGraph {
+            be: &be,
+            cfg: &cfg,
+            layout: &layout,
+            params: &params,
+        };
+        let stats = graph
+            .forward_backward(&input, &targets, &mut grads, checkpoint)
+            .unwrap();
         assert!(
             (stats.loss - ref_loss).abs() < 5e-4 * (1.0 + ref_loss.abs()),
             "loss mismatch (checkpoint={checkpoint}): gpu {} vs ref {}",
@@ -90,8 +101,15 @@ fn gpu_graph_matches_tape_reference() {
     }
 
     // Masked SFT loss/grad parity (0.0 mask = prompt/context tokens).
-    let graph = DeviceGraph { be: &be, cfg: &cfg, layout: &layout, params: &params };
-    let mask: Vec<f32> = (0..input.len()).map(|i| if i < 2 { 0.0 } else { 1.0 }).collect();
+    let graph = DeviceGraph {
+        be: &be,
+        cfg: &cfg,
+        layout: &layout,
+        params: &params,
+    };
+    let mask: Vec<f32> = (0..input.len())
+        .map(|i| if i < 2 { 0.0 } else { 1.0 })
+        .collect();
     let mut ref_graph = TrainGraph::new(cfg.clone(), &w);
     let loss_id = ref_graph.forward_loss_masked(&input, &targets, Some(&mask));
     let ref_loss = ref_graph.tape.data(loss_id)[0];
@@ -113,14 +131,11 @@ fn gpu_graph_matches_tape_reference() {
     );
     for (i, (info, ref_g)) in layout.params.iter().zip(&ref_grads).enumerate() {
         let got = be.download(&grads[i]).unwrap();
-        assert_close(
-            &got,
-            ref_g,
-            &format!("masked grad {}", info.name),
-            3e-3,
-        );
+        assert_close(&got, ref_g, &format!("masked grad {}", info.name), 3e-3);
     }
-    let eval = graph.eval_loss_masked(&input, &targets, Some(&mask)).unwrap();
+    let eval = graph
+        .eval_loss_masked(&input, &targets, Some(&mask))
+        .unwrap();
     assert!(
         (eval - ref_loss).abs() < 5e-4 * (1.0 + ref_loss.abs()),
         "masked eval_loss mismatch: gpu {eval} vs ref {ref_loss}"
@@ -148,8 +163,7 @@ fn gpu_trainer_step_matches_cpu_trainer() {
         grad_clip: 0.5,
     };
     let mut reference = Trainer::new(cfg.clone(), w.clone(), opt.clone());
-    let mut gpu =
-        DeviceTrainer::new(be, cfg.clone(), &w, opt.clone(), true).unwrap();
+    let mut gpu = DeviceTrainer::new(be, cfg.clone(), &w, opt.clone(), true).unwrap();
     let batches = [batch(&cfg, 5, 1), batch(&cfg, 5, 2)];
     for (step, (input, targets)) in batches.iter().enumerate() {
         let r = reference.train_step(input, targets);
@@ -192,6 +206,11 @@ fn gpu_trainer_step_matches_cpu_trainer() {
     let ref_flat = flatten_weights(&reference.weights, &cfg);
     let resumed_flat = resumed.download_flat().unwrap();
     for (p, d) in ref_flat.iter().zip(&resumed_flat) {
-        assert_close(d, &p.data, &format!("resumed param {} after step", p.name), 5e-3);
+        assert_close(
+            d,
+            &p.data,
+            &format!("resumed param {} after step", p.name),
+            5e-3,
+        );
     }
 }

@@ -29,7 +29,7 @@ impl KvHandle {
         let num_blocks = if token_count == 0 || block_size == 0 {
             0
         } else {
-            token_count / block_size + usize::from(token_count % block_size != 0)
+            token_count / block_size + usize::from(!token_count.is_multiple_of(block_size))
         };
         KvHandle {
             request_id,
@@ -72,7 +72,9 @@ pub enum TransportError {
 impl fmt::Display for TransportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TransportError::DuplicateRequest(id) => write!(f, "duplicate KV transfer for request {id}"),
+            TransportError::DuplicateRequest(id) => {
+                write!(f, "duplicate KV transfer for request {id}")
+            }
             TransportError::NotFound(id) => write!(f, "no KV transfer queued for request {id}"),
             TransportError::HandleMismatch(m) => write!(f, "KV handle mismatch: {m}"),
             TransportError::Corrupt(m) => write!(f, "corrupt KV transfer: {m}"),
@@ -91,7 +93,9 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
         || handle.n_kv_heads == 0
         || handle.head_dim == 0
     {
-        return Err(TransportError::HandleMismatch("zero dimension in handle".into()));
+        return Err(TransportError::HandleMismatch(
+            "zero dimension in handle".into(),
+        ));
     }
     if handle.token_count == 0 && !blocks.is_empty() {
         return Err(TransportError::HandleMismatch(
@@ -102,7 +106,7 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
         0
     } else {
         handle.token_count / handle.block_size
-            + usize::from(handle.token_count % handle.block_size != 0)
+            + usize::from(!handle.token_count.is_multiple_of(handle.block_size))
     };
     if handle.num_blocks != expected_blocks {
         return Err(TransportError::HandleMismatch(format!(
@@ -119,7 +123,8 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
     }
     let mut total = 0usize;
     for (i, b) in blocks.iter().enumerate() {
-        b.validate().map_err(|e| TransportError::Corrupt(format!("block {i}: {e}")))?;
+        b.validate()
+            .map_err(|e| TransportError::Corrupt(format!("block {i}: {e}")))?;
         if b.block_size != handle.block_size
             || b.kv_layers != handle.kv_layers
             || b.n_kv_heads != handle.n_kv_heads
@@ -156,7 +161,6 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
     }
     Ok(())
 }
-
 
 /// Magic for a framed KV transfer record (TCP / message-oriented transports).
 pub const KV_FRAME_MAGIC: [u8; 8] = *b"0ZKVTX\0\0";

@@ -113,7 +113,9 @@ impl Default for Args {
 }
 
 fn value<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a String, String> {
-    let v = args.get(*i + 1).ok_or_else(|| format!("missing value for {flag}"))?;
+    let v = args
+        .get(*i + 1)
+        .ok_or_else(|| format!("missing value for {flag}"))?;
     *i += 2;
     Ok(v)
 }
@@ -438,7 +440,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 /// Learning-rate schedule: optional linear warmup then cosine decay to lr_min.
-pub(crate) fn scheduled_lr(step: u64, total: u64, lr: f32, lr_min: Option<f32>, warmup: u64) -> f32 {
+pub(crate) fn scheduled_lr(
+    step: u64,
+    total: u64,
+    lr: f32,
+    lr_min: Option<f32>,
+    warmup: u64,
+) -> f32 {
     if lr_min.is_none() && warmup == 0 {
         return lr;
     }
@@ -467,12 +475,7 @@ pub(crate) struct Sample {
 
 /// Split a token document into context-sized chunks with one-token overlap so
 /// every next-token transition (including chunk boundaries) is trained once.
-fn push_doc_chunks(
-    tokens: &[u32],
-    token_mask: &[f32],
-    max_len: usize,
-    samples: &mut Vec<Sample>,
-) {
+fn push_doc_chunks(tokens: &[u32], token_mask: &[f32], max_len: usize, samples: &mut Vec<Sample>) {
     debug_assert_eq!(tokens.len(), token_mask.len());
     if tokens.len() < 2 || max_len == 0 {
         return;
@@ -485,8 +488,16 @@ fn push_doc_chunks(
         let targets = tokens[off + 1..end].to_vec();
         let m = token_mask[off + 1..end].to_vec();
         if m.iter().any(|&v| v > 0.0) {
-            let mask = if m.iter().all(|&v| v > 0.0) { None } else { Some(m) };
-            samples.push(Sample { input, targets, mask });
+            let mask = if m.iter().all(|&v| v > 0.0) {
+                None
+            } else {
+                Some(m)
+            };
+            samples.push(Sample {
+                input,
+                targets,
+                mask,
+            });
         }
         off = end - 1;
     }
@@ -548,11 +559,20 @@ pub(crate) fn build_doc_samples(
 }
 
 /// Build fixed-length samples from a token stream (validation windows).
-pub(crate) fn build_window_samples(tokens: &[u32], seq_len: usize, stride: usize, out: &mut Vec<Sample>) {
+pub(crate) fn build_window_samples(
+    tokens: &[u32],
+    seq_len: usize,
+    stride: usize,
+    out: &mut Vec<Sample>,
+) {
     if tokens.len() < seq_len + 1 || seq_len == 0 {
         return;
     }
-    let stride = if stride > 0 { stride.min(seq_len) } else { seq_len };
+    let stride = if stride > 0 {
+        stride.min(seq_len)
+    } else {
+        seq_len
+    };
     let max_start = tokens.len() - seq_len - 1;
     let mut start = 0usize;
     while start <= max_start {
@@ -599,7 +619,13 @@ impl SampleSource {
         if shuffle && n > 1 {
             shuffle_indices(&mut order, rng);
         }
-        Ok(SampleSource { kind, order, next: 0, shuffle, epochs: 0 })
+        Ok(SampleSource {
+            kind,
+            order,
+            next: 0,
+            shuffle,
+            epochs: 0,
+        })
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -611,7 +637,12 @@ impl SampleSource {
 
     fn sample_at(&self, idx: usize) -> Sample {
         match &self.kind {
-            SourceKind::Windows { tokens, seq_len, stride, .. } => {
+            SourceKind::Windows {
+                tokens,
+                seq_len,
+                stride,
+                ..
+            } => {
                 let start = idx * stride;
                 Sample {
                     input: tokens[start..start + seq_len].to_vec(),
@@ -644,7 +675,7 @@ impl SampleSource {
 
 pub(crate) fn synthetic_tokens(vocab: u32, seq_len: usize, steps: u64) -> Vec<u32> {
     // A repeating short cycle: the model can learn the pattern, so loss drops.
-    let period = vocab.min(32).max(2);
+    let period = vocab.clamp(2, 32);
     let n_windows = (steps as usize).clamp(1, 8);
     let needed = n_windows * seq_len + 1;
     (0..needed).map(|i| (i as u32 * 7 + 1) % period).collect()
@@ -663,7 +694,10 @@ fn is_val_name(name: &str) -> bool {
         || name.starts_with("eval.")
 }
 
-pub(crate) fn resolve_files(paths: &[String], role: &str) -> Result<(Vec<PathBuf>, DataKind), String> {
+pub(crate) fn resolve_files(
+    paths: &[String],
+    role: &str,
+) -> Result<(Vec<PathBuf>, DataKind), String> {
     if paths.is_empty() {
         return Err("no data path provided (--data or recipe [data].shards)".into());
     }
@@ -687,16 +721,12 @@ pub(crate) fn resolve_files(paths: &[String], role: &str) -> Result<(Vec<PathBuf
             }
             let val_entries: Vec<PathBuf> = entries
                 .iter()
-                .filter(|p| {
-                    is_val_name(p.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-                })
+                .filter(|p| is_val_name(p.file_name().and_then(|n| n.to_str()).unwrap_or("")))
                 .cloned()
                 .collect();
             let train_entries: Vec<PathBuf> = entries
                 .iter()
-                .filter(|p| {
-                    !is_val_name(p.file_name().and_then(|n| n.to_str()).unwrap_or(""))
-                })
+                .filter(|p| !is_val_name(p.file_name().and_then(|n| n.to_str()).unwrap_or("")))
                 .cloned()
                 .collect();
             let selected = if role == "val" {
@@ -721,7 +751,11 @@ pub(crate) fn resolve_files(paths: &[String], role: &str) -> Result<(Vec<PathBuf
     let mut kind: Option<DataKind> = None;
     for f in &files {
         let is_jsonl = f.extension().and_then(|e| e.to_str()) == Some("jsonl");
-        let k = if is_jsonl { DataKind::Jsonl } else { DataKind::Shards };
+        let k = if is_jsonl {
+            DataKind::Jsonl
+        } else {
+            DataKind::Shards
+        };
         match kind {
             None => kind = Some(k),
             Some(prev) if prev != k => {
@@ -777,13 +811,19 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
         v.get("prompt").and_then(|x| x.as_str()),
         v.get("response").and_then(|x| x.as_str()),
     ) {
-        return Ok(vec![ChatMessage::new("user", p), ChatMessage::new("assistant", r)]);
+        return Ok(vec![
+            ChatMessage::new("user", p),
+            ChatMessage::new("assistant", r),
+        ]);
     }
     if let (Some(u), Some(a)) = (
         v.get("user").and_then(|x| x.as_str()),
         v.get("assistant").and_then(|x| x.as_str()),
     ) {
-        return Ok(vec![ChatMessage::new("user", u), ChatMessage::new("assistant", a)]);
+        return Ok(vec![
+            ChatMessage::new("user", u),
+            ChatMessage::new("assistant", a),
+        ]);
     }
     if let Some(inst) = v.get("instruction").and_then(|x| x.as_str()) {
         let output = v
@@ -797,7 +837,10 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
         } else {
             format!("{inst}\n\n{input}")
         };
-        return Ok(vec![ChatMessage::new("user", prompt), ChatMessage::new("assistant", output)]);
+        return Ok(vec![
+            ChatMessage::new("user", prompt),
+            ChatMessage::new("assistant", output),
+        ]);
     }
     Err("expected {\"messages\":[...]}, {\"prompt\",\"response\"}, {\"user\",\"assistant\"}, or {\"instruction\",\"input\",\"output\"}".into())
 }
@@ -818,9 +861,8 @@ pub(crate) fn load_jsonl_samples(
             if line.is_empty() {
                 continue;
             }
-            let val = parse_json(line).map_err(|e| {
-                format!("{}:{lineno}: invalid JSON: {e}", path.display())
-            })?;
+            let val = parse_json(line)
+                .map_err(|e| format!("{}:{lineno}: invalid JSON: {e}", path.display()))?;
             let msgs = parse_chat_example(&val)
                 .map_err(|e| format!("{}:{lineno}: {e}", path.display()))?;
             let (tokens, mask) = encode_chat_sft(&msgs, vocab)
@@ -845,7 +887,9 @@ pub(crate) fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Re
         }
     }
     let writer = weights.to_model_writer(cfg, &cfg.to_toml());
-    let bytes = writer.finish().map_err(|e| format!("serialize failed: {e}"))?;
+    let bytes = writer
+        .finish()
+        .map_err(|e| format!("serialize failed: {e}"))?;
     let tmp = format!("{path}.tmp");
     std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
@@ -896,29 +940,38 @@ pub fn run(args: &[String]) -> i32 {
 fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     let a = parse(args).map_err(|e| (2, e))?;
     let Some(config_path) = &a.config else {
-        return Err((2, "--config is required (or set model_config in --train-config)".into()));
+        return Err((
+            2,
+            "--config is required (or set model_config in --train-config)".into(),
+        ));
     };
 
     let cfg_src = std::fs::read_to_string(config_path)
         .map_err(|e| (1, format!("cannot read config {config_path}: {e}")))?;
-    let cfg = ModelConfig::from_toml_str(&cfg_src)
-        .map_err(|e| (1, format!("config error: {e}")))?;
+    let cfg =
+        ModelConfig::from_toml_str(&cfg_src).map_err(|e| (1, format!("config error: {e}")))?;
     if a.seq_len > cfg.context_len {
         return Err((
             2,
-            format!("--seq-len {} exceeds model context_len {}", a.seq_len, cfg.context_len),
+            format!(
+                "--seq-len {} exceeds model context_len {}",
+                a.seq_len, cfg.context_len
+            ),
         ));
     }
-    let max_len = if a.seq_len_explicit { a.seq_len } else { cfg.context_len };
+    let max_len = if a.seq_len_explicit {
+        a.seq_len
+    } else {
+        cfg.context_len
+    };
     if max_len == 0 {
         return Err((2, "effective sequence length is 0".into()));
     }
 
     let vocab: Option<BpeVocab> = match &a.vocab {
-        Some(path) => Some(
-            BpeVocab::load(path)
-                .map_err(|e| (1, format!("cannot load vocab {path}: {e}")))?,
-        ),
+        Some(path) => {
+            Some(BpeVocab::load(path).map_err(|e| (1, format!("cannot load vocab {path}: {e}")))?)
+        }
         None => None,
     };
 
@@ -929,7 +982,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         if a.stage.is_supervised() {
             return Err((
                 1,
-                format!("--stage {} requires --data FILE/DIR (JSONL chat or tokenized shards)", a.stage),
+                format!(
+                    "--stage {} requires --data FILE/DIR (JSONL chat or tokenized shards)",
+                    a.stage
+                ),
             ));
         }
         // Synthetic smoke data remains supported for quick CPU pipeline tests.
@@ -983,9 +1039,14 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
 
     let kind = if data_kind == DataKind::Jsonl || by_doc {
         if train_samples.is_empty() {
-            return Err((1, "no training samples produced (check --by-doc/--mask-prompt/data)".into()));
+            return Err((
+                1,
+                "no training samples produced (check --by-doc/--mask-prompt/data)".into(),
+            ));
         }
-        SourceKind::Samples { samples: train_samples }
+        SourceKind::Samples {
+            samples: train_samples,
+        }
     } else {
         if data_tokens.len() < a.seq_len + 1 {
             return Err((
@@ -997,10 +1058,19 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
                 ),
             ));
         }
-        let stride = if a.stride > 0 { a.stride.min(a.seq_len) } else { a.seq_len };
+        let stride = if a.stride > 0 {
+            a.stride.min(a.seq_len)
+        } else {
+            a.seq_len
+        };
         let max_start = data_tokens.len() - a.seq_len - 1;
         let count = max_start / stride + 1;
-        SourceKind::Windows { tokens: data_tokens, seq_len: a.seq_len, stride, count }
+        SourceKind::Windows {
+            tokens: data_tokens,
+            seq_len: a.seq_len,
+            stride,
+            count,
+        }
     };
 
     let mut rng = Rng::new(a.seed);
@@ -1012,7 +1082,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         let (val_files, val_kind) = resolve_files(&a.val_data, "val").map_err(|e| (1, e))?;
         if val_kind == DataKind::Jsonl {
             if !a.stage.is_supervised() {
-                return Err((2, "JSONL validation data requires --stage posttrain or finetune".into()));
+                return Err((
+                    2,
+                    "JSONL validation data requires --stage posttrain or finetune".into(),
+                ));
             }
             val_samples = load_jsonl_samples(
                 &val_files,
@@ -1035,8 +1108,8 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     }
 
     let weights = if let Some(path) = &a.resume {
-        let bytes = std::fs::read(path)
-            .map_err(|e| (1, format!("cannot read resume file {path}: {e}")))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| (1, format!("cannot read resume file {path}: {e}")))?;
         let file = ModelFile::parse(&bytes)
             .map_err(|e| (1, format!("cannot parse resume file {path}: {e}")))?;
         let w = Weights::from_model_file_with_config(&file, &cfg)
@@ -1066,7 +1139,9 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
                             trainer.steps
                         );
                     }
-                    Err(e) => return Err((1, format!("cannot load optimizer state {opt_path}: {e}"))),
+                    Err(e) => {
+                        return Err((1, format!("cannot load optimizer state {opt_path}: {e}")))
+                    }
                 },
                 Err(_) => {
                     println!("no optimizer state sidecar at {opt_path}; starting fresh optimizer");
@@ -1117,7 +1192,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
 
     // Report held-out loss before training so fine-tuning progress is visible.
     if let Some(vloss) = eval_val(&trainer, usize::MAX) {
-        println!("initial val_loss={vloss:.4} val_samples={}", val_samples.len());
+        println!(
+            "initial val_loss={vloss:.4} val_samples={}",
+            val_samples.len()
+        );
     }
 
     let mut tokens_seen = 0usize;
@@ -1134,6 +1212,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         for _ in 0..batch_total {
             batch.push(source.next_cyclic(&mut rng));
         }
+        #[allow(clippy::type_complexity)]
         let refs: Vec<(&[u32], &[u32], Option<&[f32]>)> = batch
             .iter()
             .map(|s| (s.input.as_slice(), s.targets.as_slice(), s.mask.as_deref()))
@@ -1162,9 +1241,8 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         }
         if a.save_every > 0 && step % a.save_every == 0 && step != a.steps {
             if let Some(path) = periodic_save_path(&a, global_step) {
-                save_checkpoint(&trainer, &path, a.checkpoint).map_err(|e| {
-                    (1, format!("checkpoint save failed: {e}"))
-                })?;
+                save_checkpoint(&trainer, &path, a.checkpoint)
+                    .map_err(|e| (1, format!("checkpoint save failed: {e}")))?;
                 println!("saved checkpoint to {path} at step {global_step}");
             }
         }
@@ -1184,7 +1262,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     );
 
     if let Some(vloss) = eval_val(&trainer, usize::MAX) {
-        println!("final val_loss={vloss:.4} val_samples={}", val_samples.len());
+        println!(
+            "final val_loss={vloss:.4} val_samples={}",
+            val_samples.len()
+        );
     }
 
     if let Some(path) = final_save_path(&a) {
@@ -1302,10 +1383,19 @@ mod tests {
     #[test]
     fn resolve_files_splits_train_val_dirs_and_handles_jsonl() {
         use std::time::{SystemTime, UNIX_EPOCH};
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("0z-train-test-{}-{stamp}", std::process::id()));
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("0z-train-test-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for name in ["train-000000.0zdata", "train-000001.0zdata", "val-000000.0zdata", "notes.txt"] {
+        for name in [
+            "train-000000.0zdata",
+            "train-000001.0zdata",
+            "val-000000.0zdata",
+            "notes.txt",
+        ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         let (train, kind) = resolve_files(&[dir.to_string_lossy().to_string()], "train").unwrap();
@@ -1339,7 +1429,9 @@ mod tests {
         assert!(jf[0].to_string_lossy().ends_with("train.jsonl"));
 
         let vocab = BpeVocab::base();
-        let cfg = ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-tiny.toml")).unwrap();
+        let cfg =
+            ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-tiny.toml"))
+                .unwrap();
         let (vf, _) = resolve_files(&[jdir.to_string_lossy().to_string()], "val").unwrap();
         let vs = load_jsonl_samples(&vf, &vocab, &cfg, 64).unwrap();
         assert!(!vs.is_empty());

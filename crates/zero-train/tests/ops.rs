@@ -59,7 +59,9 @@ where
 
 fn rand_vec(n: usize, seed: u64, scale: f32) -> Vec<f32> {
     let mut rng = zero_core::Rng::new(seed);
-    (0..n).map(|_| (rng.next_f32() * 2.0 - 1.0) * scale).collect()
+    (0..n)
+        .map(|_| (rng.next_f32() * 2.0 - 1.0) * scale)
+        .collect()
 }
 
 #[test]
@@ -74,7 +76,9 @@ fn gradcheck_expert() {
     let mut dg = vec![0.0; d * ff];
     let mut du = vec![0.0; d * ff];
     let mut ddn = vec![0.0; ff * d];
-    zero_train::autograd::expert_backward(&x, &dy, d, ff, &g, &u, &dn, &mut dx, &mut dg, &mut du, &mut ddn);
+    zero_train::autograd::expert_backward(
+        &x, &dy, d, ff, &g, &u, &dn, &mut dx, &mut dg, &mut du, &mut ddn,
+    );
     let eps = 1e-3f32;
     let check = |name: &str, base: &[f32], grad: &[f32], which: usize| {
         for j in 0..base.len() {
@@ -109,43 +113,83 @@ fn gradcheck_expert() {
 #[test]
 fn gradcheck_ops() {
     // add + scale
-    finite_diff("add_scale", &[(3, 4), (3, 4)], &[rand_vec(12, 1, 1.0), rand_vec(12, 2, 1.0)], |t, ids| {
-        let a = t.add(ids[0], ids[1]);
-        let b = t.scale(a, 0.7);
-        (vec![b], 0)
-    });
-    finite_diff("row_broadcast_add", &[(3, 4), (2, 4)], &[rand_vec(12, 1, 1.0), rand_vec(8, 2, 1.0)], |t, ids| {
-        let a = t.row_broadcast_add(ids[0], ids[1], 1);
-        (vec![a], 0)
-    });
-    finite_diff("matmul", &[(3, 4), (4, 2)], &[rand_vec(12, 1, 1.0), rand_vec(8, 2, 1.0)], |t, ids| {
-        (vec![t.matmul(ids[0], ids[1])], 0)
-    });
-    finite_diff("matmul_t", &[(3, 4), (2, 4)], &[rand_vec(12, 1, 1.0), rand_vec(8, 2, 1.0)], |t, ids| {
-        (vec![t.matmul_t(ids[0], ids[1])], 0)
-    });
-    finite_diff("rmsnorm", &[(3, 4), (1, 4)], &[rand_vec(12, 1, 1.0), rand_vec(4, 2, 1.0)], |t, ids| {
-        (vec![t.rmsnorm(ids[0], ids[1], 1e-5)], 0)
-    });
+    finite_diff(
+        "add_scale",
+        &[(3, 4), (3, 4)],
+        &[rand_vec(12, 1, 1.0), rand_vec(12, 2, 1.0)],
+        |t, ids| {
+            let a = t.add(ids[0], ids[1]);
+            let b = t.scale(a, 0.7);
+            (vec![b], 0)
+        },
+    );
+    finite_diff(
+        "row_broadcast_add",
+        &[(3, 4), (2, 4)],
+        &[rand_vec(12, 1, 1.0), rand_vec(8, 2, 1.0)],
+        |t, ids| {
+            let a = t.row_broadcast_add(ids[0], ids[1], 1);
+            (vec![a], 0)
+        },
+    );
+    finite_diff(
+        "matmul",
+        &[(3, 4), (4, 2)],
+        &[rand_vec(12, 1, 1.0), rand_vec(8, 2, 1.0)],
+        |t, ids| (vec![t.matmul(ids[0], ids[1])], 0),
+    );
+    finite_diff(
+        "matmul_t",
+        &[(3, 4), (2, 4)],
+        &[rand_vec(12, 1, 1.0), rand_vec(8, 2, 1.0)],
+        |t, ids| (vec![t.matmul_t(ids[0], ids[1])], 0),
+    );
+    finite_diff(
+        "rmsnorm",
+        &[(3, 4), (1, 4)],
+        &[rand_vec(12, 1, 1.0), rand_vec(4, 2, 1.0)],
+        |t, ids| (vec![t.rmsnorm(ids[0], ids[1], 1e-5)], 0),
+    );
     finite_diff("rope", &[(3, 8)], &[rand_vec(24, 1, 1.0)], |t, ids| {
         (vec![t.rope(ids[0], vec![0, 1, 2], 2, 4, 10000.0)], 0)
     });
-    finite_diff("swiglu", &[(3, 4), (3, 4)], &[rand_vec(12, 1, 1.0), rand_vec(12, 2, 1.0)], |t, ids| {
-        (vec![t.swiglu(ids[0], ids[1])], 0)
-    });
+    finite_diff(
+        "swiglu",
+        &[(3, 4), (3, 4)],
+        &[rand_vec(12, 1, 1.0), rand_vec(12, 2, 1.0)],
+        |t, ids| (vec![t.swiglu(ids[0], ids[1])], 0),
+    );
     // attention: q [3, 8], k [3, 4], v [3, 4], 2 q heads, 1 kv head, dim 4
-    finite_diff("attention", &[(3, 8), (3, 4), (3, 4)], &[rand_vec(24, 1, 1.0), rand_vec(12, 2, 1.0), rand_vec(12, 3, 1.0)], |t, ids| {
-        (vec![t.attention(ids[0], ids[1], ids[2], 2, 1, 4)], 0)
-    });
+    finite_diff(
+        "attention",
+        &[(3, 8), (3, 4), (3, 4)],
+        &[
+            rand_vec(24, 1, 1.0),
+            rand_vec(12, 2, 1.0),
+            rand_vec(12, 3, 1.0),
+        ],
+        |t, ids| (vec![t.attention(ids[0], ids[1], ids[2], 2, 1, 4)], 0),
+    );
     finite_diff("embedding", &[(5, 4)], &[rand_vec(20, 1, 1.0)], |t, ids| {
         (vec![t.embedding(ids[0], &[1, 3, 1])], 0)
     });
-    finite_diff("cross_entropy", &[(3, 5)], &[rand_vec(15, 1, 1.0)], |t, ids| {
-        (vec![t.cross_entropy(ids[0], &[1, 4, 0])], 0)
-    });
-    finite_diff("cross_entropy_masked", &[(3, 5)], &[rand_vec(15, 1, 1.0)], |t, ids| {
-        (vec![t.cross_entropy_masked(ids[0], &[1, 4, 0], Some(&[0.0, 1.0, 0.5]))], 0)
-    });
+    finite_diff(
+        "cross_entropy",
+        &[(3, 5)],
+        &[rand_vec(15, 1, 1.0)],
+        |t, ids| (vec![t.cross_entropy(ids[0], &[1, 4, 0])], 0),
+    );
+    finite_diff(
+        "cross_entropy_masked",
+        &[(3, 5)],
+        &[rand_vec(15, 1, 1.0)],
+        |t, ids| {
+            (
+                vec![t.cross_entropy_masked(ids[0], &[1, 4, 0], Some(&[0.0, 1.0, 0.5]))],
+                0,
+            )
+        },
+    );
     // MoE: x [3, 4], router [4, 3], shared 1 expert, routed 3 experts, ff=2, top_k=2
     let d = 4;
     let ff = 2;

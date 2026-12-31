@@ -19,7 +19,11 @@ pub enum GpuError {
     /// `libcuda.so.1` (or a required driver symbol) could not be loaded.
     DriverUnavailable(String),
     /// A CUDA driver call returned a non-zero `CUresult`.
-    Cuda { function: &'static str, code: i32, message: String },
+    Cuda {
+        function: &'static str,
+        code: i32,
+        message: String,
+    },
     /// Invalid launch/shape/argument.
     InvalidArgument(String),
 }
@@ -28,10 +32,17 @@ impl fmt::Display for GpuError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             GpuError::FeatureDisabled => {
-                write!(f, "CUDA support is disabled (rebuild with `--features cuda`)")
+                write!(
+                    f,
+                    "CUDA support is disabled (rebuild with `--features cuda`)"
+                )
             }
             GpuError::DriverUnavailable(m) => write!(f, "CUDA driver unavailable: {m}"),
-            GpuError::Cuda { function, code, message } => {
+            GpuError::Cuda {
+                function,
+                code,
+                message,
+            } => {
                 write!(f, "{function} failed (CUresult {code}): {message}")
             }
             GpuError::InvalidArgument(m) => write!(f, "invalid GPU argument: {m}"),
@@ -59,7 +70,10 @@ mod tests {
     fn default_build_reports_feature_disabled() {
         #[cfg(not(feature = "cuda"))]
         {
-            assert!(matches!(CudaDevice::open(0), Err(GpuError::FeatureDisabled)));
+            assert!(matches!(
+                CudaDevice::open(0),
+                Err(GpuError::FeatureDisabled)
+            ));
             assert!(matches!(device_count(), Err(GpuError::FeatureDisabled)));
         }
     }

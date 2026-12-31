@@ -40,7 +40,7 @@ fn train_and_roundtrip_multilingual() {
     for line in CORPUS {
         let ids = encode(line, &vocab);
         assert!(!ids.is_empty());
-        assert!(ids.iter().all(|&id| id >= FIRST_MERGE_ID || id < 256));
+        assert!(ids.iter().all(|&id| !(256..FIRST_MERGE_ID).contains(&id)));
         let back = decode(&ids, &vocab);
         assert_eq!(back, normalize(line), "roundtrip failed for {line:?}");
     }
@@ -76,9 +76,14 @@ fn merges_compress_common_words() {
         t.feed(line);
     }
     let vocab = t.train();
-    let raw_len = normalize(&CORPUS[0]).len();
+    let raw_len = normalize(CORPUS[0]).len();
     let ids = encode(CORPUS[0], &vocab);
-    assert!(ids.len() < raw_len, "expected compression: {} >= {}", ids.len(), raw_len);
+    assert!(
+        ids.len() < raw_len,
+        "expected compression: {} >= {}",
+        ids.len(),
+        raw_len
+    );
 }
 
 #[test]
@@ -144,7 +149,10 @@ fn vocab_serialization_roundtrip() {
     assert_eq!(loaded.len(), vocab.len());
     assert_eq!(loaded.merges(), vocab.merges());
     assert_eq!(encode("বাংলা ভাষা", &loaded), encode("বাংলা ভাষা", &vocab));
-    assert_eq!(decode(&encode("hello world", &loaded), &loaded), "hello world");
+    assert_eq!(
+        decode(&encode("hello world", &loaded), &loaded),
+        "hello world"
+    );
 }
 
 #[test]
@@ -196,10 +204,16 @@ fn chat_template_prompt_and_sft_mask_match_serving() {
 
     let one_turn = vec![
         ChatMessage::new("user", "write code"),
-        ChatMessage::new("assistant", "```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```"),
+        ChatMessage::new(
+            "assistant",
+            "```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```",
+        ),
     ];
     let prompt_msgs = &one_turn[..1];
-    assert_eq!(chat_prompt_text(prompt_msgs), "user: write code\nassistant:");
+    assert_eq!(
+        chat_prompt_text(prompt_msgs),
+        "user: write code\nassistant:"
+    );
     assert_eq!(
         encode_chat_prompt(prompt_msgs, &vocab),
         encode_prompt(&chat_prompt_text(prompt_msgs), &vocab)
@@ -245,5 +259,12 @@ fn chat_template_prompt_and_sft_mask_match_serving() {
 
     // Invalid examples are rejected.
     assert!(encode_chat_sft(&[ChatMessage::new("user", "hi")], &vocab).is_err());
-    assert!(encode_chat_sft(&[ChatMessage::new("user", "hi"), ChatMessage::new("assistant", "  ")], &vocab).is_err());
+    assert!(encode_chat_sft(
+        &[
+            ChatMessage::new("user", "hi"),
+            ChatMessage::new("assistant", "  ")
+        ],
+        &vocab
+    )
+    .is_err());
 }

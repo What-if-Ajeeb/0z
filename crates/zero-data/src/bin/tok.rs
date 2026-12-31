@@ -33,7 +33,9 @@ fn main() {
         let flag = raw[i].as_str();
         let value = |i: &mut usize| -> String {
             *i += 1;
-            if *i >= raw.len() { fail(&format!("missing value for {flag}")); }
+            if *i >= raw.len() {
+                fail(&format!("missing value for {flag}"));
+            }
             raw[*i].clone()
         };
         match flag {
@@ -41,30 +43,51 @@ fn main() {
             "--vocab" => vocab_path = Some(value(&mut i)),
             "--out" => out_dir = Some(value(&mut i)),
             "--tokens-per-shard" => {
-                tokens_per_shard = match value(&mut i).parse() { Ok(v) if v > 0 => v, _ => fail("invalid --tokens-per-shard") };
+                tokens_per_shard = match value(&mut i).parse() {
+                    Ok(v) if v > 0 => v,
+                    _ => fail("invalid --tokens-per-shard"),
+                };
             }
             "--val-permille" => {
-                val_permille = match value(&mut i).parse() { Ok(v) if v <= 1000 => v, _ => fail("invalid --val-permille") };
+                val_permille = match value(&mut i).parse() {
+                    Ok(v) if v <= 1000 => v,
+                    _ => fail("invalid --val-permille"),
+                };
             }
             "--train-prefix" => train_prefix = value(&mut i),
             "--val-prefix" => val_prefix = value(&mut i),
             "--no-specials" => add_specials = false,
-            "-h" | "--help" => { eprintln!("{USAGE}"); std::process::exit(0); }
+            "-h" | "--help" => {
+                eprintln!("{USAGE}");
+                std::process::exit(0);
+            }
             other => fail(&format!("unknown argument: {other}")),
         }
         i += 1;
     }
-    let Some(input) = input else { fail("--input is required"); };
-    let Some(vocab_path) = vocab_path else { fail("--vocab is required"); };
-    let Some(out_dir) = out_dir else { fail("--out is required"); };
+    let Some(input) = input else {
+        fail("--input is required");
+    };
+    let Some(vocab_path) = vocab_path else {
+        fail("--vocab is required");
+    };
+    let Some(out_dir) = out_dir else {
+        fail("--out is required");
+    };
 
     let vocab = match BpeVocab::load(&vocab_path) {
         Ok(v) => v,
-        Err(e) => { eprintln!("cannot load vocab {vocab_path}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot load vocab {vocab_path}: {e}");
+            std::process::exit(1);
+        }
     };
     let file = match File::open(&input) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot open {input}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot open {input}: {e}");
+            std::process::exit(1);
+        }
     };
     let docs: Vec<String> = match DocReader::new(BufReader::new(file)) {
         Ok(iter) => {
@@ -72,26 +95,45 @@ fn main() {
             for d in iter {
                 match d {
                     Ok(d) => v.push(d),
-                    Err(e) => { eprintln!("read error: {e}"); std::process::exit(1); }
+                    Err(e) => {
+                        eprintln!("read error: {e}");
+                        std::process::exit(1);
+                    }
                 }
             }
             v
         }
-        Err(e) => { eprintln!("bad docs file {input}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("bad docs file {input}: {e}");
+            std::process::exit(1);
+        }
     };
-    let cfg = TokenizeConfig { tokens_per_shard, val_permille, add_specials };
+    let cfg = TokenizeConfig {
+        tokens_per_shard,
+        val_permille,
+        add_specials,
+    };
     let res = match tokenize_documents(&docs, &vocab, &cfg) {
         Ok(r) => r,
-        Err(e) => { eprintln!("tokenize failed: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("tokenize failed: {e}");
+            std::process::exit(1);
+        }
     };
     let dir = Path::new(&out_dir);
     let train_files = match write_shards(dir, &train_prefix, &res.train) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot write train shards: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot write train shards: {e}");
+            std::process::exit(1);
+        }
     };
     let val_files = match write_shards(dir, &val_prefix, &res.val) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot write val shards: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot write val shards: {e}");
+            std::process::exit(1);
+        }
     };
     println!(
         "tok: docs_train={} docs_val={} train_tokens={} val_tokens={} vocab={} train_shards={} val_shards={} out={}",

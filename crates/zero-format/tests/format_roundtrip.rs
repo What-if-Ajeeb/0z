@@ -23,20 +23,29 @@ fn model_roundtrip() {
     assert_eq!(emb.dtype, Dtype::F32);
     assert_eq!(emb.shape, vec![4, 4]);
     assert_eq!(emb.numel(), 16);
-    assert_eq!(f.tensor_bytes("embed.weight").unwrap(), &(0..64u8).collect::<Vec<_>>()[..]);
+    assert_eq!(
+        f.tensor_bytes("embed.weight").unwrap(),
+        &(0..64u8).collect::<Vec<_>>()[..]
+    );
 
     let norm = f.tensor_bytes("block.0.norm").unwrap();
     assert_eq!(norm.len(), 32);
     assert_eq!(norm[1], 3);
 
-    assert!(matches!(f.tensor_bytes("missing"), Err(FormatError::TensorNotFound(_))));
+    assert!(matches!(
+        f.tensor_bytes("missing"),
+        Err(FormatError::TensorNotFound(_))
+    ));
 }
 
 #[test]
 fn bad_magic_rejected() {
     let mut bytes = sample_model();
     bytes[0] = b'X';
-    assert!(matches!(ModelFile::parse(&bytes), Err(FormatError::BadMagic { .. })));
+    assert!(matches!(
+        ModelFile::parse(&bytes),
+        Err(FormatError::BadMagic { .. })
+    ));
 }
 
 #[test]
@@ -52,7 +61,10 @@ fn malformed_tensor_count_rejected_without_huge_allocation() {
     let mut bytes = sample_model();
     // tensor_count sits at byte offset 16 in the fixed header.
     bytes[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(matches!(ModelFile::parse(&bytes), Err(FormatError::InvalidHeader(_))));
+    assert!(matches!(
+        ModelFile::parse(&bytes),
+        Err(FormatError::InvalidHeader(_))
+    ));
 }
 
 #[test]

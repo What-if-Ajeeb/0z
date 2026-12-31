@@ -26,7 +26,12 @@ pub fn flatten_weights(w: &Weights, cfg: &ModelConfig) -> Vec<FlatParam> {
     let mut out = Vec::new();
     let mut push = |name: &str, rows: usize, cols: usize, data: &[f32]| {
         debug_assert_eq!(rows * cols, data.len(), "{name} shape");
-        out.push(FlatParam { name: name.to_string(), rows, cols, data: data.to_vec() });
+        out.push(FlatParam {
+            name: name.to_string(),
+            rows,
+            cols,
+            data: data.to_vec(),
+        });
     };
 
     push("embed.weight", vocab, d, &w.embed);
@@ -43,7 +48,12 @@ pub fn flatten_weights(w: &Weights, cfg: &ModelConfig) -> Vec<FlatParam> {
         push(&format!("{p}.wv.weight"), d, kv_dim, &b.wv);
         push(&format!("{p}.wo.weight"), q_dim, d, &b.wo);
         push(&format!("{p}.ffn_norm.weight"), 1, d, &b.ffn_norm);
-        push(&format!("{p}.router.weight"), d, cfg.routed_experts, &b.router);
+        push(
+            &format!("{p}.router.weight"),
+            d,
+            cfg.routed_experts,
+            &b.router,
+        );
         for (s, e) in b.shared.iter().enumerate() {
             let q = format!("{p}.shared.{s}");
             push(&format!("{q}.gate.weight"), d, ff, &e.gate);
@@ -109,7 +119,11 @@ pub fn weights_from_flat(cfg: &ModelConfig, flat: &[Vec<f32>]) -> Weights {
     let embed = next();
     let loop_embed = next();
     let final_norm = next();
-    let head = if cfg.tie_embeddings { None } else { Some(next()) };
+    let head = if cfg.tie_embeddings {
+        None
+    } else {
+        Some(next())
+    };
     let mut blocks = Vec::with_capacity(cfg.unique_blocks);
     for _ in 0..cfg.unique_blocks {
         let attn_norm = next();
@@ -121,11 +135,19 @@ pub fn weights_from_flat(cfg: &ModelConfig, flat: &[Vec<f32>]) -> Weights {
         let router = next();
         let mut shared = Vec::with_capacity(cfg.shared_experts);
         for _ in 0..cfg.shared_experts {
-            shared.push(ExpertWeights { gate: next(), up: next(), down: next() });
+            shared.push(ExpertWeights {
+                gate: next(),
+                up: next(),
+                down: next(),
+            });
         }
         let mut routed = Vec::with_capacity(cfg.routed_experts);
         for _ in 0..cfg.routed_experts {
-            routed.push(ExpertWeights { gate: next(), up: next(), down: next() });
+            routed.push(ExpertWeights {
+                gate: next(),
+                up: next(),
+                down: next(),
+            });
         }
         blocks.push(BlockWeights {
             attn_norm,
@@ -139,8 +161,18 @@ pub fn weights_from_flat(cfg: &ModelConfig, flat: &[Vec<f32>]) -> Weights {
             routed,
         });
     }
-    debug_assert_eq!(idx, flat.len(), "weights_from_flat: wrong number of tensors");
-    Weights { embed, blocks, loop_embed, final_norm, head }
+    debug_assert_eq!(
+        idx,
+        flat.len(),
+        "weights_from_flat: wrong number of tensors"
+    );
+    Weights {
+        embed,
+        blocks,
+        loop_embed,
+        final_norm,
+        head,
+    }
 }
 
 /// Tape graph for one training forward pass of the looped MoE model.
@@ -163,11 +195,20 @@ impl TrainGraph {
             leaf_ids.push(id);
             index.insert(p.name.clone(), id);
         }
-        TrainGraph { cfg, tape, flat, leaf_ids, index }
+        TrainGraph {
+            cfg,
+            tape,
+            flat,
+            leaf_ids,
+            index,
+        }
     }
 
     fn leaf(&self, name: &str) -> Id {
-        *self.index.get(name).unwrap_or_else(|| panic!("missing param {name}"))
+        *self
+            .index
+            .get(name)
+            .unwrap_or_else(|| panic!("missing param {name}"))
     }
 
     /// Build forward graph for one sequence batch; returns total loss node:
@@ -188,7 +229,11 @@ impl TrainGraph {
         assert_eq!(input.len(), targets.len());
         assert!(!input.is_empty());
         if let Some(m) = mask {
-            assert_eq!(m.len(), targets.len(), "forward_loss_masked: mask length mismatch");
+            assert_eq!(
+                m.len(),
+                targets.len(),
+                "forward_loss_masked: mask length mismatch"
+            );
         }
         let cfg = self.cfg.clone();
         let t = input.len();
@@ -240,9 +285,15 @@ impl TrainGraph {
                 let q = self.tape.matmul(h, wq);
                 let k = self.tape.matmul(h, wk);
                 let v = self.tape.matmul(h, wv);
-                let q = self.tape.rope(q, pos.clone(), cfg.n_q_heads, cfg.head_dim, cfg.rope_theta);
-                let k = self.tape.rope(k, pos.clone(), cfg.n_kv_heads, cfg.head_dim, cfg.rope_theta);
-                let attn = self.tape.attention(q, k, v, cfg.n_q_heads, cfg.n_kv_heads, cfg.head_dim);
+                let q = self
+                    .tape
+                    .rope(q, pos.clone(), cfg.n_q_heads, cfg.head_dim, cfg.rope_theta);
+                let k =
+                    self.tape
+                        .rope(k, pos.clone(), cfg.n_kv_heads, cfg.head_dim, cfg.rope_theta);
+                let attn =
+                    self.tape
+                        .attention(q, k, v, cfg.n_q_heads, cfg.n_kv_heads, cfg.head_dim);
                 let proj = self.tape.matmul(attn, wo);
                 let proj = self.tape.scale(proj, res);
                 x = self.tape.add(x, proj);
@@ -274,7 +325,11 @@ impl TrainGraph {
                             self.tape.matmul(hf, head_leaf)
                         };
                         let ce = self.tape.cross_entropy_masked(logits, targets, mask);
-                        let ce_weight = if cfg.deep_supervision { 1.0 / cfg.loops as f32 } else { 1.0 };
+                        let ce_weight = if cfg.deep_supervision {
+                            1.0 / cfg.loops as f32
+                        } else {
+                            1.0
+                        };
                         let ce = self.tape.scale(ce, ce_weight);
                         total = Some(match total {
                             None => ce,
@@ -288,10 +343,16 @@ impl TrainGraph {
     }
 
     pub fn params(&self) -> Vec<Vec<f32>> {
-        self.leaf_ids.iter().map(|&id| self.tape.data(id).to_vec()).collect()
+        self.leaf_ids
+            .iter()
+            .map(|&id| self.tape.data(id).to_vec())
+            .collect()
     }
 
     pub fn grads(&self) -> Vec<Vec<f32>> {
-        self.leaf_ids.iter().map(|&id| self.tape.grad(id).to_vec()).collect()
+        self.leaf_ids
+            .iter()
+            .map(|&id| self.tape.grad(id).to_vec())
+            .collect()
     }
 }

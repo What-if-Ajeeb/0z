@@ -25,11 +25,13 @@ pub fn encode_optimizer_state(step_count: u64, m: &[Vec<f32>], v: &[Vec<f32>]) -
     out
 }
 
+pub type DecodedOptimizerState = (u64, Vec<Vec<f32>>, Vec<Vec<f32>>);
+
 /// Decode a `.opt` sidecar, validating tensor sizes against `expected_lens`.
 pub fn decode_optimizer_state(
     bytes: &[u8],
     expected_lens: &[usize],
-) -> Result<(u64, Vec<Vec<f32>>, Vec<Vec<f32>>), String> {
+) -> Result<DecodedOptimizerState, String> {
     let mut off = 0usize;
     let take = |off: &mut usize, n: usize| -> Result<&[u8], String> {
         if *off + n > bytes.len() {
@@ -98,7 +100,14 @@ pub struct AdamWConfig {
 
 impl Default for AdamWConfig {
     fn default() -> Self {
-        AdamWConfig { lr: 3e-4, beta1: 0.9, beta2: 0.95, eps: 1e-8, weight_decay: 0.1, grad_clip: 1.0 }
+        AdamWConfig {
+            lr: 3e-4,
+            beta1: 0.9,
+            beta2: 0.95,
+            eps: 1e-8,
+            weight_decay: 0.1,
+            grad_clip: 1.0,
+        }
     }
 }
 
@@ -112,7 +121,12 @@ pub struct AdamW {
 
 impl AdamW {
     pub fn new(cfg: AdamWConfig) -> Self {
-        AdamW { cfg, step_count: 0, m: Vec::new(), v: Vec::new() }
+        AdamW {
+            cfg,
+            step_count: 0,
+            m: Vec::new(),
+            v: Vec::new(),
+        }
     }
 
     /// Global L2 norm of all gradients.
@@ -125,7 +139,6 @@ impl AdamW {
         sum_sq.sqrt() as f32
     }
 
-
     /// Serialize AdamW moments and step counter into a self-contained byte
     /// stream for checkpoint resume (stored as a `.opt` sidecar next to `.0z`).
     pub fn state_bytes(&self) -> Vec<u8> {
@@ -134,7 +147,11 @@ impl AdamW {
 
     /// Restore moments and step counter from [`state_bytes`]. The tensor sizes
     /// must match `expected_lens` (from the model weights being resumed).
-    pub fn load_state_bytes(&mut self, bytes: &[u8], expected_lens: &[usize]) -> Result<(), String> {
+    pub fn load_state_bytes(
+        &mut self,
+        bytes: &[u8],
+        expected_lens: &[usize],
+    ) -> Result<(), String> {
         let (step_count, m, v) = decode_optimizer_state(bytes, expected_lens)?;
         self.m = m;
         self.v = v;
@@ -147,7 +164,11 @@ impl AdamW {
         assert_eq!(params.len(), grads.len());
         let grad_norm = Self::global_grad_norm(grads);
         let clip = self.cfg.grad_clip;
-        let scale = if clip > 0.0 && grad_norm > clip { clip / (grad_norm + 1e-12) } else { 1.0 };
+        let scale = if clip > 0.0 && grad_norm > clip {
+            clip / (grad_norm + 1e-12)
+        } else {
+            1.0
+        };
 
         if self.m.is_empty() {
             self.m = params.iter().map(|p| vec![0.0f32; p.len()]).collect();
@@ -182,7 +203,11 @@ mod tests {
 
     #[test]
     fn optimizer_state_roundtrip_restores_moments_and_step() {
-        let cfg = AdamWConfig { lr: 0.01, weight_decay: 0.0, ..AdamWConfig::default() };
+        let cfg = AdamWConfig {
+            lr: 0.01,
+            weight_decay: 0.0,
+            ..AdamWConfig::default()
+        };
         let mut opt = AdamW::new(cfg.clone());
         let mut p1 = vec![vec![1.0, 2.0], vec![0.5]];
         let g1 = vec![vec![0.1, -0.2], vec![0.3]];

@@ -19,7 +19,13 @@ fn tiny_model(seed: u64) -> Arc<Model> {
 }
 
 fn greedy(seed: u64) -> SamplerConfig {
-    SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 1.0, seed }
+    SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 1.0,
+        seed,
+    }
 }
 
 fn run_remote(
@@ -44,20 +50,10 @@ fn run_remote(
 #[test]
 fn remote_services_produce_same_tokens_as_single_engine() {
     for block_size in [1usize, 3, 4] {
-        let pre_svc = spawn_prefill_service(
-            "127.0.0.1:0",
-            tiny_model(51),
-            greedy(51),
-            block_size,
-        )
-        .unwrap();
-        let dec_svc = spawn_decode_service(
-            "127.0.0.1:0",
-            tiny_model(51),
-            greedy(51),
-            block_size,
-        )
-        .unwrap();
+        let pre_svc =
+            spawn_prefill_service("127.0.0.1:0", tiny_model(51), greedy(51), block_size).unwrap();
+        let dec_svc =
+            spawn_decode_service("127.0.0.1:0", tiny_model(51), greedy(51), block_size).unwrap();
         let pre = PrefillClient::new(pre_svc.addr());
         let dec = DecodeClient::new(dec_svc.addr());
 
@@ -103,7 +99,9 @@ fn remote_services_handle_concurrent_requests_and_context_limit() {
         let pre = pre.clone();
         let dec = dec.clone();
         threads.push(thread::spawn(move || {
-            let prompt: Vec<u32> = (0..(4 + req as usize)).map(|i| (i * 3 + 1) as u32).collect();
+            let prompt: Vec<u32> = (0..(4 + req as usize))
+                .map(|i| (i * 3 + 1) as u32)
+                .collect();
             let tokens = run_remote(&pre, &dec, req, &prompt, 8, None).unwrap();
             (prompt, tokens)
         }));

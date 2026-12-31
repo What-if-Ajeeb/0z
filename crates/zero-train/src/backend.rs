@@ -191,8 +191,13 @@ pub trait TrainBackend {
     ) -> BResult<()>;
 
     /// In place: `buf[r, :] *= weights[r]`.
-    fn scale_rows(&self, buf: &mut Self::Buf, weights: &[f32], rows: usize, cols: usize)
-        -> BResult<()>;
+    fn scale_rows(
+        &self,
+        buf: &mut Self::Buf,
+        weights: &[f32],
+        rows: usize,
+        cols: usize,
+    ) -> BResult<()>;
 
     /// `out[r] = dot(a[r], b[r])`.
     fn row_dot(
@@ -241,6 +246,7 @@ pub trait TrainBackend {
 
     /// Writes `dlogits = grad_scale * mask[i] / sum(mask) * (softmax - onehot)`
     /// (or `/ t` when `mask` is None).
+    #[allow(clippy::too_many_arguments)]
     fn cross_entropy_bwd(
         &self,
         logits: &Self::Buf,
@@ -291,11 +297,15 @@ impl TrainBackend for CpuBackend {
     type Buf = CpuBuf;
 
     fn alloc_zeros(&self, len: usize) -> BResult<CpuBuf> {
-        Ok(CpuBuf { data: vec![0.0; len] })
+        Ok(CpuBuf {
+            data: vec![0.0; len],
+        })
     }
 
     fn upload(&self, data: &[f32]) -> BResult<CpuBuf> {
-        Ok(CpuBuf { data: data.to_vec() })
+        Ok(CpuBuf {
+            data: data.to_vec(),
+        })
     }
 
     fn download(&self, buf: &CpuBuf) -> BResult<Vec<f32>> {
@@ -373,12 +383,20 @@ impl TrainBackend for CpuBackend {
         }
         for i in 0..m {
             for p in 0..k {
-                let av = if trans_a { a.data[p * m + i] } else { a.data[i * k + p] };
+                let av = if trans_a {
+                    a.data[p * m + i]
+                } else {
+                    a.data[i * k + p]
+                };
                 if av == 0.0 {
                     continue;
                 }
                 for j in 0..n {
-                    let bv = if trans_b { b.data[j * k + p] } else { b.data[p * n + j] };
+                    let bv = if trans_b {
+                        b.data[j * k + p]
+                    } else {
+                        b.data[p * n + j]
+                    };
                     out.data[i * n + j] += av * bv;
                 }
             }
@@ -508,13 +526,7 @@ impl TrainBackend for CpuBackend {
         Ok(())
     }
 
-    fn swiglu_fwd(
-        &self,
-        gate: &CpuBuf,
-        up: &CpuBuf,
-        out: &mut CpuBuf,
-        n: usize,
-    ) -> BResult<()> {
+    fn swiglu_fwd(&self, gate: &CpuBuf, up: &CpuBuf, out: &mut CpuBuf, n: usize) -> BResult<()> {
         check_len(gate, n, "swiglu gate")?;
         check_len(up, n, "swiglu up")?;
         check_len(out, n, "swiglu out")?;
@@ -566,7 +578,7 @@ impl TrainBackend for CpuBackend {
         check_len(k, t * kv_dim, "attention k")?;
         check_len(v, t * kv_dim, "attention v")?;
         check_len(out, t * q_dim, "attention out")?;
-        if n_kv == 0 || n_q % n_kv != 0 {
+        if n_kv == 0 || !n_q.is_multiple_of(n_kv) {
             return Err("attention: n_kv must divide n_q".into());
         }
         let group = n_q / n_kv;
@@ -621,7 +633,7 @@ impl TrainBackend for CpuBackend {
         check_len(dq, t * q_dim, "attention_bwd dq")?;
         check_len(dk, t * kv_dim, "attention_bwd dk")?;
         check_len(dv, t * kv_dim, "attention_bwd dv")?;
-        if n_kv == 0 || n_q % n_kv != 0 {
+        if n_kv == 0 || !n_q.is_multiple_of(n_kv) {
             return Err("attention_bwd: n_kv must divide n_q".into());
         }
         let group = n_q / n_kv;
@@ -671,7 +683,7 @@ impl TrainBackend for CpuBackend {
         out: &mut CpuBuf,
         cols: usize,
     ) -> BResult<()> {
-        if cols == 0 || table.data.len() % cols != 0 {
+        if cols == 0 || !table.data.len().is_multiple_of(cols) {
             return Err("gather_rows: bad table/cols".into());
         }
         let table_rows = table.data.len() / cols;
@@ -695,7 +707,7 @@ impl TrainBackend for CpuBackend {
         rows: usize,
         cols: usize,
     ) -> BResult<()> {
-        if ids.len() != rows || cols == 0 || dst.data.len() % cols != 0 {
+        if ids.len() != rows || cols == 0 || !dst.data.len().is_multiple_of(cols) {
             return Err("scatter_add_rows: bad shapes".into());
         }
         check_len(src, rows * cols, "scatter_add_rows src")?;
@@ -724,7 +736,11 @@ impl TrainBackend for CpuBackend {
         rows: usize,
         cols: usize,
     ) -> BResult<()> {
-        if ids.len() != rows || weights.len() != rows || cols == 0 || dst.data.len() % cols != 0 {
+        if ids.len() != rows
+            || weights.len() != rows
+            || cols == 0
+            || !dst.data.len().is_multiple_of(cols)
+        {
             return Err("scatter_add_weighted_rows: bad shapes".into());
         }
         check_len(src, rows * cols, "scatter_add_weighted_rows src")?;
@@ -732,7 +748,9 @@ impl TrainBackend for CpuBackend {
         for (r, &id) in ids.iter().enumerate() {
             let id = id as usize;
             if id >= dst_rows {
-                return Err(format!("scatter_add_weighted_rows: id {id} >= rows {dst_rows}"));
+                return Err(format!(
+                    "scatter_add_weighted_rows: id {id} >= rows {dst_rows}"
+                ));
             }
             let w = weights[r];
             let src_row = &src.data[r * cols..(r + 1) * cols];
@@ -744,7 +762,13 @@ impl TrainBackend for CpuBackend {
         Ok(())
     }
 
-    fn scale_rows(&self, buf: &mut CpuBuf, weights: &[f32], rows: usize, cols: usize) -> BResult<()> {
+    fn scale_rows(
+        &self,
+        buf: &mut CpuBuf,
+        weights: &[f32],
+        rows: usize,
+        cols: usize,
+    ) -> BResult<()> {
         if weights.len() != rows {
             return Err("scale_rows: weights length mismatch".into());
         }
@@ -771,7 +795,10 @@ impl TrainBackend for CpuBackend {
         check_len(b, rows * cols, "row_dot b")?;
         check_len(out, rows, "row_dot out")?;
         for r in 0..rows {
-            out.data[r] = dot(&a.data[r * cols..(r + 1) * cols], &b.data[r * cols..(r + 1) * cols]);
+            out.data[r] = dot(
+                &a.data[r * cols..(r + 1) * cols],
+                &b.data[r * cols..(r + 1) * cols],
+            );
         }
         Ok(())
     }
@@ -940,8 +967,7 @@ impl TrainBackend for CpuBackend {
             v.data[j] = beta2 * v.data[j] + (1.0 - beta2) * gj * gj;
             let mhat = m.data[j] / bc1;
             let vhat = v.data[j] / bc2;
-            param.data[j] -=
-                lr * (mhat / (vhat.sqrt() + eps) + weight_decay * param.data[j]);
+            param.data[j] -= lr * (mhat / (vhat.sqrt() + eps) + weight_decay * param.data[j]);
         }
         Ok(())
     }
@@ -1089,7 +1115,8 @@ mod tests {
         );
         let mut dgate = be.alloc_zeros(n).unwrap();
         let mut dup = be.alloc_zeros(n).unwrap();
-        be.swiglu_bwd(&gb, &ub, &db, &mut dgate, &mut dup, n).unwrap();
+        be.swiglu_bwd(&gb, &ub, &db, &mut dgate, &mut dup, n)
+            .unwrap();
         let eps = 1e-3f32;
         for i in 0..n {
             let mut plus = gate.clone();
@@ -1106,7 +1133,11 @@ mod tests {
                 s
             };
             let num = (f(&plus) - f(&minus)) / (2.0 * eps);
-            assert!((num - dgate.data[i]).abs() < 2e-3, "swiglu dgate[{i}]: num {num}, ana {}", dgate.data[i]);
+            assert!(
+                (num - dgate.data[i]).abs() < 2e-3,
+                "swiglu dgate[{i}]: num {num}, ana {}",
+                dgate.data[i]
+            );
         }
 
         // RoPE forward/backward adjoint test: <dy, rope(x)> == <rope_bwd(dy), x>.
@@ -1117,10 +1148,19 @@ mod tests {
         let dy = rand_vec(10, rows * heads * hd);
         let xb = be.upload(&x).unwrap();
         let mut y = be.alloc_zeros(x.len()).unwrap();
-        be.rope_fwd(&xb, &mut y, rows, heads, hd, 0, 10000.0).unwrap();
-        let mut dx = be.alloc_zeros(x.len()).unwrap();
-        be.rope_bwd(&be.upload(&dy).unwrap(), &mut dx, rows, heads, hd, 0, 10000.0)
+        be.rope_fwd(&xb, &mut y, rows, heads, hd, 0, 10000.0)
             .unwrap();
+        let mut dx = be.alloc_zeros(x.len()).unwrap();
+        be.rope_bwd(
+            &be.upload(&dy).unwrap(),
+            &mut dx,
+            rows,
+            heads,
+            hd,
+            0,
+            10000.0,
+        )
+        .unwrap();
         let lhs: f32 = dy.iter().zip(&y.data).map(|(a, b)| a * b).sum();
         let rhs: f32 = dx.data.iter().zip(&x).map(|(a, b)| a * b).sum();
         assert!((lhs - rhs).abs() < 1e-4, "rope adjoint: {lhs} vs {rhs}");
@@ -1141,12 +1181,15 @@ mod tests {
             be.upload(&dout).unwrap(),
         );
         let mut out = be.alloc_zeros(t * nq * hd).unwrap();
-        be.attention_fwd(&qb, &kb, &vb, &mut out, t, nq, nkv, hd).unwrap();
+        be.attention_fwd(&qb, &kb, &vb, &mut out, t, nq, nkv, hd)
+            .unwrap();
         let mut dq = be.alloc_zeros(t * nq * hd).unwrap();
         let mut dk = be.alloc_zeros(t * nkv * hd).unwrap();
         let mut dv = be.alloc_zeros(t * nkv * hd).unwrap();
-        be.attention_bwd(&qb, &kb, &vb, &out, &db, &mut dq, &mut dk, &mut dv, t, nq, nkv, hd)
-            .unwrap();
+        be.attention_bwd(
+            &qb, &kb, &vb, &out, &db, &mut dq, &mut dk, &mut dv, t, nq, nkv, hd,
+        )
+        .unwrap();
         // Directional finite difference (attention is not linear in q/k, so
         // the plain <dout, out> == <dx, x> identity does not apply).
         let dot_f = |a: &[f32], b: &[f32]| -> f32 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
@@ -1156,9 +1199,21 @@ mod tests {
         let analytic = dot_f(&dq.data, &dir_q) + dot_f(&dk.data, &dir_k) + dot_f(&dv.data, &dir_v);
         let eps = 1e-3f32;
         let loss_at = |sgn: f32| -> f32 {
-            let qv: Vec<f32> = q.iter().zip(&dir_q).map(|(x, d)| x + sgn * eps * d).collect();
-            let kv: Vec<f32> = k.iter().zip(&dir_k).map(|(x, d)| x + sgn * eps * d).collect();
-            let vv: Vec<f32> = v.iter().zip(&dir_v).map(|(x, d)| x + sgn * eps * d).collect();
+            let qv: Vec<f32> = q
+                .iter()
+                .zip(&dir_q)
+                .map(|(x, d)| x + sgn * eps * d)
+                .collect();
+            let kv: Vec<f32> = k
+                .iter()
+                .zip(&dir_k)
+                .map(|(x, d)| x + sgn * eps * d)
+                .collect();
+            let vv: Vec<f32> = v
+                .iter()
+                .zip(&dir_v)
+                .map(|(x, d)| x + sgn * eps * d)
+                .collect();
             let mut o = be.alloc_zeros(t * nq * hd).unwrap();
             be.attention_fwd(
                 &be.upload(&qv).unwrap(),

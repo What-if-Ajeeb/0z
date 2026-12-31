@@ -13,7 +13,13 @@ fn tiny_engine(sampler: SamplerConfig) -> Engine {
 }
 
 fn greedy() -> SamplerConfig {
-    SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 1.0, seed: 42 }
+    SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 1.0,
+        seed: 42,
+    }
 }
 
 #[test]
@@ -23,7 +29,13 @@ fn sampler_greedy_and_topk() {
     let cfg = greedy();
     assert_eq!(sample(&logits, &[], &cfg, &mut rng), 1);
 
-    let cfg = SamplerConfig { temperature: 1.0, top_k: 1, top_p: 1.0, repetition_penalty: 1.0, seed: 42 };
+    let cfg = SamplerConfig {
+        temperature: 1.0,
+        top_k: 1,
+        top_p: 1.0,
+        repetition_penalty: 1.0,
+        seed: 42,
+    };
     for _ in 0..20 {
         assert_eq!(sample(&logits, &[], &cfg, &mut rng), 1);
     }
@@ -33,7 +45,13 @@ fn sampler_greedy_and_topk() {
 fn sampler_repetition_penalty_changes_choice() {
     let logits = [0.0, 8.0, 7.0];
     let mut rng = Rng::new(1);
-    let cfg = SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 2.0, seed: 42 };
+    let cfg = SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 2.0,
+        seed: 42,
+    };
     // Token 1 is penalized: 8 / 2 = 4 < 7, so token 2 wins.
     assert_eq!(sample(&logits, &[1], &cfg, &mut rng), 2);
     assert_eq!(sample(&logits, &[], &cfg, &mut rng), 1);
@@ -41,7 +59,13 @@ fn sampler_repetition_penalty_changes_choice() {
 
 #[test]
 fn generate_is_deterministic_for_seed() {
-    let s = SamplerConfig { temperature: 0.8, top_k: 10, top_p: 0.9, repetition_penalty: 1.1, seed: 123 };
+    let s = SamplerConfig {
+        temperature: 0.8,
+        top_k: 10,
+        top_p: 0.9,
+        repetition_penalty: 1.1,
+        seed: 123,
+    };
     let mut e1 = tiny_engine(s.clone());
     let mut e2 = tiny_engine(s);
     let out1 = e1.generate(&[1, 2, 3], 8, None, |_| {}).unwrap();
@@ -82,7 +106,13 @@ fn streaming_callback_matches_output() {
 fn sampler_repetition_penalty_dedups_duplicate_recent_tokens() {
     let logits = [0.0, 8.0, 2.0];
     let mut rng = Rng::new(1);
-    let cfg = SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 2.0, seed: 42 };
+    let cfg = SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 2.0,
+        seed: 42,
+    };
     // Penalizing token 1 once gives 4.0 > 2.0 -> token 1; penalizing once per
     // duplicate occurrence would give 0.5 < 2.0 -> token 2.
     assert_eq!(sample(&logits, &[1, 1, 1, 1], &cfg, &mut rng), 1);
@@ -109,12 +139,42 @@ fn empty_prompt_generates_from_bos_not_nul() {
 fn sampler_config_validation_rejects_bad_values() {
     assert!(greedy().validate().is_ok());
     let base = greedy();
-    assert!(SamplerConfig { temperature: -0.1, ..base.clone() }.validate().is_err());
-    assert!(SamplerConfig { temperature: f32::NAN, ..base.clone() }.validate().is_err());
-    assert!(SamplerConfig { top_p: 0.0, ..base.clone() }.validate().is_err());
-    assert!(SamplerConfig { top_p: 1.5, ..base.clone() }.validate().is_err());
-    assert!(SamplerConfig { repetition_penalty: 0.0, ..base.clone() }.validate().is_err());
-    assert!(SamplerConfig { repetition_penalty: f32::INFINITY, ..base }.validate().is_err());
+    assert!(SamplerConfig {
+        temperature: -0.1,
+        ..base.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(SamplerConfig {
+        temperature: f32::NAN,
+        ..base.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(SamplerConfig {
+        top_p: 0.0,
+        ..base.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(SamplerConfig {
+        top_p: 1.5,
+        ..base.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(SamplerConfig {
+        repetition_penalty: 0.0,
+        ..base.clone()
+    }
+    .validate()
+    .is_err());
+    assert!(SamplerConfig {
+        repetition_penalty: f32::INFINITY,
+        ..base
+    }
+    .validate()
+    .is_err());
 }
 
 #[test]
@@ -127,7 +187,13 @@ fn sampler_overrides_merge_with_base_config() {
         repetition_penalty: 1.1,
         seed: 7,
     };
-    let ov = SamplerOverrides { temperature: Some(0.0), top_k: None, top_p: Some(1.0), repetition_penalty: None, seed: Some(99) };
+    let ov = SamplerOverrides {
+        temperature: Some(0.0),
+        top_k: None,
+        top_p: Some(1.0),
+        repetition_penalty: None,
+        seed: Some(99),
+    };
     let merged = ov.apply(&base);
     assert_eq!(merged.temperature, 0.0);
     assert_eq!(merged.top_k, 40);

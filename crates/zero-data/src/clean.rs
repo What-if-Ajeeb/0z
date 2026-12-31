@@ -64,10 +64,7 @@ impl Default for CleanConfig {
 }
 
 fn is_script_mark(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x0900..=0x097F | 0x0980..=0x09FF
-    ) && !c.is_alphanumeric()
+    matches!(c as u32, 0x0900..=0x09FF) && !c.is_alphanumeric()
 }
 
 fn looks_like_url(tok: &str) -> bool {
@@ -102,7 +99,10 @@ fn is_phone_piece(t: &str) -> bool {
 
 fn trim_punct(raw: &str) -> &str {
     raw.trim_matches(|c: char| {
-        matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')' | '[' | ']')
+        matches!(
+            c,
+            '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')' | '[' | ']'
+        )
     })
 }
 
@@ -189,11 +189,7 @@ pub fn clean_text(raw: &str, cfg: &CleanConfig) -> Result<String, RejectReason> 
         *line_counts.entry(l.as_str()).or_insert(0) += 1;
     }
     if lines.len() >= 4 {
-        let dup_lines: usize = line_counts
-            .values()
-            .filter(|&&n| n >= 2)
-            .map(|&n| n)
-            .sum();
+        let dup_lines: usize = line_counts.values().filter(|&&n| n >= 2).copied().sum();
         if dup_lines * 2 > lines.len() {
             return Err(RejectReason::Repetitive);
         }
@@ -267,7 +263,9 @@ pub fn html_to_text(html: &str) -> String {
                 break;
             }
             // Find closing '>'.
-            let Some(rel_end) = html[i..].find('>') else { break };
+            let Some(rel_end) = html[i..].find('>') else {
+                break;
+            };
             let end = i + rel_end;
             let tag_inner = html[i + 1..end].trim();
             let tag_name = tag_inner
@@ -293,8 +291,20 @@ pub fn html_to_text(html: &str) -> String {
             }
             if matches!(
                 tag_name.as_str(),
-                "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-                    | "section" | "article" | "blockquote" | "pre"
+                "br" | "p"
+                    | "div"
+                    | "li"
+                    | "tr"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "section"
+                    | "article"
+                    | "blockquote"
+                    | "pre"
             ) {
                 out.push('\n');
             } else if matches!(tag_name.as_str(), "td" | "th") {
@@ -328,12 +338,15 @@ fn decode_entities(text: &str) -> String {
             "quot" => Some("\"".to_string()),
             "apos" => Some("'".to_string()),
             "nbsp" => Some(" ".to_string()),
-            e if e.starts_with("#x") || e.starts_with("#X") => {
-                u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32).map(|c| c.to_string())
-            }
-            e if e.starts_with('#') => {
-                e[1..].parse::<u32>().ok().and_then(char::from_u32).map(|c| c.to_string())
-            }
+            e if e.starts_with("#x") || e.starts_with("#X") => u32::from_str_radix(&e[2..], 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| c.to_string()),
+            e if e.starts_with('#') => e[1..]
+                .parse::<u32>()
+                .ok()
+                .and_then(char::from_u32)
+                .map(|c| c.to_string()),
             _ => None,
         };
         if let Some(r) = replacement {
@@ -398,7 +411,13 @@ mod tests {
         assert_eq!(clean_text("", &cfg), Err(RejectReason::Empty));
         assert_eq!(clean_text("short text", &cfg), Err(RejectReason::TooShort));
         assert_eq!(
-            clean_text("supercalifragilistic expialidocious", &CleanConfig { min_words: 4, ..cfg.clone() }),
+            clean_text(
+                "supercalifragilistic expialidocious",
+                &CleanConfig {
+                    min_words: 4,
+                    ..cfg.clone()
+                }
+            ),
             Err(RejectReason::TooFewWords)
         );
         assert_eq!(

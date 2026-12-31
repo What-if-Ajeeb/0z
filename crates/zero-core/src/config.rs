@@ -105,20 +105,35 @@ impl ModelConfig {
         };
         let u = |m: &HashMap<String, String>, k: &str| -> Result<u64, ConfigError> {
             let v = get(m, k)?;
-            v.parse::<u64>().map_err(|_| ConfigError::Parse { key: k.into(), value: v })
+            v.parse::<u64>().map_err(|_| ConfigError::Parse {
+                key: k.into(),
+                value: v,
+            })
         };
-        let f = |m: &HashMap<String, String>, k: &str, default: Option<f64>| -> Result<f64, ConfigError> {
+        let f = |m: &HashMap<String, String>,
+                 k: &str,
+                 default: Option<f64>|
+         -> Result<f64, ConfigError> {
             match m.get(k) {
-                Some(v) => v.parse::<f64>().map_err(|_| ConfigError::Parse { key: k.into(), value: v.clone() }),
+                Some(v) => v.parse::<f64>().map_err(|_| ConfigError::Parse {
+                    key: k.into(),
+                    value: v.clone(),
+                }),
                 None => default.ok_or(ConfigError::MissingField(leak(k))),
             }
         };
-        let b = |m: &HashMap<String, String>, k: &str, default: Option<bool>| -> Result<bool, ConfigError> {
+        let b = |m: &HashMap<String, String>,
+                 k: &str,
+                 default: Option<bool>|
+         -> Result<bool, ConfigError> {
             match m.get(k) {
                 Some(v) => match v.as_str() {
                     "true" => Ok(true),
                     "false" => Ok(false),
-                    _ => Err(ConfigError::Parse { key: k.into(), value: v.clone() }),
+                    _ => Err(ConfigError::Parse {
+                        key: k.into(),
+                        value: v.clone(),
+                    }),
                 },
                 None => default.ok_or(ConfigError::MissingField(leak(k))),
             }
@@ -143,7 +158,11 @@ impl ModelConfig {
             aux_load_balance: f(&training, "aux_load_balance", Some(0.01))? as f32,
             router_z_loss: f(&training, "router_z_loss", Some(0.001))? as f32,
             deep_supervision: b(&training, "deep_supervision", Some(true))?,
-            residual_scale: f(&training, "residual_scale", Some(std::f64::consts::FRAC_1_SQRT_2))? as f32,
+            residual_scale: f(
+                &training,
+                "residual_scale",
+                Some(std::f64::consts::FRAC_1_SQRT_2),
+            )? as f32,
             init_std: f(&training, "init_std", Some(0.02))? as f32,
         };
         cfg.validate()?;
@@ -157,14 +176,20 @@ impl ModelConfig {
                 self.d_model, self.n_q_heads, self.head_dim
             )));
         }
-        if self.n_q_heads % self.n_kv_heads != 0 {
-            return Err(ConfigError::Invalid("n_kv_heads must divide n_q_heads".into()));
+        if !self.n_q_heads.is_multiple_of(self.n_kv_heads) {
+            return Err(ConfigError::Invalid(
+                "n_kv_heads must divide n_q_heads".into(),
+            ));
         }
         if self.top_k == 0 || self.top_k > self.routed_experts {
-            return Err(ConfigError::Invalid("top_k must be in 1..=routed_experts".into()));
+            return Err(ConfigError::Invalid(
+                "top_k must be in 1..=routed_experts".into(),
+            ));
         }
         if self.unique_blocks == 0 || self.loops == 0 {
-            return Err(ConfigError::Invalid("unique_blocks and loops must be > 0".into()));
+            return Err(ConfigError::Invalid(
+                "unique_blocks and loops must be > 0".into(),
+            ));
         }
         Ok(())
     }
@@ -194,7 +219,14 @@ impl ModelConfig {
             + attn_per_block * self.unique_blocks as u64
             + expert_params * (self.shared_experts + self.top_k) as u64 * self.unique_blocks as u64
             + router;
-        ParamCount { embedding, attention, experts, router, total, active_per_pass: active }
+        ParamCount {
+            embedding,
+            attention,
+            experts,
+            router,
+            total,
+            active_per_pass: active,
+        }
     }
 
     /// Serialize back into the TOML config layout (round-trips with `from_toml_str`).
@@ -253,7 +285,9 @@ init_std = {}\n",
         } else {
             self.init_std / (self.effective_depth() as f32).sqrt()
         };
-        (0..numel).map(|_| (rng.next_gaussian() as f32) * std).collect()
+        (0..numel)
+            .map(|_| (rng.next_gaussian() as f32) * std)
+            .collect()
     }
 }
 

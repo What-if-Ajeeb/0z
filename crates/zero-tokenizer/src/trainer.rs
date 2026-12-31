@@ -20,7 +20,10 @@ pub struct BpeTrainer {
 
 impl BpeTrainer {
     pub fn new(target_vocab: u32) -> Self {
-        BpeTrainer { target_vocab: target_vocab.max(FIRST_MERGE_ID), words: HashMap::new() }
+        BpeTrainer {
+            target_vocab: target_vocab.max(FIRST_MERGE_ID),
+            words: HashMap::new(),
+        }
     }
 
     pub fn feed(&mut self, text: &str) {
@@ -50,7 +53,9 @@ impl BpeTrainer {
             let best = pair_counts
                 .into_iter()
                 .max_by(|(pa, ca), (pb, cb)| ca.cmp(cb).then_with(|| pb.cmp(pa)));
-            let Some(((left, right), count)) = best else { break };
+            let Some(((left, right), count)) = best else {
+                break;
+            };
             if count == 0 {
                 break;
             }

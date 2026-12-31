@@ -33,9 +33,20 @@ fn bench_roundtrip_and_econ_on_tiny_model() {
 
     let econ = EconReport::analyze(
         &back,
-        &Workload { prompt_tokens: 8, output_tokens: 4 },
-        &Slo { ttft_ms: 1000.0, tpot_ms: 1000.0 },
-        &Cluster { gpu_usd_per_hour: 2.0, gpus: 4, kv_bandwidth_gbps: 25.0, kv_latency_ms: 0.1 },
+        &Workload {
+            prompt_tokens: 8,
+            output_tokens: 4,
+        },
+        &Slo {
+            ttft_ms: 1000.0,
+            tpot_ms: 1000.0,
+        },
+        &Cluster {
+            gpu_usd_per_hour: 2.0,
+            gpus: 4,
+            kv_bandwidth_gbps: 25.0,
+            kv_latency_ms: 0.1,
+        },
     )
     .unwrap();
     assert!(econ.cost_per_1m_output_tokens_usd.is_finite());

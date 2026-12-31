@@ -34,15 +34,20 @@ impl GpuBackend {
     }
 
     pub fn open(ordinal: usize) -> Result<Self, GpuError> {
-        Ok(GpuBackend { dev: CudaDevice::open(ordinal)? })
+        Ok(GpuBackend {
+            dev: CudaDevice::open(ordinal)?,
+        })
     }
 
     pub fn device(&self) -> &CudaDevice {
         &self.dev
     }
 
+    #[allow(clippy::arc_with_non_send_sync)]
     fn wrap(&self, buf: DeviceBuffer) -> GpuBuf {
-        GpuBuf { inner: Arc::new(buf) }
+        GpuBuf {
+            inner: Arc::new(buf),
+        }
     }
 
     fn check_len(&self, buf: &GpuBuf, need: usize, what: &str) -> BResult<()> {
@@ -107,13 +112,17 @@ impl TrainBackend for GpuBackend {
     fn add(&self, dst: &mut GpuBuf, src: &GpuBuf) -> BResult<()> {
         let n = self.len(dst);
         self.check_len(src, n, "add")?;
-        self.dev.add_scaled_f32(dst.buf(), src.buf(), 1.0, n).map_err(err)
+        self.dev
+            .add_scaled_f32(dst.buf(), src.buf(), 1.0, n)
+            .map_err(err)
     }
 
     fn add_scaled(&self, dst: &mut GpuBuf, src: &GpuBuf, scale: f32) -> BResult<()> {
         let n = self.len(dst);
         self.check_len(src, n, "add_scaled")?;
-        self.dev.add_scaled_f32(dst.buf(), src.buf(), scale, n).map_err(err)
+        self.dev
+            .add_scaled_f32(dst.buf(), src.buf(), scale, n)
+            .map_err(err)
     }
 
     fn scale(&self, buf: &mut GpuBuf, scale: f32) -> BResult<()> {
@@ -140,7 +149,17 @@ impl TrainBackend for GpuBackend {
         accum: bool,
     ) -> BResult<()> {
         self.dev
-            .gemm_f32(a.buf(), b.buf(), out.buf(), m, k, n, trans_a, trans_b, accum)
+            .gemm_f32(
+                a.buf(),
+                b.buf(),
+                out.buf(),
+                m,
+                k,
+                n,
+                trans_a,
+                trans_b,
+                accum,
+            )
             .map_err(err)
     }
 
@@ -215,17 +234,19 @@ impl TrainBackend for GpuBackend {
         theta: f32,
     ) -> BResult<()> {
         self.dev
-            .rope_bwd_f32(dy.buf(), dx.buf(), rows, n_heads, head_dim, pos_offset, theta)
+            .rope_bwd_f32(
+                dy.buf(),
+                dx.buf(),
+                rows,
+                n_heads,
+                head_dim,
+                pos_offset,
+                theta,
+            )
             .map_err(err)
     }
 
-    fn swiglu_fwd(
-        &self,
-        gate: &GpuBuf,
-        up: &GpuBuf,
-        out: &mut GpuBuf,
-        n: usize,
-    ) -> BResult<()> {
+    fn swiglu_fwd(&self, gate: &GpuBuf, up: &GpuBuf, out: &mut GpuBuf, n: usize) -> BResult<()> {
         self.dev
             .swiglu_f32(gate.buf(), up.buf(), out.buf(), n)
             .map_err(err)
@@ -341,7 +362,13 @@ impl TrainBackend for GpuBackend {
             .map_err(err)
     }
 
-    fn scale_rows(&self, buf: &mut GpuBuf, weights: &[f32], rows: usize, cols: usize) -> BResult<()> {
+    fn scale_rows(
+        &self,
+        buf: &mut GpuBuf,
+        weights: &[f32],
+        rows: usize,
+        cols: usize,
+    ) -> BResult<()> {
         let wb = self.wrap(self.dev.alloc_f32(weights).map_err(err)?);
         self.dev
             .scale_rows_f32(buf.buf(), wb.buf(), rows, cols)
@@ -418,14 +445,7 @@ impl TrainBackend for GpuBackend {
         let wb = self.upload(&weights)?;
         let losses = self.wrap(self.dev.alloc_zeroed(t * 4).map_err(err)?);
         self.dev
-            .cross_entropy_masked_fwd_f32(
-                logits.buf(),
-                tb.buf(),
-                wb.buf(),
-                losses.buf(),
-                t,
-                v,
-            )
+            .cross_entropy_masked_fwd_f32(logits.buf(), tb.buf(), wb.buf(), losses.buf(), t, v)
             .map_err(err)?;
         let mut host = vec![0.0f32; t];
         losses.buf().copy_to_f32(&mut host).map_err(err)?;

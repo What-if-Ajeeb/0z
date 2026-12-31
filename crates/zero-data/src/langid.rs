@@ -142,7 +142,11 @@ pub fn detect_language(text: &str) -> Language {
     let bengali_share = s.bengali as f32 / letters as f32;
     let dev_share = s.devanagari as f32 / letters as f32;
     if bengali_share >= 0.25 || dev_share >= 0.25 {
-        return if s.bengali >= s.devanagari { Language::Bangla } else { Language::Hindi };
+        return if s.bengali >= s.devanagari {
+            Language::Bangla
+        } else {
+            Language::Hindi
+        };
     }
     let total_non_ws = letters + s.digits + s.code_markers + s.other;
     let marker_density = if total_non_ws == 0 {
@@ -195,7 +199,13 @@ mod tests {
 
     #[test]
     fn language_codes_roundtrip() {
-        for l in [Language::English, Language::Bangla, Language::Hindi, Language::Code, Language::Other] {
+        for l in [
+            Language::English,
+            Language::Bangla,
+            Language::Hindi,
+            Language::Code,
+            Language::Other,
+        ] {
             assert_eq!(Language::parse(l.as_str()), Some(l));
         }
         assert_eq!(Language::parse("xx"), None);

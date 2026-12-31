@@ -23,7 +23,10 @@ pub struct Workload {
 
 impl Default for Workload {
     fn default() -> Self {
-        Workload { prompt_tokens: 512, output_tokens: 256 }
+        Workload {
+            prompt_tokens: 512,
+            output_tokens: 256,
+        }
     }
 }
 
@@ -35,7 +38,10 @@ pub struct Slo {
 
 impl Default for Slo {
     fn default() -> Self {
-        Slo { ttft_ms: 1000.0, tpot_ms: 50.0 }
+        Slo {
+            ttft_ms: 1000.0,
+            tpot_ms: 50.0,
+        }
     }
 }
 
@@ -108,7 +114,9 @@ fn positive(name: &str, v: f64) -> Result<f64, EconError> {
     if v.is_finite() && v > 0.0 {
         Ok(v)
     } else {
-        Err(EconError(format!("{name} must be a positive finite number, got {v}")))
+        Err(EconError(format!(
+            "{name} must be a positive finite number, got {v}"
+        )))
     }
 }
 
@@ -120,7 +128,9 @@ impl EconReport {
         cluster: &Cluster,
     ) -> Result<Self, EconError> {
         if workload.prompt_tokens == 0 || workload.output_tokens == 0 {
-            return Err(EconError("prompt_tokens and output_tokens must be > 0".into()));
+            return Err(EconError(
+                "prompt_tokens and output_tokens must be > 0".into(),
+            ));
         }
         if cluster.gpus == 0 {
             return Err(EconError("gpus must be > 0".into()));
@@ -261,33 +271,96 @@ impl EconReport {
         let num = |v: f64| JsonValue::Number(v);
         JsonValue::Object(vec![
             ("kind".into(), JsonValue::String("0z.econ.v1".into())),
-            ("prompt_tokens".into(), JsonValue::Number(self.prompt_tokens as f64)),
-            ("output_tokens".into(), JsonValue::Number(self.output_tokens as f64)),
-            ("prefill_tokens_per_sec_per_gpu".into(), num(self.prefill_tps_per_gpu)),
-            ("decode_tokens_per_sec_per_gpu".into(), num(self.decode_tps_per_gpu)),
-            ("single_stream_ttft_ms".into(), num(self.single_stream_ttft_ms)),
-            ("single_stream_tpot_ms".into(), num(self.single_stream_tpot_ms)),
-            ("single_stream_request_ms".into(), num(self.single_stream_request_ms)),
-            ("prefill_gpu_sec_per_request".into(), num(self.prefill_gpu_sec_per_request)),
-            ("decode_gpu_sec_per_request".into(), num(self.decode_gpu_sec_per_request)),
+            (
+                "prompt_tokens".into(),
+                JsonValue::Number(self.prompt_tokens as f64),
+            ),
+            (
+                "output_tokens".into(),
+                JsonValue::Number(self.output_tokens as f64),
+            ),
+            (
+                "prefill_tokens_per_sec_per_gpu".into(),
+                num(self.prefill_tps_per_gpu),
+            ),
+            (
+                "decode_tokens_per_sec_per_gpu".into(),
+                num(self.decode_tps_per_gpu),
+            ),
+            (
+                "single_stream_ttft_ms".into(),
+                num(self.single_stream_ttft_ms),
+            ),
+            (
+                "single_stream_tpot_ms".into(),
+                num(self.single_stream_tpot_ms),
+            ),
+            (
+                "single_stream_request_ms".into(),
+                num(self.single_stream_request_ms),
+            ),
+            (
+                "prefill_gpu_sec_per_request".into(),
+                num(self.prefill_gpu_sec_per_request),
+            ),
+            (
+                "decode_gpu_sec_per_request".into(),
+                num(self.decode_gpu_sec_per_request),
+            ),
             ("gpu_sec_per_request".into(), num(self.gpu_sec_per_request)),
-            ("requests_per_hour_per_gpu".into(), num(self.requests_per_hour_per_gpu)),
-            ("cost_per_1m_input_tokens_usd".into(), num(self.cost_per_1m_input_tokens_usd)),
-            ("cost_per_1m_output_tokens_usd".into(), num(self.cost_per_1m_output_tokens_usd)),
-            ("cost_per_1m_requests_usd".into(), num(self.cost_per_1m_requests_usd)),
+            (
+                "requests_per_hour_per_gpu".into(),
+                num(self.requests_per_hour_per_gpu),
+            ),
+            (
+                "cost_per_1m_input_tokens_usd".into(),
+                num(self.cost_per_1m_input_tokens_usd),
+            ),
+            (
+                "cost_per_1m_output_tokens_usd".into(),
+                num(self.cost_per_1m_output_tokens_usd),
+            ),
+            (
+                "cost_per_1m_requests_usd".into(),
+                num(self.cost_per_1m_requests_usd),
+            ),
             ("prefill_gpu_share".into(), num(self.prefill_gpu_share)),
             ("decode_gpu_share".into(), num(self.decode_gpu_share)),
-            ("cluster_prefill_gpus".into(), num(self.cluster_prefill_gpus)),
+            (
+                "cluster_prefill_gpus".into(),
+                num(self.cluster_prefill_gpus),
+            ),
             ("cluster_decode_gpus".into(), num(self.cluster_decode_gpus)),
-            ("cluster_requests_per_hour".into(), num(self.cluster_requests_per_hour)),
-            ("kv_bytes_per_request".into(), num(self.kv_bytes_per_request)),
+            (
+                "cluster_requests_per_hour".into(),
+                num(self.cluster_requests_per_hour),
+            ),
+            (
+                "kv_bytes_per_request".into(),
+                num(self.kv_bytes_per_request),
+            ),
             ("kv_transfer_ms".into(), num(self.kv_transfer_ms)),
             ("disagg_ttft_ms".into(), num(self.disagg_ttft_ms)),
-            ("disagg_raw_cost_ratio".into(), num(self.disagg_raw_cost_ratio)),
-            ("ttft_meets_slo".into(), JsonValue::Bool(self.ttft_meets_slo)),
-            ("tpot_meets_slo".into(), JsonValue::Bool(self.tpot_meets_slo)),
-            ("disagg_ttft_meets_slo".into(), JsonValue::Bool(self.disagg_ttft_meets_slo)),
-            ("bottleneck".into(), JsonValue::String(self.bottleneck.clone())),
+            (
+                "disagg_raw_cost_ratio".into(),
+                num(self.disagg_raw_cost_ratio),
+            ),
+            (
+                "ttft_meets_slo".into(),
+                JsonValue::Bool(self.ttft_meets_slo),
+            ),
+            (
+                "tpot_meets_slo".into(),
+                JsonValue::Bool(self.tpot_meets_slo),
+            ),
+            (
+                "disagg_ttft_meets_slo".into(),
+                JsonValue::Bool(self.disagg_ttft_meets_slo),
+            ),
+            (
+                "bottleneck".into(),
+                JsonValue::String(self.bottleneck.clone()),
+            ),
             ("verdict".into(), JsonValue::String(self.verdict.clone())),
             (
                 "notes".into(),
@@ -310,9 +383,17 @@ impl EconReport {
         out.push_str(&format!(
             "latency: TTFT {:.2} ms (SLO {}), TPOT {:.2} ms (SLO {})\n",
             self.single_stream_ttft_ms,
-            if self.ttft_meets_slo { "ok" } else { "VIOLATED" },
+            if self.ttft_meets_slo {
+                "ok"
+            } else {
+                "VIOLATED"
+            },
             self.single_stream_tpot_ms,
-            if self.tpot_meets_slo { "ok" } else { "VIOLATED" },
+            if self.tpot_meets_slo {
+                "ok"
+            } else {
+                "VIOLATED"
+            },
         ));
         out.push_str(&format!(
             "cost: ${:.3}/1M input tok, ${:.3}/1M output tok, ${:.2}/1M requests\n",
@@ -337,7 +418,11 @@ impl EconReport {
             self.kv_bytes_per_request / 1e6,
             self.kv_transfer_ms,
             self.disagg_ttft_ms,
-            if self.disagg_ttft_meets_slo { "ok" } else { "VIOLATED" },
+            if self.disagg_ttft_meets_slo {
+                "ok"
+            } else {
+                "VIOLATED"
+            },
         ));
         out.push_str(&format!("verdict: {}\n", self.verdict));
         for note in &self.notes {
@@ -374,9 +459,20 @@ mod tests {
     #[test]
     fn costs_and_split_math() {
         let b = bench(1000.0, 100.0, 256.0);
-        let w = Workload { prompt_tokens: 500, output_tokens: 250 };
-        let slo = Slo { ttft_ms: 1000.0, tpot_ms: 50.0 };
-        let c = Cluster { gpu_usd_per_hour: 3.6, gpus: 8, kv_bandwidth_gbps: 25.0, kv_latency_ms: 0.0 };
+        let w = Workload {
+            prompt_tokens: 500,
+            output_tokens: 250,
+        };
+        let slo = Slo {
+            ttft_ms: 1000.0,
+            tpot_ms: 50.0,
+        };
+        let c = Cluster {
+            gpu_usd_per_hour: 3.6,
+            gpus: 8,
+            kv_bandwidth_gbps: 25.0,
+            kv_latency_ms: 0.0,
+        };
         let r = EconReport::analyze(&b, &w, &slo, &c).unwrap();
         assert!((r.single_stream_ttft_ms - 500.0).abs() < 1e-9);
         assert!((r.single_stream_tpot_ms - 10.0).abs() < 1e-9);
@@ -405,9 +501,20 @@ mod tests {
     #[test]
     fn kv_transfer_can_break_ttft_slo() {
         let b = bench(10000.0, 100.0, 1e6);
-        let w = Workload { prompt_tokens: 1000, output_tokens: 100 };
-        let slo = Slo { ttft_ms: 200.0, tpot_ms: 50.0 };
-        let c = Cluster { gpu_usd_per_hour: 2.0, gpus: 1, kv_bandwidth_gbps: 1.0, kv_latency_ms: 50.0 };
+        let w = Workload {
+            prompt_tokens: 1000,
+            output_tokens: 100,
+        };
+        let slo = Slo {
+            ttft_ms: 200.0,
+            tpot_ms: 50.0,
+        };
+        let c = Cluster {
+            gpu_usd_per_hour: 2.0,
+            gpus: 1,
+            kv_bandwidth_gbps: 1.0,
+            kv_latency_ms: 50.0,
+        };
         let r = EconReport::analyze(&b, &w, &slo, &c).unwrap();
         // prefill 100ms <= 200 SLO; kv 1e9 bytes / 1e9 B/s = 1000ms + 50ms
         assert!(r.ttft_meets_slo);
@@ -419,11 +526,23 @@ mod tests {
     #[test]
     fn rejects_bad_inputs() {
         let b = bench(0.0, 100.0, 1.0);
-        assert!(EconReport::analyze(&b, &Workload::default(), &Slo::default(), &Cluster::default()).is_err());
+        assert!(EconReport::analyze(
+            &b,
+            &Workload::default(),
+            &Slo::default(),
+            &Cluster::default()
+        )
+        .is_err());
         let b = bench(10.0, 10.0, 1.0);
-        let c = Cluster { gpus: 0, ..Cluster::default() };
+        let c = Cluster {
+            gpus: 0,
+            ..Cluster::default()
+        };
         assert!(EconReport::analyze(&b, &Workload::default(), &Slo::default(), &c).is_err());
-        let c = Cluster { kv_bandwidth_gbps: 0.0, ..Cluster::default() };
+        let c = Cluster {
+            kv_bandwidth_gbps: 0.0,
+            ..Cluster::default()
+        };
         assert!(EconReport::analyze(&b, &Workload::default(), &Slo::default(), &c).is_err());
     }
 }

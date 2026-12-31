@@ -31,7 +31,10 @@ fn paged_forward_matches_contiguous_logits() {
             assert_eq!(l1, l2, "logits mismatch block_size={block_size} pos={pos}");
         }
         assert_eq!(paged.len, 0, "model forward expects caller to advance len");
-        assert_eq!(paged.num_logical_blocks(), (tokens.len() + block_size - 1) / block_size);
+        assert_eq!(
+            paged.num_logical_blocks(),
+            tokens.len().div_ceil(block_size)
+        );
     }
 }
 
@@ -58,7 +61,10 @@ fn paged_export_import_roundtrip_matches_continuous_decode() {
     }
     let exported = prefill_cache.export_blocks(prompt.len()).unwrap();
     assert_eq!(exported.len(), 3); // 7 tokens, block_size 3 -> 3 blocks
-    assert_eq!(exported.iter().map(|b| b.filled).collect::<Vec<_>>(), vec![3, 3, 1]);
+    assert_eq!(
+        exported.iter().map(|b| b.filled).collect::<Vec<_>>(),
+        vec![3, 3, 1]
+    );
 
     // Transfer via batch envelope (what a real KV transport would ship).
     let wire = encode_kv_batch(&exported);
@@ -76,7 +82,6 @@ fn paged_export_import_roundtrip_matches_continuous_decode() {
     }
     let got_logits = model.forward_token(11, &mut decode_cache, pos).unwrap();
     assert_eq!(got_logits, ref_logits);
-
 }
 
 #[test]
@@ -85,7 +90,9 @@ fn kv_block_serialization_roundtrip_and_validation() {
     let kv_dim = block.kv_dim();
     for slot in 0..3 {
         for u in 0..2 {
-            let k: Vec<f32> = (0..kv_dim).map(|i| (slot * 100 + u * 10 + i) as f32 * 0.25).collect();
+            let k: Vec<f32> = (0..kv_dim)
+                .map(|i| (slot * 100 + u * 10 + i) as f32 * 0.25)
+                .collect();
             let v: Vec<f32> = k.iter().map(|x| -x).collect();
             block.write_position(u, slot, &k, &v);
         }
@@ -108,16 +115,25 @@ fn kv_block_serialization_roundtrip_and_validation() {
     let mut bad = bytes.clone();
     let last = bad.len() - 1;
     bad[last] ^= 0xff;
-    assert!(matches!(KvBlock::from_bytes(&bad), Err(KvError::Corrupt(_))));
+    assert!(matches!(
+        KvBlock::from_bytes(&bad),
+        Err(KvError::Corrupt(_))
+    ));
 
     // Wrong magic / truncated / trailing bytes.
     let mut bad_magic = bytes.clone();
     bad_magic[0] = b'X';
     assert_eq!(KvBlock::from_bytes(&bad_magic), Err(KvError::BadMagic));
-    assert!(matches!(KvBlock::from_bytes(&bytes[..10]), Err(KvError::Truncated { .. })));
+    assert!(matches!(
+        KvBlock::from_bytes(&bytes[..10]),
+        Err(KvError::Truncated { .. })
+    ));
     let mut trailing = bytes.clone();
     trailing.push(0);
-    assert!(matches!(KvBlock::from_bytes(&trailing), Err(KvError::Corrupt(_))));
+    assert!(matches!(
+        KvBlock::from_bytes(&trailing),
+        Err(KvError::Corrupt(_))
+    ));
 
     // Batch roundtrip + dims validation.
     let batch = encode_kv_batch(&[block.clone(), block.clone()]);
@@ -190,7 +206,13 @@ fn paged_cache_reset_import_errors_and_capacity() {
     // Export/import with partial trailing block.
     cache.import_blocks(&[b1, b2]).unwrap();
     let exported = cache.export_blocks(6).unwrap();
-    assert_eq!(exported.iter().map(|b| b.filled).collect::<Vec<_>>(), vec![4, 2]);
+    assert_eq!(
+        exported.iter().map(|b| b.filled).collect::<Vec<_>>(),
+        vec![4, 2]
+    );
     assert!(cache.export_blocks(0).unwrap().is_empty());
-    assert!(matches!(cache.export_blocks(9), Err(KvError::CapacityExceeded { .. })));
+    assert!(matches!(
+        cache.export_blocks(9),
+        Err(KvError::CapacityExceeded { .. })
+    ));
 }

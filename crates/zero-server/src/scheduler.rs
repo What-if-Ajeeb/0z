@@ -101,7 +101,13 @@ impl SchedulerHandle {
     ) -> Result<mpsc::Receiver<StreamEvent>, String> {
         let (etx, erx) = mpsc::channel();
         self.tx
-            .send(Job { prompt, max_new, eos, sampler, events: etx })
+            .send(Job {
+                prompt,
+                max_new,
+                eos,
+                sampler,
+                events: etx,
+            })
             .map_err(|_| "scheduler is not running".to_string())?;
         Ok(erx)
     }
@@ -142,7 +148,13 @@ impl SchedulerHandle {
         eos: Option<u32>,
         mut on_token: F,
     ) -> Result<Generation, String> {
-        self.generate_stream_with_sampler(prompt, max_new, eos, SamplerOverrides::default(), &mut on_token)
+        self.generate_stream_with_sampler(
+            prompt,
+            max_new,
+            eos,
+            SamplerOverrides::default(),
+            &mut on_token,
+        )
     }
 
     pub fn generate_stream_with_sampler<F: FnMut(u32)>(
@@ -229,7 +241,11 @@ fn admit(
     stats: &Arc<Mutex<SchedulerStats>>,
 ) -> Result<Active, String> {
     let prompt = if job.prompt.is_empty() {
-        vec![if model.cfg.vocab_size > 256 { 256u32 } else { 0u32 }]
+        vec![if model.cfg.vocab_size > 256 {
+            256u32
+        } else {
+            0u32
+        }]
     } else {
         job.prompt
     };
@@ -246,7 +262,10 @@ fn admit(
     }
     if let Some(eos) = job.eos {
         if eos >= model.cfg.vocab_size {
-            return Err(format!("eos token {eos} >= vocab_size {}", model.cfg.vocab_size));
+            return Err(format!(
+                "eos token {eos} >= vocab_size {}",
+                model.cfg.vocab_size
+            ));
         }
     }
     let sampler = job.sampler.apply(base_sampler);
@@ -277,7 +296,10 @@ fn admit(
     }
 
     let logits = if let Some(blocks) = hit_blocks {
-        engine.cache.import_blocks(&blocks).map_err(|e| e.to_string())?;
+        engine
+            .cache
+            .import_blocks(&blocks)
+            .map_err(|e| e.to_string())?;
         bump(stats, |s| {
             s.prefix_hits += 1;
             s.prefix_tokens_saved += prefix_cache_hit_tokens as u64;
@@ -302,7 +324,8 @@ fn admit(
 
     // Populate the prefix cache with complete blocks of this prompt's KV.
     let aligned = (prompt.len() / cfg.block_size) * cfg.block_size;
-    if aligned >= cfg.block_size && cfg.prefix_cache_entries > 0 && cfg.prefix_cache_max_tokens > 0 {
+    if aligned >= cfg.block_size && cfg.prefix_cache_entries > 0 && cfg.prefix_cache_max_tokens > 0
+    {
         if let Ok(blocks) = engine.cache.export_blocks(aligned) {
             let _ = cache.insert(&prompt[..aligned], blocks);
         }
@@ -453,6 +476,8 @@ fn scheduler_loop(
     }
     // Wake any callers that are still waiting for a reply.
     for seq in active.drain(..) {
-        let _ = seq.events.send(StreamEvent::Error("scheduler shut down".into()));
+        let _ = seq
+            .events
+            .send(StreamEvent::Error("scheduler shut down".into()));
     }
 }

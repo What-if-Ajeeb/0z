@@ -66,7 +66,12 @@ pub struct PrefillWorker<T: KvTransport> {
 }
 
 impl<T: KvTransport> PrefillWorker<T> {
-    pub fn new(model: Model, sampler: zero_infer::SamplerConfig, block_size: usize, transport: T) -> Self {
+    pub fn new(
+        model: Model,
+        sampler: zero_infer::SamplerConfig,
+        block_size: usize,
+        transport: T,
+    ) -> Self {
         Self::new_shared(Arc::new(model), sampler, block_size, transport)
     }
 
@@ -78,7 +83,11 @@ impl<T: KvTransport> PrefillWorker<T> {
         transport: T,
     ) -> Self {
         let engine = Engine::from_shared_model_paged(model, sampler, block_size);
-        PrefillWorker { engine, transport, block_size }
+        PrefillWorker {
+            engine,
+            transport,
+            block_size,
+        }
     }
 
     /// Prefill `prompt`, sample the first token, export the prompt KV blocks
@@ -122,7 +131,11 @@ impl<T: KvTransport> PrefillWorker<T> {
         );
         validate_transfer(&handle, &blocks)?;
         self.transport.send_blocks(&handle, blocks)?;
-        Ok(PrefillResult { handle, first_token, context_tail })
+        Ok(PrefillResult {
+            handle,
+            first_token,
+            context_tail,
+        })
     }
 }
 
@@ -151,7 +164,12 @@ pub struct DecodeWorker<T: KvTransport> {
 }
 
 impl<T: KvTransport> DecodeWorker<T> {
-    pub fn new(model: Model, sampler: zero_infer::SamplerConfig, block_size: usize, transport: T) -> Self {
+    pub fn new(
+        model: Model,
+        sampler: zero_infer::SamplerConfig,
+        block_size: usize,
+        transport: T,
+    ) -> Self {
         Self::new_shared(Arc::new(model), sampler, block_size, transport)
     }
 
@@ -240,21 +258,33 @@ impl<T: KvTransport> DecodeWorker<T> {
         // Match Engine::generate: an empty context limit or max_new == 0
         // returns no tokens at all.
         if req.max_new == 0 || self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
-            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+            return Ok(DecodeResult {
+                request_id: req.handle.request_id,
+                tokens,
+            });
         }
 
         let first = req.first_token;
         tokens.push(first);
         if !on_token(first) {
-            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+            return Ok(DecodeResult {
+                request_id: req.handle.request_id,
+                tokens,
+            });
         }
         if req.max_new == 1 || Some(first) == req.eos {
-            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+            return Ok(DecodeResult {
+                request_id: req.handle.request_id,
+                tokens,
+            });
         }
         // Context is now full after emitting the first token: cannot step, so
         // stop exactly like a single engine would.
         if self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
-            return Ok(DecodeResult { request_id: req.handle.request_id, tokens });
+            return Ok(DecodeResult {
+                request_id: req.handle.request_id,
+                tokens,
+            });
         }
 
         // Single engine recent buffer after first token: (prompt + first)
@@ -294,6 +324,9 @@ impl<T: KvTransport> DecodeWorker<T> {
             }
             logits = self.engine.step(tok)?;
         }
-        Ok(DecodeResult { request_id: req.handle.request_id, tokens })
+        Ok(DecodeResult {
+            request_id: req.handle.request_id,
+            tokens,
+        })
     }
 }

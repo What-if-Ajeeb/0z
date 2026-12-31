@@ -120,7 +120,9 @@ fn strip_comment(line: &str) -> &str {
 
 fn parse_string(v: &str, key: &str) -> Result<String, String> {
     let v = v.trim();
-    if v.len() >= 2 && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\''))) {
+    if v.len() >= 2
+        && ((v.starts_with('"') && v.ends_with('"')) || (v.starts_with('\'') && v.ends_with('\'')))
+    {
         let inner = &v[1..v.len() - 1];
         if v.starts_with('"') {
             let mut out = String::new();
@@ -207,7 +209,8 @@ fn parse_array(v: &str, key: &str) -> Result<Vec<String>, String> {
 
 fn parse_num<T: std::str::FromStr>(v: &str, key: &str) -> Result<T, String> {
     let t = v.trim().trim_matches('_').replace('_', "");
-    t.parse::<T>().map_err(|_| format!("invalid number for `{key}`: `{v}`"))
+    t.parse::<T>()
+        .map_err(|_| format!("invalid number for `{key}`: `{v}`"))
 }
 
 pub fn parse_recipe(src: &str) -> Result<TrainRecipe, String> {
@@ -291,7 +294,10 @@ mod tests {
     fn parses_repo_pretrain_recipe() {
         let src = include_str!("../../../../configs/train/pretrain-cpu-tiny.toml");
         let r = parse_recipe(src).expect("recipe parses");
-        assert_eq!(r.model_config.as_deref(), Some("configs/model/0z-tiny.toml"));
+        assert_eq!(
+            r.model_config.as_deref(),
+            Some("configs/model/0z-tiny.toml")
+        );
         assert_eq!(r.shards, vec!["data/tokenized/v0-tiny".to_string()]);
         assert_eq!(r.seq_len, Some(128));
         assert_eq!(r.batch_size, Some(4));
@@ -302,7 +308,10 @@ mod tests {
         assert_eq!(r.max_steps, Some(1000));
         assert_eq!(r.log_every, Some(10));
         assert_eq!(r.checkpoint_every, Some(200));
-        assert_eq!(r.checkpoint_dir.as_deref(), Some("checkpoints/0z-tiny-debug"));
+        assert_eq!(
+            r.checkpoint_dir.as_deref(),
+            Some("checkpoints/0z-tiny-debug")
+        );
     }
 
     #[test]

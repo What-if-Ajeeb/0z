@@ -18,7 +18,13 @@ pub struct SamplerConfig {
 
 impl Default for SamplerConfig {
     fn default() -> Self {
-        SamplerConfig { temperature: 0.8, top_k: 40, top_p: 0.9, repetition_penalty: 1.0, seed: 42 }
+        SamplerConfig {
+            temperature: 0.8,
+            top_k: 40,
+            top_p: 0.9,
+            repetition_penalty: 1.0,
+            seed: 42,
+        }
     }
 }
 
@@ -137,7 +143,11 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
     // top-p compose as expected.
     if cfg.top_p < 1.0 {
         let remaining: f32 = scores.iter().sum();
-        let threshold = if remaining > 0.0 { cfg.top_p * remaining } else { cfg.top_p };
+        let threshold = if remaining > 0.0 {
+            cfg.top_p * remaining
+        } else {
+            cfg.top_p
+        };
         let mut idx: Vec<usize> = (0..scores.len()).collect();
         idx.sort_by(|&a, &b| {
             scores[b]
@@ -179,8 +189,5 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
         }
     }
     // Numerical edge: return last non-zero.
-    scores
-        .iter()
-        .rposition(|&p| p > 0.0)
-        .unwrap_or(0) as u32
+    scores.iter().rposition(|&p| p > 0.0).unwrap_or(0) as u32
 }

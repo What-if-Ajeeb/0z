@@ -17,8 +17,12 @@ fn tiny_cfg() -> ModelConfig {
 fn batch(cfg: &ModelConfig, t: usize, seed: u64) -> (Vec<u32>, Vec<u32>) {
     let mut rng = Rng::new(seed);
     let vocab = cfg.vocab_size;
-    let input: Vec<u32> = (0..t).map(|_| (rng.next_u64() % vocab as u64) as u32).collect();
-    let targets: Vec<u32> = (0..t).map(|_| (rng.next_u64() % vocab as u64) as u32).collect();
+    let input: Vec<u32> = (0..t)
+        .map(|_| (rng.next_u64() % vocab as u64) as u32)
+        .collect();
+    let targets: Vec<u32> = (0..t)
+        .map(|_| (rng.next_u64() % vocab as u64) as u32)
+        .collect();
     (input, targets)
 }
 
@@ -67,8 +71,15 @@ fn run_parity(checkpoint: bool, deep_supervision: bool, tie: bool, t: usize) {
         .iter()
         .map(|p| be.alloc_zeros(p.rows * p.cols).unwrap())
         .collect();
-    let graph = DeviceGraph { be: &be, cfg: &cfg, layout: &layout, params: &params };
-    let stats = graph.forward_backward(&input, &targets, &mut grads, checkpoint).unwrap();
+    let graph = DeviceGraph {
+        be: &be,
+        cfg: &cfg,
+        layout: &layout,
+        params: &params,
+    };
+    let stats = graph
+        .forward_backward(&input, &targets, &mut grads, checkpoint)
+        .unwrap();
 
     assert!(
         (stats.loss - ref_loss).abs() < 2e-4 * (1.0 + ref_loss.abs()),
@@ -81,7 +92,10 @@ fn run_parity(checkpoint: bool, deep_supervision: bool, tie: bool, t: usize) {
         assert_close(
             &got,
             ref_g,
-            &format!("grad {} (checkpoint={checkpoint}, deep={deep_supervision}, tie={tie})", info.name),
+            &format!(
+                "grad {} (checkpoint={checkpoint}, deep={deep_supervision}, tie={tie})",
+                info.name
+            ),
             2e-4,
         );
     }
@@ -162,5 +176,8 @@ fn device_trainer_matches_reference_trainer() {
     let (input, targets) = &batches[0];
     let r_eval = reference.eval_loss(input, targets);
     let d_eval = device.eval_loss(input, targets).unwrap();
-    assert!((r_eval - d_eval).abs() < 5e-4 * (1.0 + r_eval.abs()), "eval_loss {r_eval} vs {d_eval}");
+    assert!(
+        (r_eval - d_eval).abs() < 5e-4 * (1.0 + r_eval.abs()),
+        "eval_loss {r_eval} vs {d_eval}"
+    );
 }

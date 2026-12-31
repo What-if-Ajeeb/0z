@@ -70,7 +70,6 @@ pub fn normalize(text: &str) -> String {
     joined.trim().to_string()
 }
 
-
 /// Normalize text while carrying a per-byte mark (e.g. supervised target
 /// spans) through whitespace collapsing, tab expansion and trimming.
 ///
@@ -78,7 +77,11 @@ pub fn normalize(text: &str) -> String {
 /// has one entry per byte of the normalized output. The normalized text is
 /// byte-for-byte identical to [`normalize`].
 pub fn normalize_marked(text: &str, marks: &[bool]) -> (String, Vec<bool>) {
-    assert_eq!(text.len(), marks.len(), "normalize_marked: marks length mismatch");
+    assert_eq!(
+        text.len(),
+        marks.len(),
+        "normalize_marked: marks length mismatch"
+    );
 
     // Convert to (char, marked) pairs. A character is marked if any of its
     // UTF-8 bytes is marked.
@@ -164,10 +167,10 @@ pub fn normalize_marked(text: &str, marks: &[bool]) -> (String, Vec<bool>) {
 
     // `joined.trim()` equivalent, preserving marks on kept whitespace.
     let is_ws = |c: char| c.is_whitespace();
-    while out.first().map_or(false, |&(c, _)| is_ws(c)) {
+    while out.first().is_some_and(|&(c, _)| is_ws(c)) {
         out.remove(0);
     }
-    while out.last().map_or(false, |&(c, _)| is_ws(c)) {
+    while out.last().is_some_and(|&(c, _)| is_ws(c)) {
         out.pop();
     }
 
@@ -175,7 +178,7 @@ pub fn normalize_marked(text: &str, marks: &[bool]) -> (String, Vec<bool>) {
     let mut marks_out = Vec::new();
     for (ch, m) in out {
         text_out.push(ch);
-        marks_out.extend(std::iter::repeat(m).take(ch.len_utf8()));
+        marks_out.extend(std::iter::repeat_n(m, ch.len_utf8()));
     }
     (text_out, marks_out)
 }

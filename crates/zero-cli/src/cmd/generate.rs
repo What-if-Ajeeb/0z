@@ -34,7 +34,11 @@ pub fn run(args: &[String]) -> i32 {
     };
 
     let prompt_ids = encode_prompt(&prompt, &vocab);
-    let eos = if vocab.len() > EOS_ID { Some(EOS_ID) } else { None };
+    let eos = if vocab.len() > EOS_ID {
+        Some(EOS_ID)
+    } else {
+        None
+    };
     let out = match engine.generate(&prompt_ids, a.max_new, eos, |_| {}) {
         Ok(v) => v,
         Err(e) => {

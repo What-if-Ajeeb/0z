@@ -23,7 +23,7 @@ pub const DATA_VERSION: u32 = 1;
 pub const ALIGNMENT: usize = 64;
 
 pub(crate) fn align_up(n: usize, align: usize) -> usize {
-    (n + align - 1) / align * align
+    n.div_ceil(align) * align
 }
 
 pub(crate) fn read_u16(buf: &[u8], off: &mut usize) -> Result<u16, FormatError> {

@@ -17,7 +17,10 @@ pub struct ChatMessage {
 
 impl ChatMessage {
     pub fn new(role: impl Into<String>, content: impl Into<String>) -> Self {
-        ChatMessage { role: role.into(), content: content.into() }
+        ChatMessage {
+            role: role.into(),
+            content: content.into(),
+        }
     }
 }
 
@@ -97,7 +100,7 @@ pub fn encode_chat_sft(
         }
         let projected = m.role == "assistant";
         text.push_str(&m.role);
-        marks.extend(std::iter::repeat(false).take(m.role.len()));
+        marks.extend(std::iter::repeat_n(false, m.role.len()));
         text.push(':');
         marks.push(false);
         // The single separator space after the colon belongs to the reply
@@ -105,7 +108,7 @@ pub fn encode_chat_sft(
         text.push(' ');
         marks.push(projected);
         text.push_str(&m.content);
-        marks.extend(std::iter::repeat(projected).take(m.content.len()));
+        marks.extend(std::iter::repeat_n(projected, m.content.len()));
     }
 
     let (mut tokens, mut mask) = encode_marked(&text, &marks, vocab);

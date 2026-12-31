@@ -17,7 +17,13 @@ fn tiny_model(seed: u64) -> Model {
 }
 
 fn greedy(seed: u64) -> SamplerConfig {
-    SamplerConfig { temperature: 0.0, top_k: 0, top_p: 1.0, repetition_penalty: 1.0, seed }
+    SamplerConfig {
+        temperature: 0.0,
+        top_k: 0,
+        top_p: 1.0,
+        repetition_penalty: 1.0,
+        seed,
+    }
 }
 
 fn run_split(
@@ -63,7 +69,10 @@ fn disagg_greedy_matches_single_engine() {
             let mut engine = Engine::new(tiny_model(31), greedy(31));
             let single = engine.generate(&prompt, max_new, None, |_| {}).unwrap();
             let (_, split) = run_split(&prompt, max_new, None, block_size, 31);
-            assert_eq!(split, single, "mismatch block_size={block_size} prompt={prompt:?} max_new={max_new}");
+            assert_eq!(
+                split, single,
+                "mismatch block_size={block_size} prompt={prompt:?} max_new={max_new}"
+            );
         }
     }
 }
@@ -177,11 +186,23 @@ fn decode_worker_rejects_out_of_vocab_first_token_and_eos_without_consuming_kv()
         eos: None,
         context_tail: pr.context_tail.clone(),
     };
-    match dec.decode(&DecodeRequest { first_token: 512, ..base_req.clone() }, |_| {}) {
+    match dec.decode(
+        &DecodeRequest {
+            first_token: 512,
+            ..base_req.clone()
+        },
+        |_| {},
+    ) {
         Err(ServeError::Invalid(msg)) => assert!(msg.contains("first_token")),
         other => panic!("expected Invalid first_token, got {other:?}"),
     }
-    match dec.decode(&DecodeRequest { eos: Some(512), ..base_req.clone() }, |_| {}) {
+    match dec.decode(
+        &DecodeRequest {
+            eos: Some(512),
+            ..base_req.clone()
+        },
+        |_| {},
+    ) {
         Err(ServeError::Invalid(msg)) => assert!(msg.contains("eos")),
         other => panic!("expected Invalid eos, got {other:?}"),
     }
@@ -195,7 +216,8 @@ fn decode_worker_rejects_out_of_vocab_first_token_and_eos_without_consuming_kv()
 
 #[test]
 fn transport_roundtrip_and_errors() {
-    let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+    let cfg =
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let (mut a, mut b) = InProcessTransport::pair();
     let blocks = vec![
         KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4),
@@ -214,10 +236,19 @@ fn transport_roundtrip_and_errors() {
     assert_eq!(a.pending(), 1);
     assert_eq!(b.peek_handle(11), Some(handle.clone()));
     // Duplicate id rejected.
-    assert_eq!(a.send_blocks(&handle, blocks.clone()), Err(TransportError::DuplicateRequest(11)));
+    assert_eq!(
+        a.send_blocks(&handle, blocks.clone()),
+        Err(TransportError::DuplicateRequest(11))
+    );
     // Wrong handle for recv.
-    let wrong = KvHandle { token_count: 5, ..handle.clone() };
-    assert!(matches!(b.recv_blocks(&wrong), Err(TransportError::HandleMismatch(_))));
+    let wrong = KvHandle {
+        token_count: 5,
+        ..handle.clone()
+    };
+    assert!(matches!(
+        b.recv_blocks(&wrong),
+        Err(TransportError::HandleMismatch(_))
+    ));
     // Correct recv succeeds and removes.
     let got = b.recv_blocks(&handle).unwrap();
     assert_eq!(got, blocks);
@@ -225,8 +256,14 @@ fn transport_roundtrip_and_errors() {
     assert_eq!(b.recv_blocks(&handle), Err(TransportError::NotFound(11)));
 
     // Validation errors on send.
-    let bad_handle = KvHandle { token_count: 7, ..handle.clone() };
-    assert!(matches!(a.send_blocks(&bad_handle, blocks.clone()), Err(TransportError::HandleMismatch(_))));
+    let bad_handle = KvHandle {
+        token_count: 7,
+        ..handle.clone()
+    };
+    assert!(matches!(
+        a.send_blocks(&bad_handle, blocks.clone()),
+        Err(TransportError::HandleMismatch(_))
+    ));
     assert!(matches!(
         a.send_blocks(&handle, vec![blocks[0].clone()]),
         Err(TransportError::HandleMismatch(_))
@@ -262,7 +299,8 @@ fn workers_report_invalid_requests_and_missing_kv() {
 #[test]
 fn tcp_transport_roundtrip_and_frame_validation() {
     use zero_serve::{decode_transfer_frame, encode_transfer_frame, TcpTransport};
-    let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+    let cfg =
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
     let make = || {
         let mut b = KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4);
         b.filled = 4;
@@ -286,21 +324,36 @@ fn tcp_transport_roundtrip_and_frame_validation() {
     // Corrupt frame / bad magic / truncation / trailing bytes.
     let mut bad = frame.clone();
     bad[0] ^= 0xff;
-    assert!(matches!(decode_transfer_frame(&bad), Err(TransportError::Corrupt(_))));
+    assert!(matches!(
+        decode_transfer_frame(&bad),
+        Err(TransportError::Corrupt(_))
+    ));
     let mut bad = frame.clone();
     let n = bad.len();
     bad[n - 1] ^= 0x01;
-    assert!(matches!(decode_transfer_frame(&bad), Err(TransportError::Corrupt(_))));
+    assert!(matches!(
+        decode_transfer_frame(&bad),
+        Err(TransportError::Corrupt(_))
+    ));
     assert!(decode_transfer_frame(&frame[..20]).is_err());
     let mut trailing = frame.clone();
     trailing.push(0);
-    assert!(matches!(decode_transfer_frame(&trailing), Err(TransportError::Corrupt(_))));
+    assert!(matches!(
+        decode_transfer_frame(&trailing),
+        Err(TransportError::Corrupt(_))
+    ));
 
     // Real TCP loopback pair.
     let (mut client, mut server) = TcpTransport::pair_loopback().unwrap();
     client.send_blocks(&handle, blocks.clone()).unwrap();
-    let wrong = KvHandle { request_id: 78, ..handle.clone() };
-    assert!(matches!(server.recv_blocks(&wrong), Err(TransportError::HandleMismatch(_))));
+    let wrong = KvHandle {
+        request_id: 78,
+        ..handle.clone()
+    };
+    assert!(matches!(
+        server.recv_blocks(&wrong),
+        Err(TransportError::HandleMismatch(_))
+    ));
     let got = server.recv_blocks(&handle).unwrap();
     assert_eq!(got, blocks);
 

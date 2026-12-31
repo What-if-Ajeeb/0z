@@ -94,7 +94,10 @@ pub fn ring_all_reduce<T: Transport + ?Sized>(
         let incoming = transport.recv(prev, tag)?;
         let (rs, re) = chunks[recv_chunk];
         if incoming.len() != re - rs {
-            return Err(DistError::Truncated { expected: re - rs, got: incoming.len() });
+            return Err(DistError::Truncated {
+                expected: re - rs,
+                got: incoming.len(),
+            });
         }
         for (dst, src) in data[rs..re].iter_mut().zip(incoming.iter()) {
             *dst += *src;
@@ -115,7 +118,10 @@ pub fn ring_all_reduce<T: Transport + ?Sized>(
         let incoming = transport.recv(prev, tag)?;
         let (rs, re) = chunks[recv_chunk];
         if incoming.len() != re - rs {
-            return Err(DistError::Truncated { expected: re - rs, got: incoming.len() });
+            return Err(DistError::Truncated {
+                expected: re - rs,
+                got: incoming.len(),
+            });
         }
         data[rs..re].copy_from_slice(&incoming);
     }
@@ -149,8 +155,10 @@ mod tests {
                 .map_err(|e| DistError::Transport(e.to_string()))
         }
         fn recv(&mut self, _src: usize, tag: u32) -> Result<Vec<f32>, DistError> {
-            let (got_tag, data) =
-                self.rx.recv().map_err(|e| DistError::Transport(e.to_string()))?;
+            let (got_tag, data) = self
+                .rx
+                .recv()
+                .map_err(|e| DistError::Transport(e.to_string()))?;
             if got_tag != tag {
                 return Err(DistError::Transport(format!(
                     "unexpected tag {got_tag}, wanted {tag}"
@@ -163,7 +171,7 @@ mod tests {
     fn run_ring(world: usize, len: usize, seed: u64) -> Vec<Vec<f32>> {
         let mut rng = zero_core::Rng::new(seed);
         let inputs: Vec<Vec<f32>> = (0..world)
-            .map(|_| (0..len).map(|_| (rng.next_f32() * 2.0 - 1.0) as f32).collect())
+            .map(|_| (0..len).map(|_| rng.next_f32() * 2.0 - 1.0).collect())
             .collect();
         let mut expected = vec![0.0f32; len];
         for inp in &inputs {
@@ -174,15 +182,19 @@ mod tests {
 
         let (txs, rxs): (Vec<Sender<Message>>, Vec<Receiver<Message>>) =
             (0..world).map(|_| channel()).unzip();
-        let all_senders: Vec<Vec<Sender<Message>>> =
-            (0..world).map(|_| txs.clone()).collect();
+        let all_senders: Vec<Vec<Sender<Message>>> = (0..world).map(|_| txs.clone()).collect();
 
         let results: Vec<(usize, Vec<f32>)> = std::thread::scope(|scope| {
             let mut handles = Vec::new();
-            for (rank, (rx, senders)) in rxs.into_iter().zip(all_senders.into_iter()).enumerate() {
+            for (rank, (rx, senders)) in rxs.into_iter().zip(all_senders).enumerate() {
                 let mut data = inputs[rank].clone();
                 handles.push(scope.spawn(move || {
-                    let mut t = MpscTransport { rank, world, senders, rx };
+                    let mut t = MpscTransport {
+                        rank,
+                        world,
+                        senders,
+                        rx,
+                    };
                     ring_all_reduce(&mut t, &mut data).expect("ring all-reduce");
                     (rank, data)
                 }));
@@ -213,7 +225,15 @@ mod tests {
     #[test]
     fn ring_rejects_bad_rank_or_world() {
         let (tx, rx) = channel();
-        let mut t = MpscTransport { rank: 5, world: 2, senders: vec![tx.clone(), tx], rx };
-        assert!(matches!(ring_all_reduce(&mut t, &mut [1.0]), Err(DistError::InvalidRank { .. })));
+        let mut t = MpscTransport {
+            rank: 5,
+            world: 2,
+            senders: vec![tx.clone(), tx],
+            rx,
+        };
+        assert!(matches!(
+            ring_all_reduce(&mut t, &mut [1.0]),
+            Err(DistError::InvalidRank { .. })
+        ));
     }
 }

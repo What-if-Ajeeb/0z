@@ -19,7 +19,9 @@ impl ShardDtype {
         match code {
             2 => Ok(ShardDtype::U16),
             4 => Ok(ShardDtype::U32),
-            other => Err(FormatError::InvalidHeader(format!("unknown shard dtype {other}"))),
+            other => Err(FormatError::InvalidHeader(format!(
+                "unknown shard dtype {other}"
+            ))),
         }
     }
 
@@ -43,11 +45,16 @@ pub struct DataShard {
 impl DataShard {
     pub fn parse(bytes: &[u8]) -> Result<Self, FormatError> {
         if bytes.len() < FIXED_HEADER_LEN {
-            return Err(FormatError::InvalidHeader("shard smaller than header".into()));
+            return Err(FormatError::InvalidHeader(
+                "shard smaller than header".into(),
+            ));
         }
         let magic: [u8; 8] = bytes[0..8].try_into().unwrap();
         if magic != DATA_MAGIC {
-            return Err(FormatError::BadMagic { expected: "0ZDATA\0\0", got: magic });
+            return Err(FormatError::BadMagic {
+                expected: "0ZDATA\0\0",
+                got: magic,
+            });
         }
         let mut off = 8;
         let version = read_u32(bytes, &mut off)?;
@@ -69,11 +76,16 @@ impl DataShard {
                 payload.len()
             )));
         }
-        Ok(DataShard { vocab_size, dtype, token_count, payload })
+        Ok(DataShard {
+            vocab_size,
+            dtype,
+            token_count,
+            payload,
+        })
     }
 
     pub fn open<P: AsRef<std::path::Path>>(path: P) -> Result<Self, FormatError> {
-        Ok(Self::parse(&std::fs::read(path)?)?)
+        Self::parse(&std::fs::read(path)?)
     }
 
     /// Decode all tokens into u32 ids.
@@ -81,13 +93,17 @@ impl DataShard {
         match self.dtype {
             ShardDtype::U16 => self
                 .payload
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]) as u32)
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c) as u32)
                 .collect(),
             ShardDtype::U32 => self
                 .payload
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from_le_bytes(*c))
                 .collect(),
         }
     }
@@ -102,8 +118,16 @@ pub struct DataShardWriter {
 
 impl DataShardWriter {
     pub fn new(vocab_size: u32) -> Self {
-        let dtype = if vocab_size <= u16::MAX as u32 + 1 { ShardDtype::U16 } else { ShardDtype::U32 };
-        DataShardWriter { vocab_size, dtype, tokens: Vec::new() }
+        let dtype = if vocab_size <= u16::MAX as u32 + 1 {
+            ShardDtype::U16
+        } else {
+            ShardDtype::U32
+        };
+        DataShardWriter {
+            vocab_size,
+            dtype,
+            tokens: Vec::new(),
+        }
     }
 
     pub fn dtype(&self) -> ShardDtype {
@@ -122,7 +146,8 @@ impl DataShardWriter {
         if self.tokens.iter().any(|&t| t >= self.vocab_size) {
             return Err(FormatError::InvalidHeader("token id >= vocab_size".into()));
         }
-        let mut out = Vec::with_capacity(FIXED_HEADER_LEN + self.tokens.len() * self.dtype.bytes_per_token());
+        let mut out =
+            Vec::with_capacity(FIXED_HEADER_LEN + self.tokens.len() * self.dtype.bytes_per_token());
         out.extend_from_slice(&DATA_MAGIC);
         out.extend_from_slice(&DATA_VERSION.to_le_bytes());
         out.extend_from_slice(&self.vocab_size.to_le_bytes());

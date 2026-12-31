@@ -33,7 +33,10 @@ impl<W: Write> DocWriter<W> {
     pub fn write(&mut self, text: &str) -> io::Result<()> {
         let bytes = text.as_bytes();
         if bytes.len() > u32::MAX as usize {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "document too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "document too large",
+            ));
         }
         self.w.write_all(&(bytes.len() as u32).to_le_bytes())?;
         self.w.write_all(bytes)?;
@@ -100,8 +103,8 @@ impl<R: Read> DocReader<R> {
         }
         let mut buf = vec![0u8; len];
         self.r.read_exact(&mut buf)?;
-        let text = String::from_utf8(buf)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let text =
+            String::from_utf8(buf).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         Ok(Some(text))
     }
 }
@@ -131,7 +134,11 @@ mod tests {
 
     #[test]
     fn roundtrip_empty_and_unicode() {
-        for docs in [vec![], vec!["hello".to_string()], vec!["বাংলা".into(), "हिन्दी".into(), "".into()]] {
+        for docs in [
+            vec![],
+            vec!["hello".to_string()],
+            vec!["বাংলা".into(), "हिन्दी".into(), "".into()],
+        ] {
             let bytes = encode_docs(&docs).unwrap();
             let got: Vec<String> = DocReader::new(bytes.as_slice())
                 .unwrap()

@@ -7,7 +7,7 @@ use zero_format::{DataShard, DataShardWriter};
 use zero_tokenizer::{encode, encode_with_specials, BpeVocab};
 
 use crate::dedup::fnv1a_64;
-use crate::{DataError, DResult};
+use crate::{DResult, DataError};
 
 /// Tokenization / packing configuration.
 #[derive(Debug, Clone)]
@@ -228,8 +228,14 @@ mod tests {
     #[test]
     fn val_split_is_deterministic_and_pack_roundtrips() {
         let vocab = BpeVocab::base();
-        let docs: Vec<String> = (0..50).map(|i| format!("document number {i} with some words")).collect();
-        let cfg = TokenizeConfig { tokens_per_shard: 100, val_permille: 200, add_specials: true };
+        let docs: Vec<String> = (0..50)
+            .map(|i| format!("document number {i} with some words"))
+            .collect();
+        let cfg = TokenizeConfig {
+            tokens_per_shard: 100,
+            val_permille: 200,
+            add_specials: true,
+        };
         let a = tokenize_documents(&docs, &vocab, &cfg).unwrap();
         let b = tokenize_documents(&docs, &vocab, &cfg).unwrap();
         assert_eq!(a.val_docs, b.val_docs);

@@ -49,7 +49,7 @@ pub fn experts_per_rank(world: usize, num_experts: usize) -> Result<usize, DistE
     if world == 0 {
         return Err(DistError::InvalidWorld(world));
     }
-    if num_experts == 0 || num_experts % world != 0 {
+    if num_experts == 0 || !num_experts.is_multiple_of(world) {
         return Err(DistError::InvalidArgument(format!(
             "num_experts ({num_experts}) must be a positive multiple of world ({world})"
         )));
@@ -69,7 +69,11 @@ pub fn expert_owner(expert: usize, world: usize, num_experts: usize) -> Result<u
 }
 
 /// Local expert id (0..experts_per_rank) on its owner rank.
-pub fn local_expert_id(expert: usize, world: usize, num_experts: usize) -> Result<usize, DistError> {
+pub fn local_expert_id(
+    expert: usize,
+    world: usize,
+    num_experts: usize,
+) -> Result<usize, DistError> {
     let per = experts_per_rank(world, num_experts)?;
     if expert >= num_experts {
         return Err(DistError::InvalidArgument(format!(
@@ -113,15 +117,18 @@ pub fn plan_dispatch(
             let local = expert % per;
             expert_counts[expert] += 1;
             per_rank[owner].counts[local] += 1;
-            per_rank[owner].routes.push(TokenRoute { token, expert, weight, slot });
+            per_rank[owner].routes.push(TokenRoute {
+                token,
+                expert,
+                weight,
+                slot,
+            });
             slot += 1;
         }
     }
 
     for dispatch in &mut per_rank {
-        dispatch
-            .routes
-            .sort_by_key(|r| (r.expert, r.token, r.slot));
+        dispatch.routes.sort_by_key(|r| (r.expert, r.token, r.slot));
     }
 
     Ok(DispatchPlan {

@@ -8,18 +8,29 @@ pub struct Tensor {
 impl Tensor {
     pub fn new(shape: Vec<usize>, data: Vec<f32>) -> Self {
         let numel: usize = shape.iter().product();
-        assert_eq!(numel, data.len(), "shape {shape:?} does not match data len {}", data.len());
+        assert_eq!(
+            numel,
+            data.len(),
+            "shape {shape:?} does not match data len {}",
+            data.len()
+        );
         Tensor { shape, data }
     }
 
     pub fn zeros(shape: Vec<usize>) -> Self {
         let numel: usize = shape.iter().product();
-        Tensor { shape, data: vec![0.0; numel] }
+        Tensor {
+            shape,
+            data: vec![0.0; numel],
+        }
     }
 
     pub fn from_vec(data: Vec<f32>) -> Self {
         let n = data.len();
-        Tensor { shape: vec![n], data }
+        Tensor {
+            shape: vec![n],
+            data,
+        }
     }
 
     pub fn shape(&self) -> &[usize] {

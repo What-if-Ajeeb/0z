@@ -34,7 +34,10 @@ fn run() -> Result<(), String> {
     let mut repetition_penalty = s.repetition_penalty;
     let mut i = 0;
     let val = |i: &mut usize, flag: &str| -> Result<String, String> {
-        let v = args.get(*i + 1).ok_or_else(|| format!("missing value for {flag}"))?.clone();
+        let v = args
+            .get(*i + 1)
+            .ok_or_else(|| format!("missing value for {flag}"))?
+            .clone();
         *i += 2;
         Ok(v)
     };
@@ -48,11 +51,15 @@ fn run() -> Result<(), String> {
             "--config" => config_path = val(&mut i, "--config")?,
             "--addr" => addr = val(&mut i, "--addr")?,
             "--block-size" => {
-                block_size = val(&mut i, "--block-size")?.parse().map_err(|_| "bad block size")?
+                block_size = val(&mut i, "--block-size")?
+                    .parse()
+                    .map_err(|_| "bad block size")?
             }
             "--seed" => seed = val(&mut i, "--seed")?.parse().map_err(|_| "bad seed")?,
             "--temperature" => {
-                temperature = val(&mut i, "--temperature")?.parse().map_err(|_| "bad temperature")?
+                temperature = val(&mut i, "--temperature")?
+                    .parse()
+                    .map_err(|_| "bad temperature")?
             }
             "--top-k" => top_k = val(&mut i, "--top-k")?.parse().map_err(|_| "bad top-k")?,
             "--top-p" => top_p = val(&mut i, "--top-p")?.parse().map_err(|_| "bad top-p")?,
@@ -83,11 +90,20 @@ fn run() -> Result<(), String> {
     } else {
         return Err("specify --random or --model".into());
     };
-    let sampler = SamplerConfig { temperature, top_k, top_p, repetition_penalty, seed };
+    let sampler = SamplerConfig {
+        temperature,
+        top_k,
+        top_p,
+        repetition_penalty,
+        seed,
+    };
     sampler.validate()?;
     let handle = spawn_prefill_service(&addr, Arc::new(model), sampler, block_size)
         .map_err(|e| format!("failed to bind {addr}: {e}"))?;
-    println!("0z-prefill listening on {} (block_size={block_size})", handle.addr());
+    println!(
+        "0z-prefill listening on {} (block_size={block_size})",
+        handle.addr()
+    );
     loop {
         std::thread::park();
     }

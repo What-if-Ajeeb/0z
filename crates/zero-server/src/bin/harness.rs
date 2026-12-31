@@ -60,7 +60,12 @@ fn jnum(n: f64) -> JsonValue {
 }
 
 fn jobj(fields: Vec<(&str, JsonValue)>) -> JsonValue {
-    JsonValue::Object(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    JsonValue::Object(
+        fields
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
 }
 
 fn jarr_ids(ids: &[u32]) -> JsonValue {
@@ -139,7 +144,9 @@ fn parse_http_reply(raw: &[u8]) -> Result<HttpReply, String> {
     let head = String::from_utf8_lossy(&raw[..split]);
     let body_raw = &raw[split + 4..];
     let mut lines = head.split("\r\n");
-    let status_line = lines.next().ok_or_else(|| "empty HTTP response".to_string())?;
+    let status_line = lines
+        .next()
+        .ok_or_else(|| "empty HTTP response".to_string())?;
     let status = status_line
         .split_whitespace()
         .nth(1)
@@ -152,15 +159,19 @@ fn parse_http_reply(raw: &[u8]) -> Result<HttpReply, String> {
             headers.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
         }
     }
-    let chunked = headers.iter().any(|(k, v)| {
-        k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked")
-    });
+    let chunked = headers
+        .iter()
+        .any(|(k, v)| k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked"));
     let body = if chunked {
         decode_chunked(body_raw)?
     } else {
         body_raw.to_vec()
     };
-    Ok(HttpReply { status, headers, body })
+    Ok(HttpReply {
+        status,
+        headers,
+        body,
+    })
 }
 
 fn http_request(
@@ -206,10 +217,7 @@ struct SseOutcome {
     usage_completion: Option<u64>,
 }
 
-fn sse_completion(
-    cfg: &Config,
-    prompt_ids: &[u32],
-) -> Result<SseOutcome, String> {
+fn sse_completion(cfg: &Config, prompt_ids: &[u32]) -> Result<SseOutcome, String> {
     let start = Instant::now();
     let mut stream = connect(&cfg.addr, cfg.timeout)?;
     let req_body = jobj(vec![
@@ -259,9 +267,9 @@ fn sse_completion(
     if !content_type.contains("text/event-stream") {
         return Err(format!("expected text/event-stream, got {content_type:?}"));
     }
-    let chunked = headers.iter().any(|(k, v)| {
-        k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked")
-    });
+    let chunked = headers
+        .iter()
+        .any(|(k, v)| k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked"));
     if !chunked {
         return Err("SSE response is not chunked".into());
     }
@@ -399,10 +407,7 @@ fn check_models(cfg: &Config, metrics: &Arc<Mutex<Metrics>>) -> Result<(), Strin
     Ok(())
 }
 
-fn check_tokenizer(
-    cfg: &Config,
-    metrics: &Arc<Mutex<Metrics>>,
-) -> Result<Vec<u32>, String> {
+fn check_tokenizer(cfg: &Config, metrics: &Arc<Mutex<Metrics>>) -> Result<Vec<u32>, String> {
     let body = jobj(vec![("text", jstr(&cfg.prompt))]);
     let (status, v) = json_request(&cfg.addr, "POST", "/v1/tokenize", Some(&body), cfg.timeout)?;
     if status != 200 {
@@ -423,8 +428,13 @@ fn check_tokenizer(
         return Err("tokenize returned no ids".into());
     }
     let detok_body = jobj(vec![("ids", jarr_ids(&ids))]);
-    let (status, v) =
-        json_request(&cfg.addr, "POST", "/v1/detokenize", Some(&detok_body), cfg.timeout)?;
+    let (status, v) = json_request(
+        &cfg.addr,
+        "POST",
+        "/v1/detokenize",
+        Some(&detok_body),
+        cfg.timeout,
+    )?;
     if status != 200 {
         return Err(format!("detokenize returned HTTP {status}"));
     }
@@ -448,7 +458,7 @@ fn check_tokenizer(
 }
 
 fn check_chat(cfg: &Config, metrics: &Arc<Mutex<Metrics>>) -> Result<(), String> {
-    let max_tokens = cfg.max_tokens.min(4).max(1);
+    let max_tokens = cfg.max_tokens.clamp(1, 4);
     let body = jobj(vec![
         (
             "messages",
@@ -539,7 +549,11 @@ fn run_nonstream_completion(
         .get("text")
         .and_then(|x| x.as_str())
         .ok_or_else(|| format!("user {user}: completions missing text"))?;
-    if choice.get("finish_reason").and_then(|x| x.as_str()).is_none() {
+    if choice
+        .get("finish_reason")
+        .and_then(|x| x.as_str())
+        .is_none()
+    {
         return Err(format!("user {user}: completions missing finish_reason"));
     }
     let completion_tokens = v
@@ -645,8 +659,7 @@ fn preflight(cfg: &Config, metrics: &Arc<Mutex<Metrics>>) {
     let checks: Vec<(&str, Result<bool, String>)> = vec![
         (
             "404 unknown route",
-            http_request(&cfg.addr, "GET", "/nope", None, cfg.timeout)
-                .map(|r| r.status == 404),
+            http_request(&cfg.addr, "GET", "/nope", None, cfg.timeout).map(|r| r.status == 404),
         ),
         (
             "400 invalid prompt token",
@@ -665,14 +678,8 @@ fn preflight(cfg: &Config, metrics: &Arc<Mutex<Metrics>>) {
         ),
         (
             "400 malformed JSON",
-            http_request(
-                &cfg.addr,
-                "POST",
-                "/v1/completions",
-                Some("{"),
-                cfg.timeout,
-            )
-            .map(|r| r.status == 400),
+            http_request(&cfg.addr, "POST", "/v1/completions", Some("{"), cfg.timeout)
+                .map(|r| r.status == 400),
         ),
     ];
     for (name, res) in checks {
@@ -705,7 +712,12 @@ fn latency_stats(values: &[f64]) -> (f64, f64, f64, f64) {
     let mut sorted = values.to_vec();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let avg = sorted.iter().sum::<f64>() / sorted.len() as f64;
-    (avg, percentile(&sorted, 50.0), percentile(&sorted, 95.0), *sorted.last().unwrap())
+    (
+        avg,
+        percentile(&sorted, 50.0),
+        percentile(&sorted, 95.0),
+        *sorted.last().unwrap(),
+    )
 }
 
 fn json_report(cfg: &Config, metrics: &Metrics, wall_secs: f64) -> JsonValue {
@@ -801,7 +813,11 @@ fn print_human(cfg: &Config, metrics: &Metrics, wall_secs: f64) {
     );
     println!(
         "  checks: preflight={} health={} models={} tokenize/detok={} chat={}",
-        metrics.preflight_ok, metrics.health_ok, metrics.models_ok, metrics.tokenize_ok, metrics.chat_ok
+        metrics.preflight_ok,
+        metrics.health_ok,
+        metrics.models_ok,
+        metrics.tokenize_ok,
+        metrics.chat_ok
     );
     println!(
         "  completions: ok={} stream={} failed={} tokens={} wall={:.2}s ({:.1} req/s, {:.1} tok/s)",
@@ -810,12 +826,18 @@ fn print_human(cfg: &Config, metrics: &Metrics, wall_secs: f64) {
         metrics.failed,
         metrics.tokens,
         wall_secs,
-        if wall_secs > 0.0 { metrics.completions as f64 / wall_secs } else { 0.0 },
-        if wall_secs > 0.0 { metrics.tokens as f64 / wall_secs } else { 0.0 }
+        if wall_secs > 0.0 {
+            metrics.completions as f64 / wall_secs
+        } else {
+            0.0
+        },
+        if wall_secs > 0.0 {
+            metrics.tokens as f64 / wall_secs
+        } else {
+            0.0
+        }
     );
-    println!(
-        "  latency (ms): avg={lat_avg:.1} p50={lat_p50:.1} p95={lat_p95:.1} max={lat_max:.1}"
-    );
+    println!("  latency (ms): avg={lat_avg:.1} p50={lat_p50:.1} p95={lat_p95:.1} max={lat_max:.1}");
     println!(
         "  first token SSE (ms): avg={ft_avg:.1} p50={ft_p50:.1} p95={ft_p95:.1} max={ft_max:.1}"
     );
@@ -971,8 +993,14 @@ mod tests {
 
     #[test]
     fn parse_base_handles_urls() {
-        assert_eq!(parse_base("http://localhost:8080").unwrap(), "localhost:8080");
-        assert_eq!(parse_base("http://127.0.0.1:8080/").unwrap(), "127.0.0.1:8080");
+        assert_eq!(
+            parse_base("http://localhost:8080").unwrap(),
+            "localhost:8080"
+        );
+        assert_eq!(
+            parse_base("http://127.0.0.1:8080/").unwrap(),
+            "127.0.0.1:8080"
+        );
         assert_eq!(parse_base("localhost").unwrap(), "localhost:8080");
         assert!(parse_base("https://example.com").is_err());
         assert!(parse_base("http://host:1/path").is_err());

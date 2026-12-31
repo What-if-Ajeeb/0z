@@ -56,12 +56,18 @@ impl fmt::Display for KvError {
             KvError::UnsupportedVersion(v) => write!(f, "unsupported KV format version {v}"),
             KvError::UnsupportedDtype(d) => write!(f, "unsupported KV dtype code {d}"),
             KvError::Truncated { expected, got } => {
-                write!(f, "truncated KV data: expected at least {expected} bytes, got {got}")
+                write!(
+                    f,
+                    "truncated KV data: expected at least {expected} bytes, got {got}"
+                )
             }
             KvError::Corrupt(m) => write!(f, "corrupt KV block: {m}"),
             KvError::ShapeMismatch(m) => write!(f, "KV shape mismatch: {m}"),
             KvError::CapacityExceeded { requested, max } => {
-                write!(f, "KV capacity exceeded: requested {requested} tokens, max {max}")
+                write!(
+                    f,
+                    "KV capacity exceeded: requested {requested} tokens, max {max}"
+                )
             }
         }
     }
@@ -174,7 +180,8 @@ impl KvBlock {
     }
 
     pub fn validate(&self) -> Result<(), KvError> {
-        if self.block_size == 0 || self.kv_layers == 0 || self.n_kv_heads == 0 || self.head_dim == 0 {
+        if self.block_size == 0 || self.kv_layers == 0 || self.n_kv_heads == 0 || self.head_dim == 0
+        {
             return Err(KvError::ShapeMismatch("zero dimension in KV block".into()));
         }
         if self.filled > self.block_size {
@@ -223,13 +230,19 @@ impl KvBlock {
     /// Parse one `0ZKVBLK` record starting at byte 0; returns `(block, consumed)`.
     pub fn from_bytes_prefix(bytes: &[u8]) -> Result<(KvBlock, usize), KvError> {
         if bytes.len() < 8 {
-            return Err(KvError::Truncated { expected: 8, got: bytes.len() });
+            return Err(KvError::Truncated {
+                expected: 8,
+                got: bytes.len(),
+            });
         }
         if bytes[0..8] != KV_BLOCK_MAGIC {
             return Err(KvError::BadMagic);
         }
         if bytes.len() < KV_HEADER_LEN {
-            return Err(KvError::Truncated { expected: KV_HEADER_LEN, got: bytes.len() });
+            return Err(KvError::Truncated {
+                expected: KV_HEADER_LEN,
+                got: bytes.len(),
+            });
         }
         let version = read_u32(bytes, 8);
         if version != KV_FORMAT_VERSION {
@@ -250,7 +263,9 @@ impl KvBlock {
             return Err(KvError::ShapeMismatch("zero dimension in KV header".into()));
         }
         if filled > block_size {
-            return Err(KvError::Corrupt(format!("filled {filled} > block_size {block_size}")));
+            return Err(KvError::Corrupt(format!(
+                "filled {filled} > block_size {block_size}"
+            )));
         }
         let floats = kv_layers
             .checked_mul(block_size)
@@ -264,7 +279,10 @@ impl KvBlock {
             .checked_add(payload_bytes)
             .ok_or_else(|| KvError::Corrupt("KV block size overflows".into()))?;
         if bytes.len() < total {
-            return Err(KvError::Truncated { expected: total, got: bytes.len() });
+            return Err(KvError::Truncated {
+                expected: total,
+                got: bytes.len(),
+            });
         }
         let payload = &bytes[KV_HEADER_LEN..total];
         if fnv1a_64(payload) != checksum {
@@ -273,12 +291,20 @@ impl KvBlock {
         let mut keys = Vec::with_capacity(floats);
         let mut values = Vec::with_capacity(floats);
         let key_bytes = floats * 4;
-        for chunk in payload[..key_bytes].chunks_exact(4) {
-            keys.push(f32::from_le_bytes(chunk.try_into().unwrap()));
-        }
-        for chunk in payload[key_bytes..].chunks_exact(4) {
-            values.push(f32::from_le_bytes(chunk.try_into().unwrap()));
-        }
+        keys.extend(
+            payload[..key_bytes]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c)),
+        );
+        values.extend(
+            payload[key_bytes..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c)),
+        );
         Ok((
             KvBlock {
                 block_size,
@@ -329,13 +355,19 @@ pub fn encode_kv_batch(blocks: &[KvBlock]) -> Vec<u8> {
 /// Decode a `0ZKVBAT` v1 batch; validates dims are consistent across blocks.
 pub fn decode_kv_batch(bytes: &[u8]) -> Result<Vec<KvBlock>, KvError> {
     if bytes.len() < 8 {
-        return Err(KvError::Truncated { expected: 8, got: bytes.len() });
+        return Err(KvError::Truncated {
+            expected: 8,
+            got: bytes.len(),
+        });
     }
     if bytes[0..8] != KV_BATCH_MAGIC {
         return Err(KvError::BadMagic);
     }
     if bytes.len() < 16 {
-        return Err(KvError::Truncated { expected: 16, got: bytes.len() });
+        return Err(KvError::Truncated {
+            expected: 16,
+            got: bytes.len(),
+        });
     }
     let version = read_u32(bytes, 8);
     if version != KV_FORMAT_VERSION {
@@ -412,11 +444,15 @@ impl PagedKvCache {
         let per_layer = block_size * kv_dim;
         let kv_layers = cfg.effective_depth();
         let total = kv_layers * per_layer;
-        let max_blocks = (max_seq + block_size - 1) / block_size;
+        let max_blocks = max_seq.div_ceil(block_size);
         // Pre-allocate capacity lazily? Keep pool sized to max_blocks up front
         // so capacity checks are simple and pages are reused without churn.
         let pages = (0..max_blocks)
-            .map(|_| Page { keys: vec![0.0; total], values: vec![0.0; total], filled: 0 })
+            .map(|_| Page {
+                keys: vec![0.0; total],
+                values: vec![0.0; total],
+                filled: 0,
+            })
             .collect();
         let free = (0..max_blocks).rev().collect();
         PagedKvCache {
@@ -484,12 +520,15 @@ impl PagedKvCache {
     /// its unused tail zeroed.
     pub fn export_blocks(&self, num_tokens: usize) -> Result<Vec<KvBlock>, KvError> {
         if num_tokens > self.max_seq {
-            return Err(KvError::CapacityExceeded { requested: num_tokens, max: self.max_seq });
+            return Err(KvError::CapacityExceeded {
+                requested: num_tokens,
+                max: self.max_seq,
+            });
         }
         if num_tokens == 0 {
             return Ok(Vec::new());
         }
-        let nblocks = (num_tokens + self.block_size - 1) / self.block_size;
+        let nblocks = num_tokens.div_ceil(self.block_size);
         if nblocks > self.block_table.len() {
             return Err(KvError::Corrupt(format!(
                 "requested {nblocks} logical blocks but cache has {}",
@@ -575,7 +614,10 @@ impl PagedKvCache {
                 .ok_or_else(|| KvError::Corrupt("filled token count overflow".into()))?;
         }
         if total_tokens > self.max_seq {
-            return Err(KvError::CapacityExceeded { requested: total_tokens, max: self.max_seq });
+            return Err(KvError::CapacityExceeded {
+                requested: total_tokens,
+                max: self.max_seq,
+            });
         }
         if blocks.len() > self.pages.len() {
             return Err(KvError::CapacityExceeded {
@@ -673,5 +715,10 @@ impl KvStore for PagedKvCache {
 
 /// Detect whether a KV block/cache shape is compatible with `cfg`.
 pub fn kv_block_size_for_model(cfg: &ModelConfig, block_size: usize) -> usize {
-    KvBlock::estimated_bytes(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, block_size)
+    KvBlock::estimated_bytes(
+        cfg.effective_depth(),
+        cfg.n_kv_heads,
+        cfg.head_dim,
+        block_size,
+    )
 }

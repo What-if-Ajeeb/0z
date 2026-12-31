@@ -53,16 +53,15 @@ fn attention_last_store<K: KvStore>(
     for h in 0..n_q_heads {
         let kv_h = h / group;
         let qh = &q[h * head_dim..(h + 1) * head_dim];
-        for t in 0..seq_len {
+        for (t, score) in scores.iter_mut().enumerate() {
             let k = cache.key_at(layer, t);
             let kh = &k[kv_h * head_dim..(kv_h + 1) * head_dim];
-            scores[t] = dot(qh, kh) * scale;
+            *score = dot(qh, kh) * scale;
         }
         softmax(&mut scores);
         let oh = &mut out[h * head_dim..(h + 1) * head_dim];
         oh.fill(0.0);
-        for t in 0..seq_len {
-            let p = scores[t];
+        for (t, &p) in scores.iter().enumerate() {
             let v = cache.value_at(layer, t);
             let vh = &v[kv_h * head_dim..(kv_h + 1) * head_dim];
             for d in 0..head_dim {
@@ -90,10 +89,16 @@ impl Model {
     ) -> Result<Vec<f32>, ModelError> {
         let c = &self.cfg;
         if token >= c.vocab_size {
-            return Err(ModelError::InvalidToken { token, vocab_size: c.vocab_size });
+            return Err(ModelError::InvalidToken {
+                token,
+                vocab_size: c.vocab_size,
+            });
         }
         if pos >= cache.max_seq() {
-            return Err(ModelError::ContextOverflow { pos, max_seq: cache.max_seq() });
+            return Err(ModelError::ContextOverflow {
+                pos,
+                max_seq: cache.max_seq(),
+            });
         }
         let d = c.d_model;
         let q_dim = c.n_q_heads * c.head_dim;

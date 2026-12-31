@@ -10,8 +10,7 @@ use std::path::{Path, PathBuf};
 use zero_data::clean::html_to_text;
 use zero_data::record::DocWriter;
 
-const USAGE: &str =
-    "usage: 0z-data-extract --input PATH [--input PATH ...] --out FILE.0zdocs";
+const USAGE: &str = "usage: 0z-data-extract --input PATH [--input PATH ...] --out FILE.0zdocs";
 
 fn collect_files(path: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if path.is_file() {
@@ -45,21 +44,32 @@ fn main() {
         match args[i].as_str() {
             "--input" => {
                 i += 1;
-                if i >= args.len() { fail("missing value for --input"); }
+                if i >= args.len() {
+                    fail("missing value for --input");
+                }
                 inputs.push(args[i].clone());
             }
             "--out" => {
                 i += 1;
-                if i >= args.len() { fail("missing value for --out"); }
+                if i >= args.len() {
+                    fail("missing value for --out");
+                }
                 out_path = Some(args[i].clone());
             }
-            "-h" | "--help" => { eprintln!("{USAGE}"); std::process::exit(0); }
+            "-h" | "--help" => {
+                eprintln!("{USAGE}");
+                std::process::exit(0);
+            }
             other => fail(&format!("unknown argument: {other}")),
         }
         i += 1;
     }
-    if inputs.is_empty() { fail("--input is required"); }
-    let Some(out_path) = out_path else { fail("--out is required"); };
+    if inputs.is_empty() {
+        fail("--input is required");
+    }
+    let Some(out_path) = out_path else {
+        fail("--out is required");
+    };
 
     let mut files = Vec::new();
     for inp in &inputs {
@@ -70,25 +80,39 @@ fn main() {
     }
     let file = match File::create(&out_path) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot create {out_path}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot create {out_path}: {e}");
+            std::process::exit(1);
+        }
     };
     let mut writer = match DocWriter::new(BufWriter::new(file)) {
         Ok(w) => w,
-        Err(e) => { eprintln!("cannot write {out_path}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot write {out_path}: {e}");
+            std::process::exit(1);
+        }
     };
     let mut docs = 0u64;
     let mut skipped = 0u64;
     for path in &files {
         let bytes = match fs::read(path) {
             Ok(b) => b,
-            Err(e) => { eprintln!("skip {}: {e}", path.display()); skipped += 1; continue; }
+            Err(e) => {
+                eprintln!("skip {}: {e}", path.display());
+                skipped += 1;
+                continue;
+            }
         };
         if bytes.contains(&0) {
             skipped += 1;
             continue;
         }
         let text = String::from_utf8_lossy(&bytes);
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let processed = if matches!(ext.as_str(), "html" | "htm" | "xhtml") {
             html_to_text(&text)
         } else {
@@ -108,5 +132,10 @@ fn main() {
         eprintln!("flush error: {e}");
         std::process::exit(1);
     }
-    println!("extract: files={} docs={} skipped={} out={out_path}", files.len(), docs, skipped);
+    println!(
+        "extract: files={} docs={} skipped={} out={out_path}",
+        files.len(),
+        docs,
+        skipped
+    );
 }

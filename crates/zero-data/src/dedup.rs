@@ -199,7 +199,7 @@ impl MinHashDeduper {
         assert!(cfg.num_hashes > 0, "num_hashes must be > 0");
         assert!(cfg.bands > 0, "bands must be > 0");
         assert!(
-            cfg.num_hashes % cfg.bands == 0,
+            cfg.num_hashes.is_multiple_of(cfg.bands),
             "num_hashes must be divisible by bands"
         );
         assert!(cfg.shingle_words > 0, "shingle_words must be > 0");
@@ -227,9 +227,9 @@ impl MinHashDeduper {
         let sig = signature(&sh, self.cfg.num_hashes);
         let rows = self.cfg.rows_per_band();
         let mut candidates: HashSet<usize> = HashSet::new();
-        for band in 0..self.cfg.bands {
+        for (band, bucket) in self.buckets.iter().enumerate() {
             let key = band_key(&sig, band, rows);
-            if let Some(list) = self.buckets[band].get(&key) {
+            if let Some(list) = bucket.get(&key) {
                 candidates.extend(list.iter().copied());
             }
         }
@@ -280,8 +280,10 @@ mod tests {
 
     #[test]
     fn minhash_keeps_unique_and_drops_near_dups() {
-        let mut cfg = MinHashConfig::default();
-        cfg.threshold = 0.6;
+        let cfg = MinHashConfig {
+            threshold: 0.6,
+            ..Default::default()
+        };
         let mut d = MinHashDeduper::new(cfg);
         let base = "the quick brown fox jumps over the lazy dog near the river bank today";
         assert!(d.add(base));

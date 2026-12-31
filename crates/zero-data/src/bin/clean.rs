@@ -47,7 +47,9 @@ fn parse_langs(s: &str) -> Result<HashSet<Language>, String> {
     let mut set = HashSet::new();
     for part in s.split(',') {
         let p = part.trim();
-        if p.is_empty() { continue; }
+        if p.is_empty() {
+            continue;
+        }
         let l = Language::parse(p).ok_or_else(|| format!("unknown language '{p}'"))?;
         set.insert(l);
     }
@@ -69,7 +71,9 @@ fn main() {
         let flag = raw[i].as_str();
         let value = |i: &mut usize| -> String {
             *i += 1;
-            if *i >= raw.len() { fail(&format!("missing value for {flag}")); }
+            if *i >= raw.len() {
+                fail(&format!("missing value for {flag}"));
+            }
             raw[*i].clone()
         };
         match flag {
@@ -82,48 +86,85 @@ fn main() {
                 };
             }
             "--min-chars" => {
-                a.cfg.min_chars = match value(&mut i).parse() { Ok(v) => v, Err(_) => fail("invalid --min-chars") };
+                a.cfg.min_chars = match value(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => fail("invalid --min-chars"),
+                };
             }
             "--min-words" => {
-                a.cfg.min_words = match value(&mut i).parse() { Ok(v) => v, Err(_) => fail("invalid --min-words") };
+                a.cfg.min_words = match value(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => fail("invalid --min-words"),
+                };
             }
             "--max-symbol-ratio" => {
-                a.cfg.max_symbol_ratio = match value(&mut i).parse() { Ok(v) => v, Err(_) => fail("invalid --max-symbol-ratio") };
+                a.cfg.max_symbol_ratio = match value(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => fail("invalid --max-symbol-ratio"),
+                };
             }
             "--max-digit-ratio" => {
-                a.cfg.max_digit_ratio = match value(&mut i).parse() { Ok(v) => v, Err(_) => fail("invalid --max-digit-ratio") };
+                a.cfg.max_digit_ratio = match value(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => fail("invalid --max-digit-ratio"),
+                };
             }
             "--max-line-repeat" => {
-                a.cfg.max_line_repeat = match value(&mut i).parse() { Ok(v) => v, Err(_) => fail("invalid --max-line-repeat") };
+                a.cfg.max_line_repeat = match value(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => fail("invalid --max-line-repeat"),
+                };
             }
             "--no-exact-dedup" => a.exact_dedup = false,
             "--no-near-dedup" => a.near_dedup = false,
             "--near-threshold" => {
-                a.near_threshold = match value(&mut i).parse() { Ok(v) => v, Err(_) => fail("invalid --near-threshold") };
+                a.near_threshold = match value(&mut i).parse() {
+                    Ok(v) => v,
+                    Err(_) => fail("invalid --near-threshold"),
+                };
             }
-            "-h" | "--help" => { eprintln!("{USAGE}"); std::process::exit(0); }
+            "-h" | "--help" => {
+                eprintln!("{USAGE}");
+                std::process::exit(0);
+            }
             other => fail(&format!("unknown argument: {other}")),
         }
         i += 1;
     }
-    let Some(input) = a.input else { fail("--input is required"); };
-    let Some(out) = a.out else { fail("--out is required"); };
+    let Some(input) = a.input else {
+        fail("--input is required");
+    };
+    let Some(out) = a.out else {
+        fail("--out is required");
+    };
 
     let reader_file = match File::open(&input) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot open {input}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot open {input}: {e}");
+            std::process::exit(1);
+        }
     };
     let docs = match DocReader::new(BufReader::new(reader_file)) {
         Ok(d) => d,
-        Err(e) => { eprintln!("bad docs file {input}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("bad docs file {input}: {e}");
+            std::process::exit(1);
+        }
     };
     let out_file = match File::create(&out) {
         Ok(f) => f,
-        Err(e) => { eprintln!("cannot create {out}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot create {out}: {e}");
+            std::process::exit(1);
+        }
     };
     let mut writer = match DocWriter::new(BufWriter::new(out_file)) {
         Ok(w) => w,
-        Err(e) => { eprintln!("cannot write {out}: {e}"); std::process::exit(1); }
+        Err(e) => {
+            eprintln!("cannot write {out}: {e}");
+            std::process::exit(1);
+        }
     };
 
     let mut exact = ExactDeduper::new();
@@ -139,7 +180,10 @@ fn main() {
     for doc in docs {
         let doc = match doc {
             Ok(d) => d,
-            Err(e) => { eprintln!("read error: {e}"); std::process::exit(1); }
+            Err(e) => {
+                eprintln!("read error: {e}");
+                std::process::exit(1);
+            }
         };
         seen += 1;
         let cleaned = match clean_text(&doc, &a.cfg) {

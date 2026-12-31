@@ -172,7 +172,7 @@ impl BpeVocab {
             let tok = bytes[off..end].to_vec();
             off = end;
             // Specials are not added to token_to_id (byte tokens always win).
-            if id < BYTE_TOKENS || id >= FIRST_MERGE_ID {
+            if !(BYTE_TOKENS..FIRST_MERGE_ID).contains(&id) {
                 token_to_id.insert(tok.clone(), id);
             }
             tokens.push(tok);
@@ -200,7 +200,13 @@ impl BpeVocab {
                 "trailing bytes after tokenizer data".into(),
             ));
         }
-        Ok(BpeVocab { tokens, token_to_id, merges, rank, vocab_size })
+        Ok(BpeVocab {
+            tokens,
+            token_to_id,
+            merges,
+            rank,
+            vocab_size,
+        })
     }
 
     pub fn save<P: AsRef<std::path::Path>>(&self, path: P) -> std::io::Result<()> {
@@ -208,7 +214,8 @@ impl BpeVocab {
     }
 
     pub fn load<P: AsRef<std::path::Path>>(path: P) -> Result<Self, TokenizerError> {
-        let bytes = std::fs::read(path).map_err(|e| TokenizerError::InvalidFormat(e.to_string()))?;
+        let bytes =
+            std::fs::read(path).map_err(|e| TokenizerError::InvalidFormat(e.to_string()))?;
         Self::from_bytes(&bytes)
     }
 }

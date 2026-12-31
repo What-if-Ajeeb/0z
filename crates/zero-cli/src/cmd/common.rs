@@ -44,7 +44,8 @@ impl Default for ModelArgs {
 
 fn parse_val<T: std::str::FromStr>(flag: &str, v: Option<&String>) -> Result<T, String> {
     let v = v.ok_or_else(|| format!("missing value for {flag}"))?;
-    v.parse::<T>().map_err(|_| format!("invalid value for {flag}: {v}"))
+    v.parse::<T>()
+        .map_err(|_| format!("invalid value for {flag}: {v}"))
 }
 
 /// Parse model/sampler flags; returns remaining positional args.

@@ -31,9 +31,21 @@ fn parses_0z_v0_1_5b() {
 
     let p = c.param_count();
     // Documented: ~1.41B total, ~274M active per pass.
-    assert!((1.38e9..1.46e9).contains(&(p.total as f64)), "total = {}", p.total);
-    assert!((260e6..290e6).contains(&(p.active_per_pass as f64)), "active = {}", p.active_per_pass);
-    assert!((1.24e9..1.26e9).contains(&(p.experts as f64)), "experts = {}", p.experts);
+    assert!(
+        (1.38e9..1.46e9).contains(&(p.total as f64)),
+        "total = {}",
+        p.total
+    );
+    assert!(
+        (260e6..290e6).contains(&(p.active_per_pass as f64)),
+        "active = {}",
+        p.active_per_pass
+    );
+    assert!(
+        (1.24e9..1.26e9).contains(&(p.experts as f64)),
+        "experts = {}",
+        p.experts
+    );
 }
 
 #[test]

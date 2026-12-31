@@ -17,8 +17,11 @@ use crate::protocol::{
 /// Abstract KV handoff channel between prefill and decode workers.
 pub trait KvTransport {
     /// Ship the KV blocks for `handle` to the decode side.
-    fn send_blocks(&mut self, handle: &KvHandle, blocks: Vec<KvBlock>)
-        -> Result<(), TransportError>;
+    fn send_blocks(
+        &mut self,
+        handle: &KvHandle,
+        blocks: Vec<KvBlock>,
+    ) -> Result<(), TransportError>;
     /// Fetch the KV blocks queued for `handle.request_id`.
     fn recv_blocks(&mut self, handle: &KvHandle) -> Result<Vec<KvBlock>, TransportError>;
 }
@@ -46,7 +49,9 @@ impl InProcessTransport {
     pub fn pair() -> (Self, Self) {
         let bus = Arc::new(Mutex::new(Bus::default()));
         (
-            InProcessTransport { bus: Arc::clone(&bus) },
+            InProcessTransport {
+                bus: Arc::clone(&bus),
+            },
             InProcessTransport { bus },
         )
     }
@@ -74,7 +79,8 @@ impl KvTransport for InProcessTransport {
             return Err(TransportError::DuplicateRequest(handle.request_id));
         }
         bus.order.push(handle.request_id);
-        bus.entries.insert(handle.request_id, (handle.clone(), blocks));
+        bus.entries
+            .insert(handle.request_id, (handle.clone(), blocks));
         Ok(())
     }
 
@@ -87,7 +93,8 @@ impl KvTransport for InProcessTransport {
         if &stored_handle != handle {
             // Put it back so a corrected handle can retry without data loss.
             bus.order.push(handle.request_id);
-            bus.entries.insert(handle.request_id, (stored_handle, blocks));
+            bus.entries
+                .insert(handle.request_id, (stored_handle, blocks));
             return Err(TransportError::HandleMismatch(
                 "request handle differs from the sent handle".into(),
             ));
@@ -95,7 +102,6 @@ impl KvTransport for InProcessTransport {
         Ok(blocks)
     }
 }
-
 
 /// TCP/framed `KvTransport`: one `0ZKVTX` frame per `send_blocks`.
 ///
@@ -112,7 +118,10 @@ pub struct TcpTransport {
 impl TcpTransport {
     pub fn from_stream(stream: TcpStream) -> Self {
         let _ = stream.set_nodelay(true);
-        TcpTransport { stream, pending: None }
+        TcpTransport {
+            stream,
+            pending: None,
+        }
     }
 
     pub fn connect<A: ToSocketAddrs>(addr: A) -> Result<Self, TransportError> {
@@ -121,15 +130,19 @@ impl TcpTransport {
     }
 
     pub fn accept(listener: &TcpListener) -> Result<Self, TransportError> {
-        let (stream, _) = listener.accept().map_err(|e| TransportError::Io(e.to_string()))?;
+        let (stream, _) = listener
+            .accept()
+            .map_err(|e| TransportError::Io(e.to_string()))?;
         Ok(Self::from_stream(stream))
     }
 
     /// Create a connected client/server pair on an ephemeral loopback port.
     pub fn pair_loopback() -> Result<(Self, Self), TransportError> {
-        let listener = TcpListener::bind("127.0.0.1:0")
+        let listener =
+            TcpListener::bind("127.0.0.1:0").map_err(|e| TransportError::Io(e.to_string()))?;
+        let addr = listener
+            .local_addr()
             .map_err(|e| TransportError::Io(e.to_string()))?;
-        let addr = listener.local_addr().map_err(|e| TransportError::Io(e.to_string()))?;
         let connector = thread::spawn(move || TcpStream::connect(addr));
         let server = Self::accept(&listener)?;
         let client_stream = connector
@@ -152,7 +165,9 @@ impl TcpTransport {
     }
 
     pub fn local_addr(&self) -> Result<std::net::SocketAddr, TransportError> {
-        self.stream.local_addr().map_err(|e| TransportError::Io(e.to_string()))
+        self.stream
+            .local_addr()
+            .map_err(|e| TransportError::Io(e.to_string()))
     }
 }
 
@@ -166,7 +181,9 @@ impl KvTransport for TcpTransport {
         self.stream
             .write_all(&frame)
             .map_err(|e| TransportError::Io(e.to_string()))?;
-        self.stream.flush().map_err(|e| TransportError::Io(e.to_string()))?;
+        self.stream
+            .flush()
+            .map_err(|e| TransportError::Io(e.to_string()))?;
         Ok(())
     }
 

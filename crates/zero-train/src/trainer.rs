@@ -22,9 +22,13 @@ pub struct Trainer {
 
 impl Trainer {
     pub fn new(cfg: ModelConfig, weights: Weights, opt_cfg: AdamWConfig) -> Self {
-        Trainer { cfg, weights, opt: AdamW::new(opt_cfg), steps: 0 }
+        Trainer {
+            cfg,
+            weights,
+            opt: AdamW::new(opt_cfg),
+            steps: 0,
+        }
     }
-
 
     /// Serialized AdamW state for checkpoint sidecar resume.
     pub fn optimizer_state(&self) -> Vec<u8> {
@@ -48,12 +52,7 @@ impl Trainer {
         self.eval_loss_masked(input, targets, None)
     }
 
-    pub fn eval_loss_masked(
-        &self,
-        input: &[u32],
-        targets: &[u32],
-        mask: Option<&[f32]>,
-    ) -> f32 {
+    pub fn eval_loss_masked(&self, input: &[u32], targets: &[u32], mask: Option<&[f32]>) -> f32 {
         let mut g = TrainGraph::new(self.cfg.clone(), &self.weights);
         let loss_id = g.forward_loss_masked(input, targets, mask);
         g.tape.data(loss_id)[0]
@@ -80,7 +79,11 @@ impl Trainer {
         let grad_norm = self.opt.step(&mut params, &grads);
         write_flat(&mut self.weights, &self.cfg, &params);
         self.steps += 1;
-        StepStats { loss, grad_norm, tokens: input.len() }
+        StepStats {
+            loss,
+            grad_norm,
+            tokens: input.len(),
+        }
     }
 
     /// One optimizer step over one or more samples (micro-batches).
@@ -89,10 +92,8 @@ impl Trainer {
     /// sample, so a masked SFT example contributes in proportion to its
     /// supervised reply tokens and the result equals the global token mean.
     /// Weights are updated once with the averaged gradient.
-    pub fn train_batch_masked(
-        &mut self,
-        batch: &[(&[u32], &[u32], Option<&[f32]>)],
-    ) -> StepStats {
+    #[allow(clippy::type_complexity)]
+    pub fn train_batch_masked(&mut self, batch: &[(&[u32], &[u32], Option<&[f32]>)]) -> StepStats {
         assert!(!batch.is_empty(), "train_batch_masked: empty batch");
         if batch.len() == 1 {
             let (input, targets, mask) = batch[0];
@@ -145,7 +146,11 @@ impl Trainer {
         }
 
         let Some(acc64) = acc else {
-            return StepStats { loss: 0.0, grad_norm: 0.0, tokens: 0 };
+            return StepStats {
+                loss: 0.0,
+                grad_norm: 0.0,
+                tokens: 0,
+            };
         };
         let grads: Vec<Vec<f32>> = acc64
             .into_iter()

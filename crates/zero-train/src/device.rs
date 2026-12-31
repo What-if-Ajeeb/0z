@@ -88,7 +88,10 @@ impl ParamLayout {
     }
 
     pub fn index(&self, name: &str) -> usize {
-        *self.index.get(name).unwrap_or_else(|| panic!("unknown param '{name}'"))
+        *self
+            .index
+            .get(name)
+            .unwrap_or_else(|| panic!("unknown param '{name}'"))
     }
 
     pub fn len(&self) -> usize {
@@ -188,11 +191,18 @@ fn route_logits(
     lb *= n_exp as f32;
     let z: f32 = lse.iter().map(|v| v * v).sum::<f32>() / t_f;
     let loss = alpha_lb * lb + alpha_z * z;
-    Routing { probs, lse, counts, selected, loss }
+    Routing {
+        probs,
+        lse,
+        counts,
+        selected,
+        loss,
+    }
 }
 
 /// Add the router auxiliary-loss gradient (`load-balance + z-loss`) to
 /// `dlogits [t, e]`, scaled by `gs` (the upstream gradient of the router loss).
+#[allow(clippy::too_many_arguments)]
 fn add_router_loss_dlogits(
     routing: &Routing,
     t: usize,
@@ -328,7 +338,17 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         let e = cfg.routed_experts;
 
         let mut router_logits = be.alloc_zeros(t * e)?;
-        be.gemm(&x, self.p(bp.router), &mut router_logits, t, d, e, false, false, false)?;
+        be.gemm(
+            &x,
+            self.p(bp.router),
+            &mut router_logits,
+            t,
+            d,
+            e,
+            false,
+            false,
+            false,
+        )?;
         let logits_host = be.download(&router_logits)?;
         let routing = route_logits(
             &logits_host,
@@ -391,7 +411,15 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
             be.gemm(&h, self.p(wd), &mut o, n, ff, d, false, false, false)?;
             be.scatter_add_weighted_rows(&mut out, &ids, &weights, &o, n, d)?;
 
-            routed_cache.push(Some(ExpertCache { tokens, slots, weights, xe, gate, up, h }));
+            routed_cache.push(Some(ExpertCache {
+                tokens,
+                slots,
+                weights,
+                xe,
+                gate,
+                up,
+                h,
+            }));
         }
 
         let cache = MoeCache {
@@ -431,7 +459,17 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
             let mut dup = be.alloc_zeros(t * ff)?;
             be.swiglu_bwd(&sc.gate, &sc.up, &dh, &mut dgate, &mut dup, t * ff)?;
             // dWg += x^T @ dgate  ([d,t] @ [t,ff] -> [d,ff])
-            be.gemm(&cache.h2, &dgate, &mut grads[wg], d, t, ff, true, false, true)?;
+            be.gemm(
+                &cache.h2,
+                &dgate,
+                &mut grads[wg],
+                d,
+                t,
+                ff,
+                true,
+                false,
+                true,
+            )?;
             be.gemm(&cache.h2, &dup, &mut grads[wu], d, t, ff, true, false, true)?;
             // dx += dgate @ Wg^T + dup @ Wu^T
             be.gemm(&dgate, self.p(wg), &mut dx, t, ff, d, false, true, true)?;
@@ -493,11 +531,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         for tok in 0..t {
             let sel = &cache.routing.selected[tok];
             let dws = &dweights[tok];
-            let sum_w_dw: f32 = sel
-                .iter()
-                .enumerate()
-                .map(|(j, &(_, w))| w * dws[j])
-                .sum();
+            let sum_w_dw: f32 = sel.iter().enumerate().map(|(j, &(_, w))| w * dws[j]).sum();
             for (j, &(exp, w)) in sel.iter().enumerate() {
                 let dl = w * (dws[j] - sum_w_dw);
                 dlogits[tok * e + exp] += dl;
@@ -584,8 +618,24 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         be.gemm(&h, self.p(bp.wv), &mut v, t, d, kv_dim, false, false, false)?;
         let mut q_rot = be.alloc_zeros(t * q_dim)?;
         let mut k_rot = be.alloc_zeros(t * kv_dim)?;
-        be.rope_fwd(&q, &mut q_rot, t, cfg.n_q_heads, head_dim, 0, cfg.rope_theta)?;
-        be.rope_fwd(&k, &mut k_rot, t, cfg.n_kv_heads, head_dim, 0, cfg.rope_theta)?;
+        be.rope_fwd(
+            &q,
+            &mut q_rot,
+            t,
+            cfg.n_q_heads,
+            head_dim,
+            0,
+            cfg.rope_theta,
+        )?;
+        be.rope_fwd(
+            &k,
+            &mut k_rot,
+            t,
+            cfg.n_kv_heads,
+            head_dim,
+            0,
+            cfg.rope_theta,
+        )?;
         let mut attn = be.alloc_zeros(t * q_dim)?;
         be.attention_fwd(
             &q_rot,
@@ -598,7 +648,17 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
             head_dim,
         )?;
         let mut proj = be.alloc_zeros(t * d)?;
-        be.gemm(&attn, self.p(bp.wo), &mut proj, t, q_dim, d, false, false, false)?;
+        be.gemm(
+            &attn,
+            self.p(bp.wo),
+            &mut proj,
+            t,
+            q_dim,
+            d,
+            false,
+            false,
+            false,
+        )?;
 
         // x2 = x1 + residual_scale * proj
         let mut x2 = be.alloc_zeros(t * d)?;
@@ -684,6 +744,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn segment_backward(
         &self,
         cache: &SegmentCache<B>,
@@ -740,9 +801,29 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         be.scale(&mut dproj, res)?;
         // dattn = dproj @ wo^T  ([t,d] @ [d,q_dim] -> [t,q_dim], wo [q_dim,d])
         let mut dattn = be.alloc_zeros(t * q_dim)?;
-        be.gemm(&dproj, self.p(bp.wo), &mut dattn, t, d, q_dim, false, true, false)?;
+        be.gemm(
+            &dproj,
+            self.p(bp.wo),
+            &mut dattn,
+            t,
+            d,
+            q_dim,
+            false,
+            true,
+            false,
+        )?;
         // dwo += attn^T @ dproj  ([q_dim,t] @ [t,d] -> [q_dim,d])
-        be.gemm(&cache.attn, &dproj, &mut grads[bp.wo], q_dim, t, d, true, false, true)?;
+        be.gemm(
+            &cache.attn,
+            &dproj,
+            &mut grads[bp.wo],
+            q_dim,
+            t,
+            d,
+            true,
+            false,
+            true,
+        )?;
 
         // Attention backward.
         let mut dq_rot = be.alloc_zeros(t * q_dim)?;
@@ -764,13 +845,59 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         )?;
         let mut dq = be.alloc_zeros(t * q_dim)?;
         let mut dk = be.alloc_zeros(t * kv_dim)?;
-        be.rope_bwd(&dq_rot, &mut dq, t, cfg.n_q_heads, head_dim, 0, cfg.rope_theta)?;
-        be.rope_bwd(&dk_rot, &mut dk, t, cfg.n_kv_heads, head_dim, 0, cfg.rope_theta)?;
+        be.rope_bwd(
+            &dq_rot,
+            &mut dq,
+            t,
+            cfg.n_q_heads,
+            head_dim,
+            0,
+            cfg.rope_theta,
+        )?;
+        be.rope_bwd(
+            &dk_rot,
+            &mut dk,
+            t,
+            cfg.n_kv_heads,
+            head_dim,
+            0,
+            cfg.rope_theta,
+        )?;
 
         // dWq/dWk/dWv += h^T @ d{q,k,v}  ([d,t] @ [t,out] -> [d,out])
-        be.gemm(&cache.h, &dq, &mut grads[bp.wq], d, t, q_dim, true, false, true)?;
-        be.gemm(&cache.h, &dk, &mut grads[bp.wk], d, t, kv_dim, true, false, true)?;
-        be.gemm(&cache.h, &dv, &mut grads[bp.wv], d, t, kv_dim, true, false, true)?;
+        be.gemm(
+            &cache.h,
+            &dq,
+            &mut grads[bp.wq],
+            d,
+            t,
+            q_dim,
+            true,
+            false,
+            true,
+        )?;
+        be.gemm(
+            &cache.h,
+            &dk,
+            &mut grads[bp.wk],
+            d,
+            t,
+            kv_dim,
+            true,
+            false,
+            true,
+        )?;
+        be.gemm(
+            &cache.h,
+            &dv,
+            &mut grads[bp.wv],
+            d,
+            t,
+            kv_dim,
+            true,
+            false,
+            true,
+        )?;
 
         // dh = dq @ wq^T + dk @ wk^T + dv @ wv^T
         let mut dh = be.alloc_zeros(t * d)?;
@@ -832,7 +959,9 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         let cfg = self.cfg;
         let be = self.be;
         if input.is_empty() || input.len() != targets.len() {
-            return Err("forward_backward: input/targets must be non-empty and equal length".into());
+            return Err(
+                "forward_backward: input/targets must be non-empty and equal length".into(),
+            );
         }
         if let Some(m) = mask {
             if m.len() != targets.len() {
@@ -849,7 +978,11 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         let n_segments = cfg.unique_blocks * loops;
         let embed_idx = self.layout.index("embed.weight");
         let final_norm_idx = self.layout.index("final_norm.weight");
-        let head_idx = if cfg.tie_embeddings { None } else { Some(self.layout.index("head.weight")) };
+        let head_idx = if cfg.tie_embeddings {
+            None
+        } else {
+            Some(self.layout.index("head.weight"))
+        };
 
         // Embedding lookup.
         let mut x = be.alloc_zeros(t * d)?;
@@ -906,15 +1039,55 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
                 let mut dhf = be.alloc_zeros(t * d)?;
                 if cfg.tie_embeddings {
                     // dhf = dlogits @ embed  ([t,vocab] @ [vocab,d] -> [t,d])
-                    be.gemm(&dlogits, self.p(embed_idx), &mut dhf, t, vocab, d, false, false, false)?;
+                    be.gemm(
+                        &dlogits,
+                        self.p(embed_idx),
+                        &mut dhf,
+                        t,
+                        vocab,
+                        d,
+                        false,
+                        false,
+                        false,
+                    )?;
                     // dembed += dlogits^T @ hf  ([vocab,t] @ [t,d] -> [vocab,d])
-                    be.gemm(&dlogits, &head.hf, &mut grads[embed_idx], vocab, t, d, true, false, true)?;
+                    be.gemm(
+                        &dlogits,
+                        &head.hf,
+                        &mut grads[embed_idx],
+                        vocab,
+                        t,
+                        d,
+                        true,
+                        false,
+                        true,
+                    )?;
                 } else {
                     let hidx = head_idx.expect("untied head index");
                     // dhf = dlogits @ head^T  (head stored [d,vocab])
-                    be.gemm(&dlogits, self.p(hidx), &mut dhf, t, vocab, d, false, true, false)?;
+                    be.gemm(
+                        &dlogits,
+                        self.p(hidx),
+                        &mut dhf,
+                        t,
+                        vocab,
+                        d,
+                        false,
+                        true,
+                        false,
+                    )?;
                     // dhead += hf^T @ dlogits  ([d,t] @ [t,vocab] -> [d,vocab])
-                    be.gemm(&head.hf, &dlogits, &mut grads[hidx], d, t, vocab, true, false, true)?;
+                    be.gemm(
+                        &head.hf,
+                        &dlogits,
+                        &mut grads[hidx],
+                        d,
+                        t,
+                        vocab,
+                        true,
+                        false,
+                        true,
+                    )?;
                 }
                 let mut dx_ce = be.alloc_zeros(t * d)?;
                 be.rmsnorm_bwd(
@@ -945,7 +1118,11 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         // Embedding lookup backward: scatter-add into embed gradient.
         be.scatter_add_rows(&mut grads[embed_idx], input, &dx_out, t, d)?;
 
-        Ok(StepStats { loss: total_loss, grad_norm: 0.0, tokens: t })
+        Ok(StepStats {
+            loss: total_loss,
+            grad_norm: 0.0,
+            tokens: t,
+        })
     }
 
     /// Forward-only loss (router aux losses + deep-supervision CE).
@@ -1150,6 +1327,7 @@ impl<B: TrainBackend> DeviceTrainer<B> {
 
     /// One optimizer step over micro-batches, weighted by active target tokens
     /// (matching `Trainer::train_batch_masked` on CPU).
+    #[allow(clippy::type_complexity)]
     pub fn train_batch_masked(
         &mut self,
         batch: &[(&[u32], &[u32], Option<&[f32]>)],
@@ -1170,7 +1348,11 @@ impl<B: TrainBackend> DeviceTrainer<B> {
             .collect();
         let total_weight: f64 = active.iter().sum();
         if total_weight <= 0.0 {
-            return Ok(StepStats { loss: 0.0, grad_norm: 0.0, tokens: 0 });
+            return Ok(StepStats {
+                loss: 0.0,
+                grad_norm: 0.0,
+                tokens: 0,
+            });
         }
         let mut grads = Vec::with_capacity(self.params.len());
         for p in &self.params {
@@ -1201,7 +1383,11 @@ impl<B: TrainBackend> DeviceTrainer<B> {
             total_tokens += input.len();
         }
         let grad_norm = self.apply_optimizer_step(&grads)?;
-        Ok(StepStats { loss: total_loss, grad_norm, tokens: total_tokens })
+        Ok(StepStats {
+            loss: total_loss,
+            grad_norm,
+            tokens: total_tokens,
+        })
     }
 
     /// Serialize AdamW moments + global step into the `.opt` sidecar format.
@@ -1221,7 +1407,9 @@ impl<B: TrainBackend> DeviceTrainer<B> {
             }
             (m, v)
         };
-        Ok(crate::optim::encode_optimizer_state(self.steps, &m_host, &v_host))
+        Ok(crate::optim::encode_optimizer_state(
+            self.steps, &m_host, &v_host,
+        ))
     }
 
     /// Restore optimizer moments and global step from a `.opt` sidecar.
@@ -1263,10 +1451,9 @@ mod tests {
     #[test]
     fn layout_matches_flatten_weights_for_tied_and_untied() {
         for tie in [true, false] {
-            let mut cfg = ModelConfig::from_toml_str(include_str!(
-                "../../../configs/model/0z-tiny.toml"
-            ))
-            .unwrap();
+            let mut cfg =
+                ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml"))
+                    .unwrap();
             cfg.tie_embeddings = tie;
             let layout = ParamLayout::for_config(&cfg);
             let mut rng = zero_core::Rng::new(7);
@@ -1279,7 +1466,10 @@ mod tests {
                 assert_eq!(a.cols, b.cols);
                 assert_eq!(a.rows * a.cols, b.data.len());
             }
-            let rebuilt = weights_from_flat(&cfg, &flat.iter().map(|p| p.data.clone()).collect::<Vec<_>>());
+            let rebuilt = weights_from_flat(
+                &cfg,
+                &flat.iter().map(|p| p.data.clone()).collect::<Vec<_>>(),
+            );
             assert_eq!(rebuilt.embed, w.embed);
             assert_eq!(rebuilt.blocks.len(), w.blocks.len());
             assert_eq!(rebuilt.head.is_some(), w.head.is_some());

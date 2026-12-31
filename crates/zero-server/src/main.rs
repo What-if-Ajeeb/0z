@@ -21,9 +21,12 @@ usage: 0z-server (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
                   [--max-new-limit N] [--max-body-bytes N]";
 
 fn parse<T: std::str::FromStr>(flag: &str, args: &[String], i: &mut usize) -> Result<T, String> {
-    let v = args.get(*i + 1).ok_or_else(|| format!("missing value for {flag}"))?;
+    let v = args
+        .get(*i + 1)
+        .ok_or_else(|| format!("missing value for {flag}"))?;
     *i += 2;
-    v.parse::<T>().map_err(|_| format!("invalid value for {flag}: {v}"))
+    v.parse::<T>()
+        .map_err(|_| format!("invalid value for {flag}: {v}"))
 }
 
 fn run() -> Result<(), String> {
@@ -173,7 +176,13 @@ fn run() -> Result<(), String> {
         Some(path) => BpeVocab::load(path).map_err(|e| format!("vocab load failed: {e}"))?,
         None => BpeVocab::base(),
     };
-    let sampler = SamplerConfig { temperature, top_k, top_p, repetition_penalty, seed };
+    let sampler = SamplerConfig {
+        temperature,
+        top_k,
+        top_p,
+        repetition_penalty,
+        seed,
+    };
     sampler.validate()?;
     let block_size = sched.block_size;
     let max_active = sched.max_active;

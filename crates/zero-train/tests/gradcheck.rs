@@ -2,7 +2,7 @@
 
 use zero_core::{ModelConfig, Rng};
 use zero_model::{KvCache, Model, Weights};
-use zero_train::{TrainGraph, Trainer, AdamWConfig};
+use zero_train::{AdamWConfig, TrainGraph, Trainer};
 
 fn cfg_str(unique_blocks: usize, loops: usize, aux: bool, tie: bool) -> String {
     let (lb, z) = if aux { (0.01, 0.001) } else { (0.0, 0.0) };
@@ -108,7 +108,10 @@ fn gradcheck_all_parameters() {
             checked += 1;
         }
     }
-    assert!(checked > 400, "expected to check full small model, checked {checked}");
+    assert!(
+        checked > 400,
+        "expected to check full small model, checked {checked}"
+    );
     eprintln!("gradcheck: {checked} params ok, worst rel={worst:.3e} ({worst_name})");
 }
 
@@ -215,7 +218,11 @@ fn trainer_updates_weights_and_reports_loss() {
     let mut trainer = Trainer::new(
         cfg,
         weights,
-        AdamWConfig { lr: 1e-2, weight_decay: 0.0, ..AdamWConfig::default() },
+        AdamWConfig {
+            lr: 1e-2,
+            weight_decay: 0.0,
+            ..AdamWConfig::default()
+        },
     );
     let input = [1u32, 2, 3, 4];
     let targets = [2u32, 3, 4, 5];
@@ -226,6 +233,9 @@ fn trainer_updates_weights_and_reports_loss() {
     assert!(stats.grad_norm.is_finite() && stats.grad_norm >= 0.0);
     assert_eq!(trainer.steps, 1);
     let after = trainer.eval_loss(&input, &targets);
-    assert_ne!(before, after, "optimizer step should change the weights/loss");
+    assert_ne!(
+        before, after,
+        "optimizer step should change the weights/loss"
+    );
     assert!(after.is_finite());
 }

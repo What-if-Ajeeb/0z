@@ -20,11 +20,16 @@ struct ParsedHeader {
 
 fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
     if bytes.len() < FIXED_HEADER_LEN {
-        return Err(FormatError::InvalidHeader("file smaller than header".into()));
+        return Err(FormatError::InvalidHeader(
+            "file smaller than header".into(),
+        ));
     }
     let magic: [u8; 8] = bytes[0..8].try_into().unwrap();
     if magic != MODEL_MAGIC {
-        return Err(FormatError::BadMagic { expected: "0ZMODEL\0", got: magic });
+        return Err(FormatError::BadMagic {
+            expected: "0ZMODEL\0",
+            got: magic,
+        });
     }
     let mut off = 8;
     let version = read_u32(bytes, &mut off)?;
@@ -37,7 +42,9 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
     let _reserved = read_u32(bytes, &mut off)?;
 
     if header_len < FIXED_HEADER_LEN || header_len > bytes.len() {
-        return Err(FormatError::InvalidHeader(format!("bad header_len {header_len}")));
+        return Err(FormatError::InvalidHeader(format!(
+            "bad header_len {header_len}"
+        )));
     }
     let config_len = config_len as usize;
     let config_end = off
@@ -57,23 +64,29 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
     let max_tensors = header_len.saturating_sub(off) / 24;
     let mut tensors = Vec::with_capacity((tensor_count as usize).min(max_tensors));
     for _ in 0..tensor_count {
-        if off.checked_add(2).map_or(true, |end| end > header_len) {
-            return Err(FormatError::InvalidHeader("truncated tensor descriptor".into()));
+        if off.checked_add(2).is_none_or(|end| end > header_len) {
+            return Err(FormatError::InvalidHeader(
+                "truncated tensor descriptor".into(),
+            ));
         }
         let name_len = read_u16(bytes, &mut off)? as usize;
         let name_end = off
             .checked_add(name_len)
             .ok_or_else(|| FormatError::InvalidHeader("tensor name length overflow".into()))?;
         if name_end > header_len {
-            return Err(FormatError::InvalidHeader("tensor name overflows header".into()));
+            return Err(FormatError::InvalidHeader(
+                "tensor name overflows header".into(),
+            ));
         }
         let name = std::str::from_utf8(&bytes[off..name_end])
             .map_err(|_| FormatError::InvalidUtf8)?
             .to_string();
         off = name_end;
 
-        if off.checked_add(2).map_or(true, |end| end > header_len) {
-            return Err(FormatError::InvalidHeader("truncated tensor descriptor".into()));
+        if off.checked_add(2).is_none_or(|end| end > header_len) {
+            return Err(FormatError::InvalidHeader(
+                "truncated tensor descriptor".into(),
+            ));
         }
         let dtype = Dtype::from_code(bytes[off])?;
         let ndim = bytes[off + 1] as usize;
@@ -82,8 +95,10 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
             .checked_mul(4)
             .and_then(|v| v.checked_add(20))
             .ok_or_else(|| FormatError::InvalidHeader("tensor shape overflow".into()))?;
-        if off.checked_add(trailing).map_or(true, |end| end > header_len) {
-            return Err(FormatError::InvalidHeader("tensor shape overflows header".into()));
+        if off.checked_add(trailing).is_none_or(|end| end > header_len) {
+            return Err(FormatError::InvalidHeader(
+                "tensor shape overflows header".into(),
+            ));
         }
         let mut shape = Vec::with_capacity(ndim);
         for _ in 0..ndim {
@@ -92,13 +107,29 @@ fn parse_header(bytes: &[u8]) -> Result<ParsedHeader, FormatError> {
         let offset = read_u64(bytes, &mut off)?;
         let nbytes = read_u64(bytes, &mut off)?;
         let group_size = read_u32(bytes, &mut off)?;
-        tensors.push(TensorDesc { name, dtype, shape, offset, nbytes, group_size });
+        tensors.push(TensorDesc {
+            name,
+            dtype,
+            shape,
+            offset,
+            nbytes,
+            group_size,
+        });
     }
 
     if off > header_len {
-        return Err(FormatError::InvalidHeader("descriptors overflow header".into()));
+        return Err(FormatError::InvalidHeader(
+            "descriptors overflow header".into(),
+        ));
     }
-    Ok(ParsedHeader { version, header_len, tensor_count, config_len: config_len as u32, config, tensors })
+    Ok(ParsedHeader {
+        version,
+        header_len,
+        tensor_count,
+        config_len: config_len as u32,
+        config,
+        tensors,
+    })
 }
 
 /// A parsed `.0z` file (payload kept in memory for now; mmap comes later).
@@ -210,7 +241,10 @@ pub struct ModelWriter {
 
 impl ModelWriter {
     pub fn new(config: impl Into<String>) -> Self {
-        ModelWriter { config: config.into(), entries: Vec::new() }
+        ModelWriter {
+            config: config.into(),
+            entries: Vec::new(),
+        }
     }
 
     pub fn add_tensor(
