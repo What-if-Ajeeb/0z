@@ -2,13 +2,16 @@
 
 use std::io::{BufRead, Write};
 
-use zero_tokenizer::{decode, encode_prompt, EOS_ID};
+use zero_tokenizer::{
+    decode, encode_chat_prompt_with_thinking, encode_prompt, split_reasoning, ChatMessage, EOS_ID,
+};
 
 use super::common::{load_engine, parse_model_args};
 
 const USAGE: &str = "\
 usage: 0z chat (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
-               [--max-new N] [--temperature F] [--top-k N] [--top-p F] [--seed N]";
+               [--max-new N] [--temperature F] [--top-k N] [--top-p F] [--seed N]
+               [--thinking]";
 
 pub fn run(args: &[String]) -> i32 {
     let (mut a, _pos) = match parse_model_args(args) {
@@ -61,11 +64,24 @@ pub fn run(args: &[String]) -> i32 {
         if text == "exit" || text == "quit" {
             break;
         }
-        let prompt_ids = encode_prompt(text, &vocab);
+        let (prompt_ids, prefill_open) = if a.thinking {
+            let msgs = [ChatMessage::new("user", text)];
+            (encode_chat_prompt_with_thinking(&msgs, &vocab, true), true)
+        } else {
+            (encode_prompt(text, &vocab), false)
+        };
         match engine.generate(&prompt_ids, a.max_new, eos, |_| {}) {
             Ok(out) => {
                 let reply = decode(&out, &vocab);
-                println!("0z> {reply}");
+                if a.thinking {
+                    let parsed = split_reasoning(&reply, prefill_open);
+                    if let Some(reasoning) = parsed.reasoning {
+                        println!("[thinking] {reasoning}");
+                    }
+                    println!("0z> {}", parsed.content);
+                } else {
+                    println!("0z> {reply}");
+                }
             }
             Err(e) => eprintln!("generation failed: {e}"),
         }

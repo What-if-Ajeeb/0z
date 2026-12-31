@@ -53,8 +53,9 @@ crates/
   clip, `.0zdata` token loader, `0z train`; numerical gradient check on tiny config;
   staged pipeline (`pretrain` / `midtrain` / `posttrain` SFT / `finetune`) with
   recipes, multi-shard loading, shuffled windows, masked chat JSONL loader,
-  batch/grad accumulation, shared serving/SFT chat template, checkpoint/AdamW
-  resume and held-out eval — see `docs/training.md`
+  batch/grad accumulation, shared serving/SFT chat template, optional
+  `<think>...</think>` reasoning traces, checkpoint/AdamW resume and held-out
+  eval — see `docs/training.md` and `docs/reasoning.md`
 - **P4 prep** (done): `zero-data` pipeline (fetch/extract/clean/lang-ID/dedup/
   tokenize/pack) with CLI tools `0z-data-*`; `zero-econ` benchmark +
   cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`);
@@ -72,7 +73,8 @@ crates/
   client-disconnect cancellation; `0z-harness` simulated-user concurrent HTTP
   test suite; `0z swe-bench` executable 56-task Rust/Python/JS/C repair benchmark
   (see `docs/swe-bench.md`); embedded **0z Web** UI at `GET /` (chat with
-  streaming + stop and localStorage sessions, browser harness tab, live status tab)
+  streaming + stop, optional thinking/reasoning panel, and localStorage sessions,
+  browser harness tab, live status tab)
 - **P3** (in progress): bf16 (`zero-core`), dynamic CUDA Driver API + own
   forward/backward kernel set + PTX build (`zero-gpu`), backend-neutral device
   training graph with gradient checkpointing + CUDA backend (`zero-train`),
@@ -108,6 +110,7 @@ $BIN tokenize --train 280 --save /tmp/tiny.0ztok "আমি 0z, একটি স
 $BIN generate --random --prompt "hello 0z" --max-new 8 --temperature 0
 $BIN generate --model /tmp/tiny.0z --vocab /tmp/tiny.0ztok --prompt "hello" --max-new 5
 $BIN chat --random --max-new 16
+$BIN chat --model /tmp/sft.0z --vocab /tmp/tiny.0ztok --thinking
 
 # CPU reference training (P2): synthetic pattern or .0zdata shard
 $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \

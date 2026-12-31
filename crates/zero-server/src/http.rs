@@ -27,7 +27,10 @@ use zero_core::ModelConfig;
 use zero_econ::json::{parse_json, JsonValue};
 use zero_infer::{SamplerConfig, SamplerOverrides};
 use zero_model::Model;
-use zero_tokenizer::{decode, encode, encode_prompt, BpeVocab, BOS_ID, EOS_ID, UNK_ID};
+use zero_tokenizer::{
+    decode, encode, encode_chat_prompt_with_thinking, encode_prompt, split_reasoning, BpeVocab,
+    ReasoningStream, BOS_ID, EOS_ID, UNK_ID,
+};
 
 use crate::disagg::DisaggRouter;
 use crate::scheduler::{
@@ -69,6 +72,7 @@ impl HttpRequest {
 /// State for a Server-Sent Events completion stream.
 pub struct SseStream {
     chat: bool,
+    thinking: bool,
     prompt_tokens: usize,
     max_tokens: usize,
     eos: Option<u32>,
@@ -668,6 +672,35 @@ fn parse_sampler_overrides(v: &JsonValue) -> Result<SamplerOverrides, String> {
     Ok(out)
 }
 
+fn parse_thinking_flag(v: &JsonValue) -> Result<bool, String> {
+    let mut enabled: Option<bool> = None;
+    for key in ["thinking", "enable_thinking"] {
+        let Some(x) = v.get(key) else { continue };
+        if matches!(x, JsonValue::Null) {
+            continue;
+        }
+        let b = x
+            .as_bool()
+            .ok_or_else(|| format!("`{key}` must be a boolean"))?;
+        if let Some(prev) = enabled {
+            if prev != b {
+                return Err("`thinking` and `enable_thinking` disagree".into());
+            }
+        } else {
+            enabled = Some(b);
+        }
+    }
+    Ok(enabled.unwrap_or(false))
+}
+
+fn split_chat_output(text: &str, thinking: bool) -> (String, Option<String>) {
+    let parsed = split_reasoning(text, thinking);
+    (
+        parsed.content.to_string(),
+        parsed.reasoning.map(ToOwned::to_owned),
+    )
+}
+
 fn finish_reason(tokens: &[u32], eos: Option<u32>, _max_tokens: usize) -> &'static str {
     if eos.is_some() && tokens.last().copied() == eos {
         "stop"
@@ -742,6 +775,14 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         Err(resp) => return resp,
     };
     let cfg = &state.cfg;
+    let thinking = if chat {
+        match parse_thinking_flag(&v) {
+            Ok(b) => b,
+            Err(e) => return HttpResponse::error(400, &e),
+        }
+    } else {
+        false
+    };
     let mut prompt: Vec<u32> = if chat {
         let Some(msgs) = v.get("messages").and_then(|m| m.as_array()) else {
             return HttpResponse::error(400, "missing array field `messages`");
@@ -750,12 +791,26 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         for m in msgs {
             let content = m.get("content").and_then(|c| c.as_str()).unwrap_or("");
             let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-            chat_msgs.push(zero_tokenizer::ChatMessage::new(role, content));
+            let reasoning = ["reasoning", "reasoning_content", "thinking"]
+                .iter()
+                .find_map(|key| {
+                    m.get(key)
+                        .and_then(|r| r.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                });
+            let msg = match reasoning {
+                Some(reasoning) => {
+                    zero_tokenizer::ChatMessage::with_reasoning(role, content, reasoning)
+                }
+                None => zero_tokenizer::ChatMessage::new(role, content),
+            };
+            chat_msgs.push(msg);
         }
         // Shared template with SFT data prep: roles joined by newlines, and
         // the assistant role marker prefilled (no trailing space) so the
-        // model starts directly at the reply.
-        zero_tokenizer::encode_chat_prompt(&chat_msgs, &state.vocab)
+        // model starts directly at the reply. Thinking mode prefills
+        // `<think>` so the model generates the reasoning body and closing tag.
+        encode_chat_prompt_with_thinking(&chat_msgs, &state.vocab, thinking)
     } else if v.get("prompt_ids").is_some() {
         match parse_id_array(&v, "prompt_ids") {
             Ok(ids) => ids,
@@ -822,6 +877,7 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         };
         return HttpResponse::sse(SseStream {
             chat,
+            thinking,
             prompt_tokens,
             max_tokens,
             eos,
@@ -832,7 +888,12 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         Ok(g) => g,
         Err(e) => return backend_error(e),
     };
-    let text = decode(&gen.tokens, &state.vocab);
+    let raw_text = decode(&gen.tokens, &state.vocab);
+    let (text, reasoning_content) = if chat {
+        split_chat_output(&raw_text, thinking)
+    } else {
+        (raw_text, None)
+    };
     let finish = finish_reason(&gen.tokens, eos, max_tokens);
     let ids = JsonValue::Array(
         gen.tokens
@@ -853,6 +914,13 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         ("total_tokens".into(), JsonValue::Number(total)),
     ]);
     let body = if chat {
+        let mut message = vec![
+            ("role".into(), JsonValue::String("assistant".into())),
+            ("content".into(), JsonValue::String(text)),
+        ];
+        if let Some(reasoning) = reasoning_content {
+            message.push(("reasoning_content".into(), JsonValue::String(reasoning)));
+        }
         JsonValue::Object(vec![
             ("id".into(), JsonValue::String("cmpl-0z".into())),
             ("object".into(), JsonValue::String("chat.completion".into())),
@@ -861,13 +929,7 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
                 "choices".into(),
                 JsonValue::Array(vec![JsonValue::Object(vec![
                     ("index".into(), JsonValue::Number(0.0)),
-                    (
-                        "message".into(),
-                        JsonValue::Object(vec![
-                            ("role".into(), JsonValue::String("assistant".into())),
-                            ("content".into(), JsonValue::String(text)),
-                        ]),
-                    ),
+                    ("message".into(), JsonValue::Object(message)),
                     ("token_ids".into(), ids),
                     ("finish_reason".into(), JsonValue::String(finish.into())),
                     (
@@ -1024,13 +1086,23 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
     )?;
     w.flush()?;
     let chat = stream.chat;
+    let thinking = stream.thinking;
     let prompt_tokens = stream.prompt_tokens;
     let max_tokens = stream.max_tokens;
     let eos = stream.eos;
     let mut decoder = IncrementalText::new();
+    let mut reasoning = if chat {
+        Some(ReasoningStream::new(thinking))
+    } else {
+        None
+    };
     let mut count = 0usize;
 
-    let make_chunk = |text: &str, token: Option<u32>, finish: Option<&str>| -> JsonValue {
+    let make_chunk = |content: Option<&str>,
+                      reasoning: Option<&str>,
+                      token: Option<u32>,
+                      finish: Option<&str>|
+     -> JsonValue {
         let choice = if let Some(reason) = finish {
             if chat {
                 JsonValue::Object(vec![
@@ -1047,21 +1119,25 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
                 ])
             }
         } else if chat {
+            let mut delta = Vec::new();
+            if let Some(r) = reasoning.filter(|s| !s.is_empty()) {
+                delta.push(("reasoning_content".into(), JsonValue::String(r.to_string())));
+            }
+            if let Some(c) = content.filter(|s| !s.is_empty()) {
+                delta.push(("content".into(), JsonValue::String(c.to_string())));
+            }
             JsonValue::Object(vec![
                 ("index".into(), JsonValue::Number(0.0)),
-                (
-                    "delta".into(),
-                    JsonValue::Object(vec![(
-                        "content".into(),
-                        JsonValue::String(text.to_string()),
-                    )]),
-                ),
+                ("delta".into(), JsonValue::Object(delta)),
                 ("finish_reason".into(), JsonValue::Null),
             ])
         } else {
             JsonValue::Object(vec![
                 ("index".into(), JsonValue::Number(0.0)),
-                ("text".into(), JsonValue::String(text.to_string())),
+                (
+                    "text".into(),
+                    JsonValue::String(content.unwrap_or("").to_string()),
+                ),
                 (
                     "token_ids".into(),
                     JsonValue::Array(
@@ -1099,15 +1175,18 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
             Ok(StreamEvent::Token(tok)) => {
                 count += 1;
                 let text = decoder.push(tok, vocab);
-                if chat {
+                if let Some(splitter) = reasoning.as_mut() {
                     if !text.is_empty() {
-                        let chunk = make_chunk(&text, Some(tok), None);
-                        sse_chunk(w, &json_compact(&chunk))?;
+                        let (r, c) = splitter.push(&text);
+                        if !r.is_empty() || !c.is_empty() {
+                            let chunk = make_chunk(Some(&c), Some(&r), Some(tok), None);
+                            sse_chunk(w, &json_compact(&chunk))?;
+                        }
                     }
                 } else {
                     // Non-chat streaming must account for every sampled token
                     // id (including specials / held UTF-8 bytes with empty text).
-                    let chunk = make_chunk(&text, Some(tok), None);
+                    let chunk = make_chunk(Some(&text), None, Some(tok), None);
                     sse_chunk(w, &json_compact(&chunk))?;
                 }
             }
@@ -1134,12 +1213,27 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
         sse_chunk(w, &json_compact(&err))?;
     } else if let Some(gen) = finished {
         let tail = decoder.finish();
-        if !tail.is_empty() {
-            let chunk = make_chunk(&tail, None, None);
+        if let Some(splitter) = reasoning.as_mut() {
+            let mut r_tail = String::new();
+            let mut c_tail = String::new();
+            if !tail.is_empty() {
+                let (r, c) = splitter.push(&tail);
+                r_tail.push_str(&r);
+                c_tail.push_str(&c);
+            }
+            let (r, c) = splitter.finish();
+            r_tail.push_str(&r);
+            c_tail.push_str(&c);
+            if !r_tail.is_empty() || !c_tail.is_empty() {
+                let chunk = make_chunk(Some(&c_tail), Some(&r_tail), None, None);
+                sse_chunk(w, &json_compact(&chunk))?;
+            }
+        } else if !tail.is_empty() {
+            let chunk = make_chunk(Some(&tail), None, None, None);
             sse_chunk(w, &json_compact(&chunk))?;
         }
         let reason = finish_reason(&gen.tokens, eos, max_tokens);
-        let mut final_chunk = make_chunk("", None, Some(reason));
+        let mut final_chunk = make_chunk(None, None, None, Some(reason));
         if let JsonValue::Object(fields) = &mut final_chunk {
             fields.push((
                 "usage".into(),
@@ -1165,4 +1259,95 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
     let _ = count;
     w.write_all(b"0\r\n\r\n")?;
     w.flush()
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::*;
+    use zero_tokenizer::{THINK_CLOSE, THINK_OPEN};
+
+    #[test]
+    fn thinking_flag_validation_accepts_alias_and_rejects_conflicts() {
+        let v = parse_json(r#"{"thinking":true}"#).unwrap();
+        assert!(parse_thinking_flag(&v).unwrap());
+        let v = parse_json(r#"{"enable_thinking":true}"#).unwrap();
+        assert!(parse_thinking_flag(&v).unwrap());
+        let v = parse_json(r#"{"thinking":null}"#).unwrap();
+        assert!(!parse_thinking_flag(&v).unwrap());
+        let v = parse_json(r#"{"thinking":"yes"}"#).unwrap();
+        assert!(parse_thinking_flag(&v).is_err());
+        let v = parse_json(r#"{"thinking":true,"enable_thinking":false}"#).unwrap();
+        assert!(parse_thinking_flag(&v).is_err());
+    }
+
+    #[test]
+    fn chat_output_splits_reasoning_and_final_content() {
+        let tagged = format!("{THINK_OPEN}plan\n{THINK_CLOSE}\nanswer");
+        let (content, reasoning) = split_chat_output(&tagged, false);
+        assert_eq!(reasoning.as_deref(), Some("plan"));
+        assert_eq!(content, "answer");
+
+        let prefilled = format!("\nplan\n{THINK_CLOSE}\nanswer");
+        let (content, reasoning) = split_chat_output(&prefilled, true);
+        assert_eq!(reasoning.as_deref(), Some("plan"));
+        assert_eq!(content, "answer");
+
+        let (content, reasoning) = split_chat_output("\nstill thinking", true);
+        assert_eq!(reasoning.as_deref(), Some("still thinking"));
+        assert_eq!(content, "");
+
+        let (content, reasoning) = split_chat_output("plain answer", false);
+        assert_eq!(content, "plain answer");
+        assert!(reasoning.is_none());
+    }
+
+    #[test]
+    fn sse_chat_splits_reasoning_into_delta_field() {
+        let vocab = BpeVocab::base();
+        let raw = format!("{THINK_OPEN}plan\n{THINK_CLOSE}\nanswer");
+        let ids = encode(&raw, &vocab);
+        let (tx, rx) = mpsc::channel();
+        for &id in &ids {
+            tx.send(StreamEvent::Token(id)).unwrap();
+        }
+        tx.send(StreamEvent::Done(Generation {
+            tokens: ids.clone(),
+            prefix_cache_hit_tokens: 0,
+        }))
+        .unwrap();
+        let stream = SseStream {
+            chat: true,
+            thinking: false,
+            prompt_tokens: 1,
+            max_tokens: 64,
+            eos: None,
+            rx,
+        };
+        let mut bytes = Vec::new();
+        write_sse(&mut bytes, stream, &vocab).unwrap();
+        let out = String::from_utf8(bytes).unwrap();
+        let mut reasoning = String::new();
+        let mut content = String::new();
+        for line in out.lines() {
+            let Some(payload) = line.strip_prefix("data: ") else {
+                continue;
+            };
+            if payload == "[DONE]" {
+                continue;
+            }
+            let v = parse_json(payload).unwrap();
+            let delta = v.get("choices").unwrap().as_array().unwrap()[0]
+                .get("delta")
+                .unwrap();
+            if let Some(r) = delta.get("reasoning_content").and_then(|x| x.as_str()) {
+                reasoning.push_str(r);
+            }
+            if let Some(c) = delta.get("content").and_then(|x| x.as_str()) {
+                content.push_str(c);
+            }
+        }
+        assert_eq!(reasoning, "plan");
+        assert_eq!(content, "answer");
+        assert!(out.contains("data: [DONE]"));
+    }
 }

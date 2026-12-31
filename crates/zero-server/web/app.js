@@ -103,7 +103,13 @@
               title: typeof s.title === "string" ? s.title : "New chat",
               messages: s.messages
                 .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
-                .map((m) => ({ role: m.role, content: m.content, stopped: !!m.stopped, error: !!m.error })),
+                .map((m) => ({
+                  role: m.role,
+                  content: m.content,
+                  reasoning: typeof m.reasoning === "string" ? m.reasoning : "",
+                  stopped: !!m.stopped,
+                  error: !!m.error,
+                })),
               createdAt: s.createdAt || Date.now(),
               updatedAt: s.updatedAt || Date.now(),
             }));
@@ -130,6 +136,7 @@
         messages: s.messages.map((m) => ({
           role: m.role,
           content: m.content,
+          reasoning: m.reasoning || undefined,
           stopped: m.stopped || undefined,
           error: m.error || undefined,
         })),
@@ -428,6 +435,13 @@
         "msg " + msg.role + (msg.error ? " error" : "") + (msg.role === "assistant" ? "" : "")
       );
       const role = el("div", "msg-role", msg.role === "user" ? "You" : "0z");
+      if (msg.role === "assistant" && msg.reasoning) {
+        const think = el("details", "msg-reasoning");
+        think.open = !!msg.streaming;
+        think.appendChild(el("summary", null, "Thinking"));
+        think.appendChild(el("pre", null, msg.reasoning));
+        wrap.appendChild(think);
+      }
       const bubble = el("div", "msg-bubble");
       bubble.textContent = msg.role === "assistant" ? visibleReply(msg) : msg.content;
       if (msg.streaming) bubble.classList.add("streaming-cursor");
@@ -548,7 +562,7 @@
       hint.textContent = "Enter to send · Shift+Enter newline · streaming on";
     }
 
-    const assistant = { role: "assistant", content: "", streaming: true };
+    const assistant = { role: "assistant", content: "", reasoning: "", streaming: true };
     session.messages.push(assistant);
     saveSessions();
     renderSessionList();
@@ -557,11 +571,14 @@
     state.stopRequested = false;
     state.abortController = new AbortController();
     setComposerStreaming(true);
+    const thinkingEnabled = !!($("#chatThinking") && $("#chatThinking").checked);
     // Capture the streaming bubble after render.
     const streamBubble = (() => {
       const nodes = $$("#messages .msg.assistant .msg-bubble");
       return nodes.length ? nodes[nodes.length - 1] : null;
     })();
+    let streamReasoningBox = null;
+    let streamReasoningPre = null;
 
     let finishReason = null;
     let usage = null;
@@ -574,6 +591,7 @@
             messages: prepared.messages,
             max_tokens: maxTokens,
             temperature: temperature,
+            thinking: thinkingEnabled,
             eos: null,
             stream: true,
           },
@@ -595,6 +613,25 @@
       }
       const result = await consumeSse(response, (ev) => {
         const choice = ev.choices && ev.choices[0];
+        if (
+          choice &&
+          choice.delta &&
+          typeof choice.delta.reasoning_content === "string" &&
+          choice.delta.reasoning_content
+        ) {
+          assistant.reasoning += choice.delta.reasoning_content;
+          if (!streamReasoningBox && streamBubble && streamBubble.parentNode) {
+            streamReasoningBox = el("details", "msg-reasoning");
+            streamReasoningBox.open = true;
+            streamReasoningBox.appendChild(el("summary", null, "Thinking"));
+            streamReasoningPre = el("pre", null, assistant.reasoning);
+            streamReasoningBox.appendChild(streamReasoningPre);
+            streamBubble.parentNode.insertBefore(streamReasoningBox, streamBubble);
+          } else if (streamReasoningPre) {
+            streamReasoningPre.textContent = assistant.reasoning;
+          }
+          scrollMessages();
+        }
         if (choice && choice.delta && typeof choice.delta.content === "string" && choice.delta.content) {
           assistant.content += choice.delta.content;
           if (streamBubble) {

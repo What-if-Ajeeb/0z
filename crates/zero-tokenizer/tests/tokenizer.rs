@@ -268,3 +268,111 @@ fn chat_template_prompt_and_sft_mask_match_serving() {
     )
     .is_err());
 }
+
+#[test]
+fn reasoning_chat_template_masks_prefix_and_supervises_trace() {
+    use zero_tokenizer::{
+        chat_prompt_text_with_thinking, chat_sft_text, encode_chat_prompt_with_thinking,
+        encode_chat_sft, ChatMessage,
+    };
+    let mut t = BpeTrainer::new(360);
+    for s in [
+        "user: What is 6 * 7?\nassistant: <think>\n6 * 7 = 42\n</think>\n\n42",
+        "user: hi\nassistant: <think>\nthinking\n</think>\n\nhello",
+    ] {
+        t.feed(s);
+    }
+    for line in CORPUS {
+        t.feed(line);
+    }
+    let vocab = t.train();
+
+    let conv = vec![
+        ChatMessage::new("user", "What is 6 * 7?"),
+        ChatMessage::with_reasoning("assistant", "42", "6 * 7 = 42"),
+    ];
+    assert_eq!(
+        chat_prompt_text_with_thinking(&conv[..1], true),
+        "user: What is 6 * 7?\nassistant: <think>"
+    );
+    assert_eq!(
+        chat_sft_text(&conv),
+        "user: What is 6 * 7?\nassistant: <think>\n6 * 7 = 42\n</think>\n\n42"
+    );
+
+    let (tokens, mask) = encode_chat_sft(&conv, &vocab).unwrap();
+    assert_eq!(tokens.len(), mask.len());
+    let prompt = encode_chat_prompt_with_thinking(&conv[..1], &vocab, true);
+    assert_eq!(&tokens[..prompt.len()], prompt.as_slice());
+    assert!(mask[..prompt.len()].iter().all(|&m| m == 0.0));
+    assert!(mask[prompt.len()..].iter().all(|&m| m == 1.0));
+    assert_eq!(tokens[0], BOS_ID);
+    assert_eq!(*tokens.last().unwrap(), EOS_ID);
+    let body: Vec<u32> = tokens[1..tokens.len() - 1].to_vec();
+    assert_eq!(decode(&body, &vocab), normalize(&chat_sft_text(&conv)));
+}
+
+#[test]
+fn reasoning_split_and_stream_parity() {
+    use zero_tokenizer::{split_reasoning, ReasoningStream, THINK_CLOSE, THINK_OPEN};
+
+    let full = format!("{THINK_OPEN}\nstep 1\nstep 2\n{THINK_CLOSE}\n\nanswer\n");
+    let parsed = split_reasoning(&full, false);
+    assert_eq!(parsed.reasoning, Some("step 1\nstep 2"));
+    assert_eq!(parsed.content, "answer\n");
+    let full_reasoning = parsed.reasoning.unwrap().to_string();
+    let full_content = parsed.content.to_string();
+
+    // Prefilled opening tag: generated text starts inside the block.
+    let prefilled = "still thinking";
+    let parsed = split_reasoning(prefilled, true);
+    assert_eq!(parsed.reasoning, Some("still thinking"));
+    assert_eq!(parsed.content, "");
+
+    // No tag, or literal tag not at the start, stays user-visible content.
+    let plain = "2 + 2 = 4";
+    assert_eq!(split_reasoning(plain, false).content, plain);
+    assert!(split_reasoning(plain, false).reasoning.is_none());
+    let literal = format!("code example: {THINK_OPEN}not hidden");
+    let parsed_literal = split_reasoning(&literal, false);
+    assert!(parsed_literal.reasoning.is_none());
+    assert_eq!(parsed_literal.content, literal);
+
+    let stream_all = |frags: &[&str], prefill: bool| -> (String, String) {
+        let mut s = ReasoningStream::new(prefill);
+        let mut reasoning = String::new();
+        let mut content = String::new();
+        for frag in frags {
+            let (r, c) = s.push(frag);
+            reasoning.push_str(&r);
+            content.push_str(&c);
+        }
+        let (r, c) = s.finish();
+        reasoning.push_str(&r);
+        content.push_str(&c);
+        (reasoning, content)
+    };
+
+    // Tags split across multiple token fragments.
+    let (r, c) = stream_all(
+        &["<thi", "nk>\nstep 1\n", "step 2\n</thi", "nk>\n\nanswer\n"],
+        false,
+    );
+    assert_eq!(r, "step 1\nstep 2");
+    assert_eq!(c, "answer\n");
+    assert_eq!((r, c), (full_reasoning, full_content));
+
+    // Prefilled mode + unclosed block flush.
+    let (r, c) = stream_all(&["\nstep 1\n", "</thi", "nk>\n\nanswer"], true);
+    assert_eq!(r, "step 1");
+    assert_eq!(c, "answer");
+    let (r, c) = stream_all(&["still ", "thinking"], true);
+    assert_eq!(r, "still thinking");
+    assert_eq!(c, "");
+
+    // Plain content and literal tags pass through unchanged.
+    let plain_frags = ["hello ", "<thi", "s is literal"];
+    let (r, c) = stream_all(&plain_frags, false);
+    assert_eq!(r, "");
+    assert_eq!(c, plain_frags.concat());
+}

@@ -384,6 +384,22 @@ button { cursor: pointer; }
 }
 .msg.assistant .msg-bubble { border-bottom-left-radius: 5px; }
 .msg.assistant.error .msg-bubble { border-color: rgba(255, 107, 122, 0.5); color: var(--danger); }
+.msg-reasoning {
+  max-width: min(88%, 720px);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 7px 10px;
+}
+.msg-reasoning summary { cursor: pointer; user-select: none; font-weight: 600; }
+.msg-reasoning pre {
+  margin: 7px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
 .msg-meta {
   display: flex;
   align-items: center;
@@ -463,6 +479,7 @@ button { cursor: pointer; }
   outline: none;
 }
 .mini-field input:focus { border-color: var(--accent); }
+.mini-check input { width: auto; accent-color: var(--accent); }
 
 .send-btn {
   border: none;

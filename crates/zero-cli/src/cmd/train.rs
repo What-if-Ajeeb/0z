@@ -787,6 +787,24 @@ pub(crate) fn load_shard_tokens(files: &[PathBuf], cfg: &ModelConfig) -> Result<
     Ok(tokens)
 }
 
+fn reasoning_field(v: &JsonValue) -> Option<String> {
+    ["reasoning", "reasoning_content", "thinking"]
+        .iter()
+        .find_map(|key| {
+            v.get(key)
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(ToOwned::to_owned)
+        })
+}
+
+fn assistant_message(content: &str, reasoning: Option<String>) -> ChatMessage {
+    match reasoning {
+        Some(r) => ChatMessage::with_reasoning("assistant", content, r),
+        None => ChatMessage::new("assistant", content),
+    }
+}
+
 fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
     if let Some(msgs) = v.get("messages") {
         let arr = msgs.as_array().ok_or("`messages` must be an array")?;
@@ -799,11 +817,18 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
                 .get("role")
                 .and_then(|r| r.as_str())
                 .ok_or_else(|| format!("message {i} missing string `role`"))?;
-            let content = m
-                .get("content")
-                .and_then(|c| c.as_str())
-                .ok_or_else(|| format!("message {i} missing string `content`"))?;
-            out.push(ChatMessage::new(role, content));
+            let reasoning = reasoning_field(m);
+            let content = match m.get("content").and_then(|c| c.as_str()) {
+                Some(c) => c,
+                None if reasoning.is_some() => "",
+                None => {
+                    return Err(format!("message {i} missing string `content`"));
+                }
+            };
+            out.push(match reasoning {
+                Some(r) => ChatMessage::with_reasoning(role, content, r),
+                None => ChatMessage::new(role, content),
+            });
         }
         return Ok(out);
     }
@@ -813,7 +838,7 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
     ) {
         return Ok(vec![
             ChatMessage::new("user", p),
-            ChatMessage::new("assistant", r),
+            assistant_message(r, reasoning_field(v)),
         ]);
     }
     if let (Some(u), Some(a)) = (
@@ -822,7 +847,7 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
     ) {
         return Ok(vec![
             ChatMessage::new("user", u),
-            ChatMessage::new("assistant", a),
+            assistant_message(a, reasoning_field(v)),
         ]);
     }
     if let Some(inst) = v.get("instruction").and_then(|x| x.as_str()) {
@@ -839,7 +864,7 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
         };
         return Ok(vec![
             ChatMessage::new("user", prompt),
-            ChatMessage::new("assistant", output),
+            assistant_message(output, reasoning_field(v)),
         ]);
     }
     Err("expected {\"messages\":[...]}, {\"prompt\",\"response\"}, {\"user\",\"assistant\"}, or {\"instruction\",\"input\",\"output\"}".into())
@@ -1452,5 +1477,25 @@ mod tests {
         let m = parse_chat_example(&v).unwrap();
         assert_eq!(m[0].content, "add\n\n1+1");
         assert_eq!(m[1].role, "assistant");
+
+        // Reasoning fields are accepted in messages and top-level shapes.
+        let v = parse_json(
+            r#"{"messages":[{"role":"user","content":"6*7?"},{"role":"assistant","content":"42","reasoning":"6*7=42"}]}"#,
+        )
+        .unwrap();
+        let m = parse_chat_example(&v).unwrap();
+        assert_eq!(m[1].content, "42");
+        assert_eq!(m[1].reasoning.as_deref(), Some("6*7=42"));
+        let v = parse_json(
+            r#"{"prompt":"6*7?","response":"42","reasoning_content":"6*7=42","thinking":"ignored fallback"}"#,
+        )
+        .unwrap();
+        let m = parse_chat_example(&v).unwrap();
+        assert_eq!(m[1].reasoning.as_deref(), Some("6*7=42"));
+        let v = parse_json(r#"{"instruction":"add","output":"3","thinking":"1+2=3"}"#).unwrap();
+        assert_eq!(
+            parse_chat_example(&v).unwrap()[1].reasoning.as_deref(),
+            Some("1+2=3")
+        );
     }
 }

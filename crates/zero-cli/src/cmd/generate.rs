@@ -18,6 +18,11 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
+    if a.thinking {
+        eprintln!("--thinking is only supported by `0z chat`\n{USAGE}");
+        return 2;
+    }
+
     let prompt = a.prompt.clone().unwrap_or_else(|| {
         if pos.is_empty() {
             "hello".to_string()

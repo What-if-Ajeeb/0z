@@ -47,11 +47,16 @@ One JSON object per line; accepted shapes:
 {"messages":[{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello!"}]}
 {"prompt":"Hi","response":"Hello!"}
 {"user":"Hi","assistant":"Hello!"}
-{"instruction":"Add","input":"1+1","output":"2"}
+{"instruction":"Add","input":"1+1","output":"2","thinking":"1 + 1 = 2"}
 ```
 
 - `messages` may contain multiple turns; every assistant turn is supervised.
   The final message must be an assistant reply.
+- Optional reasoning is accepted as `reasoning`, `reasoning_content` or
+  `thinking` on assistant messages (or top level for the single-turn shapes).
+  It trains the `<think>...</think>` block: the forced `assistant: <think>`
+  serving prefill is masked out, while the reasoning body, closing tag and
+  final answer are supervised before EOS. See `docs/reasoning.md`.
 - Validation can be a separate JSONL file or directory (`val.jsonl` etc).
 - A directory may mix `.jsonl` files; mixing `.0zdata` and `.jsonl` in one
   dataset is rejected.
@@ -131,7 +136,8 @@ Stage recipes included:
 - Shared serving/SFT chat template with byte-marked normalization so assistant
   masking keeps leading reply spaces, newlines/code indentation and Bangla/
   Devanagari scripts; JSONL instruction loader for `messages`/`prompt`/
-  `instruction` formats.
+  `instruction` formats; optional `<think>...</think>` reasoning traces with
+  masked opening prefill and supervised trace/answer (see `docs/reasoning.md`).
 - Checkpoint/optimizer resume restores the trainer global step.
 
 ## Local verification (tiny CPU demo, 2026-12-31)

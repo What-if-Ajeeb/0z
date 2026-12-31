@@ -11,7 +11,10 @@ use zero_model::{Model, Weights};
 use zero_server::http::{Server, ServerConfig};
 use zero_server::scheduler::{spawn_scheduler, SchedulerConfig};
 use zero_server::PrefixCache;
-use zero_tokenizer::{decode, encode, encode_prompt, BpeVocab, EOS_ID};
+use zero_tokenizer::{
+    decode, encode, encode_chat_prompt_with_thinking, encode_prompt, BpeVocab, ChatMessage, EOS_ID,
+    THINK_OPEN,
+};
 
 fn tiny_model(seed: u64) -> Model {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
@@ -609,5 +612,87 @@ fn web_ui_assets_are_served() {
     let mut resp = String::new();
     stream.read_to_string(&mut resp).unwrap();
     assert!(resp.starts_with("HTTP/1.1 405"));
+    handle.shutdown();
+}
+
+#[test]
+fn http_chat_thinking_prefills_think_tag_and_validates_flag() {
+    let vocab = Arc::new(BpeVocab::base());
+    let handle = Server::start(
+        "127.0.0.1:0",
+        Arc::new(tiny_model(41)),
+        vocab.clone(),
+        greedy(41),
+        sched_cfg(),
+        ServerConfig::default(),
+    )
+    .unwrap();
+    let addr = handle.addr();
+    let make_req = |thinking: &str| {
+        format!(
+            r#"{{"messages":[{{"role":"user","content":"6*7?"}}],"max_tokens":5,"eos":null,{thinking}}}"#
+        )
+    };
+    let response_ids = |resp: &str| -> Vec<u32> {
+        let v = parse_json(resp).unwrap();
+        let choice = &v.get("choices").unwrap().as_array().unwrap()[0];
+        choice
+            .get("token_ids")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_u64().unwrap() as u32)
+            .collect()
+    };
+
+    let (status, resp) = http_request(
+        addr,
+        "POST",
+        "/v1/chat/completions",
+        Some(&make_req("\"thinking\":true")),
+    );
+    assert_eq!(status, 200, "{resp}");
+    let ids = response_ids(&resp);
+    let msgs = [ChatMessage::new("user", "6*7?")];
+    let prompt = encode_chat_prompt_with_thinking(&msgs, &vocab, true);
+    assert!(decode(&prompt, &vocab).ends_with(&format!("assistant: {THINK_OPEN}")));
+    let mut engine = Engine::new(tiny_model(41), greedy(41));
+    let expected = engine.generate(&prompt, 5, None, |_| {}).unwrap();
+    assert_eq!(ids, expected);
+
+    // The alias produces the same prefill, and the response separates an
+    // unfinished reasoning block instead of leaking it into `content`.
+    let (status, resp_alias) = http_request(
+        addr,
+        "POST",
+        "/v1/chat/completions",
+        Some(&make_req("\"enable_thinking\":true")),
+    );
+    assert_eq!(status, 200, "{resp_alias}");
+    assert_eq!(response_ids(&resp_alias), expected);
+    let v = parse_json(&resp_alias).unwrap();
+    let msg = v.get("choices").unwrap().as_array().unwrap()[0]
+        .get("message")
+        .unwrap();
+    let raw = decode(&expected, &vocab);
+    assert_eq!(msg.get("content").unwrap().as_str(), Some(""));
+    if raw.trim().is_empty() {
+        assert!(msg.get("reasoning_content").is_none());
+    } else {
+        assert_eq!(
+            msg.get("reasoning_content").unwrap().as_str(),
+            Some(raw.trim())
+        );
+    }
+
+    // Bad/conflicting thinking flags -> 400.
+    for body in [
+        r#"{"messages":[{"role":"user","content":"hi"}],"thinking":"yes"}"#,
+        r#"{"messages":[{"role":"user","content":"hi"}],"thinking":true,"enable_thinking":false}"#,
+    ] {
+        let (status, _) = http_request(addr, "POST", "/v1/chat/completions", Some(body));
+        assert_eq!(status, 400, "{body}");
+    }
     handle.shutdown();
 }

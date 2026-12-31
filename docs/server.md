@@ -60,7 +60,13 @@ in-repo).
   - `POST /v1/chat/completions`: OpenAI-style `messages` formatted as
     `role: content` lines separated by `\n`, with a trailing `\nassistant:`
     prefill so the model continues directly with the reply. Accepts the same
-    sampling fields.
+    sampling fields and optional boolean `thinking` (alias `enable_thinking`).
+    When enabled, the prompt prefills `assistant: <think>`; responses split a
+    leading `<think>...</think>` block into `message.reasoning_content` and
+    final `message.content`. SSE streams emit `delta.reasoning_content` chunks
+    while thinking and `delta.content` chunks after the closing tag, including
+    when tags or UTF-8 sequences span token boundaries. See
+    `docs/reasoning.md`.
   - `"stream": true` on `/v1/completions` and `/v1/chat/completions` returns
     Server-Sent Events (`Content-Type: text/event-stream`, chunked transfer
     encoding): per-token `data: {...}` chunks, a final chunk with
@@ -111,8 +117,9 @@ static page embedded in the binary:
   theme, composer with `max_tokens`, `temperature` (`0` = greedy) and
   streaming over `/v1/chat/completions` (`stream: true`). **Stop** aborts the fetch and the
   server cancels the sequence. History is trimmed against the model
-  `context_len` from `/v1/models` using `/v1/tokenize` before sending. Copy,
-  regenerate and clear chat are supported.
+  `context_len` from `/v1/models` using `/v1/tokenize` before sending. A
+  **Think** checkbox enables reasoning prefill and displays streamed reasoning
+  in a collapsible panel. Copy, regenerate and clear chat are supported.
 - **Harness** — browser port of `0z-harness`: configurable users, requests per
   user, prompt and max tokens; runs preflight 404/400 checks, health, models,
   tokenize/detokenize round-trip, chat, then alternating non-streaming and SSE
