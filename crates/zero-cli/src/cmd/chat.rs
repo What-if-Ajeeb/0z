@@ -14,6 +14,14 @@ usage: 0z chat (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
                [--max-new N] [--temperature F] [--top-k N] [--top-p F] [--seed N]
                [--thinking]";
 
+fn effective_max_new(parsed: usize, args: &[String]) -> usize {
+    if args.iter().any(|arg| arg == "--max-new") {
+        parsed
+    } else {
+        48
+    }
+}
+
 pub fn run(args: &[String]) -> i32 {
     let (mut a, _pos) = match parse_model_args(args) {
         Ok(v) => v,
@@ -22,9 +30,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if a.max_new == 64 {
-        a.max_new = 48;
-    }
+    a.max_new = effective_max_new(a.max_new, args);
     let (mut engine, vocab) = match load_engine(&a) {
         Ok(v) => v,
         Err(e) => {
@@ -91,4 +97,30 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     0
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::effective_max_new;
+    use crate::cmd::common::parse_model_args;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn chat_default_does_not_override_explicit_max_new_64() {
+        let args = args(&["--random", "--max-new", "64"]);
+        let (a, _) = parse_model_args(&args).unwrap();
+        assert_eq!(effective_max_new(a.max_new, &args), 64);
+    }
+
+    #[test]
+    fn chat_uses_smaller_default_when_max_new_omitted() {
+        let args = args(&["--random"]);
+        let (a, _) = parse_model_args(&args).unwrap();
+        assert_eq!(a.max_new, 64);
+        assert_eq!(effective_max_new(a.max_new, &args), 48);
+    }
 }

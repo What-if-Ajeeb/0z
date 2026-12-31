@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use zero_model::{decode_kv_batch, encode_kv_batch, KvBlock};
+use zero_model::{decode_kv_batch, try_encode_kv_batch, KvBlock};
 
 /// Metadata describing one KV handoff from prefill to decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,7 +148,9 @@ pub fn validate_transfer(handle: &KvHandle, blocks: &[KvBlock]) -> Result<(), Tr
                 b.filled, b.block_size
             )));
         }
-        total += b.filled;
+        total = total
+            .checked_add(b.filled)
+            .ok_or_else(|| TransportError::Corrupt("filled token count overflow".into()))?;
     }
     if total != handle.token_count {
         return Err(TransportError::HandleMismatch(format!(
@@ -190,7 +192,8 @@ pub fn encode_transfer_frame(
     blocks: &[KvBlock],
 ) -> Result<Vec<u8>, TransportError> {
     validate_transfer(handle, blocks)?;
-    let payload = encode_kv_batch(blocks);
+    let payload = try_encode_kv_batch(blocks)
+        .map_err(|e| TransportError::Corrupt(format!("KV batch encode failed: {e}")))?;
     let payload_len = u32::try_from(payload.len())
         .map_err(|_| TransportError::HandleMismatch("KV frame payload too large".into()))?;
     let u32_ok = |v: usize, name: &str| -> Result<u32, TransportError> {

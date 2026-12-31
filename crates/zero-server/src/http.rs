@@ -16,12 +16,12 @@
 //! `Content-Length`, except `"stream": true` completions which return
 //! `text/event-stream` with chunked transfer encoding (SSE).
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zero_core::ModelConfig;
 use zero_econ::json::{parse_json, JsonValue};
@@ -34,22 +34,37 @@ use zero_tokenizer::{
 
 use crate::disagg::DisaggRouter;
 use crate::scheduler::{
-    spawn_scheduler, Generation, SchedulerConfig, SchedulerHandle, SchedulerStats, StreamEvent,
+    try_spawn_scheduler, Generation, SchedulerConfig, SchedulerHandle, SchedulerStats, StreamEvent,
 };
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_CONCURRENT_CONNECTIONS: usize = 128;
 const MAX_ERROR_DRAIN: usize = 64 * 1024;
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub max_body_bytes: usize,
+    pub max_header_bytes: usize,
+    pub max_concurrent_connections: usize,
+    pub max_error_drain: usize,
+    pub request_read_timeout: Duration,
+    pub write_timeout: Duration,
+    pub model_id: String,
+    pub default_max_tokens: usize,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         ServerConfig {
             max_body_bytes: 4 * 1024 * 1024,
+            max_header_bytes: MAX_HEADER_BYTES,
+            max_concurrent_connections: MAX_CONCURRENT_CONNECTIONS,
+            max_error_drain: MAX_ERROR_DRAIN,
+            request_read_timeout: REQUEST_READ_TIMEOUT,
+            write_timeout: Duration::from_secs(30),
+            model_id: "0z".into(),
+            default_max_tokens: 16,
         }
     }
 }
@@ -79,6 +94,7 @@ pub struct SseStream {
     prompt_tokens: usize,
     max_tokens: usize,
     eos: Option<u32>,
+    model_id: String,
     rx: mpsc::Receiver<StreamEvent>,
 }
 
@@ -250,6 +266,13 @@ struct AppState {
     backend: Backend,
     block_size: usize,
     max_body_bytes: usize,
+    max_header_bytes: usize,
+    max_concurrent_connections: usize,
+    max_error_drain: usize,
+    request_read_timeout: Duration,
+    write_timeout: Duration,
+    model_id: String,
+    default_max_tokens: usize,
 }
 
 pub struct ServerHandle {
@@ -304,7 +327,7 @@ impl Server {
         }
         let cfg = model.cfg.clone();
         let block_size = sched_cfg.block_size.max(1);
-        let scheduler = spawn_scheduler(Arc::clone(&model), sampler, sched_cfg);
+        let scheduler = try_spawn_scheduler(Arc::clone(&model), sampler, sched_cfg)?;
         let handle = Self::start_with_backend(
             addr,
             cfg,
@@ -368,6 +391,13 @@ impl Server {
             backend,
             block_size,
             max_body_bytes: server_cfg.max_body_bytes,
+            max_header_bytes: server_cfg.max_header_bytes,
+            max_concurrent_connections: server_cfg.max_concurrent_connections,
+            max_error_drain: server_cfg.max_error_drain,
+            request_read_timeout: server_cfg.request_read_timeout,
+            write_timeout: server_cfg.write_timeout,
+            model_id: server_cfg.model_id,
+            default_max_tokens: server_cfg.default_max_tokens,
         });
         let stop_thread = Arc::clone(&stop);
         thread::Builder::new()
@@ -394,8 +424,8 @@ fn accept_loop(listener: TcpListener, state: Arc<AppState>, stop: Arc<AtomicBool
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((mut stream, _peer)) => {
-                if active.load(Ordering::SeqCst) >= MAX_CONCURRENT_CONNECTIONS {
-                    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                if active.load(Ordering::SeqCst) >= state.max_concurrent_connections {
+                    let _ = stream.set_write_timeout(Some(state.write_timeout.min(Duration::from_secs(1))));
                     let _ = HttpResponse::error(503, "too many connections").write_to(&mut stream);
                     continue;
                 }
@@ -419,16 +449,72 @@ fn accept_loop(listener: TcpListener, state: Arc<AppState>, stop: Arc<AtomicBool
     }
 }
 
+/// Wraps a socket reader with an absolute deadline for the whole request.
+/// Resetting the timeout before each read bounds both idle stalls and slow
+/// trickled requests, not just any single blocking read.
+struct DeadlineReader {
+    stream: TcpStream,
+    deadline: Instant,
+}
+
+impl DeadlineReader {
+    fn new(stream: TcpStream, timeout: Duration) -> Self {
+        DeadlineReader {
+            stream,
+            deadline: Instant::now() + timeout,
+        }
+    }
+}
+
+impl Read for DeadlineReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let remaining = self
+            .deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "request read timed out"))?;
+        self.stream.set_read_timeout(Some(remaining))?;
+        match self.stream.read(buf) {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "request read timed out",
+                ))
+            }
+            other => other,
+        }
+    }
+}
+
+fn request_read_error(e: &io::Error) -> HttpResponse {
+    if e.kind() == io::ErrorKind::TimedOut {
+        HttpResponse::error(408, "request read timed out")
+    } else {
+        HttpResponse::error(400, "failed to read request")
+    }
+}
+
 fn handle_connection(stream: TcpStream, state: Arc<AppState>) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_read_timeout(Some(state.request_read_timeout));
+    let _ = stream.set_write_timeout(Some(state.write_timeout));
     let _ = stream.set_nodelay(true);
-    let mut reader = BufReader::new(match stream.try_clone() {
+    let read_stream = match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
-    });
+    };
+    let mut reader = BufReader::new(DeadlineReader::new(read_stream, state.request_read_timeout));
     let mut writer = stream;
-    let response = match read_request(&mut reader, state.max_body_bytes) {
+    let response = match read_request_with_limits(
+        &mut reader,
+        state.max_body_bytes,
+        state.max_header_bytes,
+        state.max_error_drain,
+    ) {
         Ok(req) => route(req, &state),
         Err(resp) => resp,
     };
@@ -469,7 +555,7 @@ fn read_http_line<R: BufRead>(reader: &mut R, max_len: usize) -> Result<Vec<u8>,
     loop {
         let buf = reader
             .fill_buf()
-            .map_err(|_| HttpResponse::error(400, "failed to read request"))?;
+            .map_err(|e| request_read_error(&e))?;
         if buf.is_empty() {
             return Err(HttpResponse::error(400, "empty or truncated request"));
         }
@@ -525,9 +611,19 @@ fn parse_content_length(value: &[u8]) -> Result<usize, HttpResponse> {
         .map_err(|_| HttpResponse::error(400, "invalid Content-Length"))
 }
 
+#[cfg(test)]
 fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpRequest, HttpResponse> {
+    read_request_with_limits(reader, max_body, MAX_HEADER_BYTES, MAX_ERROR_DRAIN)
+}
+
+fn read_request_with_limits<R: BufRead>(
+    reader: &mut R,
+    max_body: usize,
+    max_header_bytes: usize,
+    max_error_drain: usize,
+) -> Result<HttpRequest, HttpResponse> {
     let mut header_bytes = 0usize;
-    let first = read_http_line(reader, MAX_HEADER_BYTES)?;
+    let first = read_http_line(reader, max_header_bytes)?;
     header_bytes += first.len();
     if !first.ends_with(b"\r\n") {
         return Err(HttpResponse::error(400, "header lines must end with CRLF"));
@@ -542,7 +638,7 @@ fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpReque
     let mut has_transfer_encoding = false;
     let mut transfer_encoding_chunked = false;
     loop {
-        let remaining = MAX_HEADER_BYTES.saturating_sub(header_bytes);
+        let remaining = max_header_bytes.saturating_sub(header_bytes);
         let line = read_http_line(reader, remaining)?;
         if !line.ends_with(b"\r\n") {
             return Err(HttpResponse::error(400, "header lines must end with CRLF"));
@@ -621,7 +717,7 @@ fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpReque
     if content_length > max_body {
         // Drain a bounded amount of the declined body so the client can finish
         // writing and read the 413 response instead of seeing a TCP reset.
-        let drain = content_length.min(MAX_ERROR_DRAIN);
+        let drain = content_length.min(max_error_drain);
         let mut sink = std::io::sink();
         let _ = std::io::copy(&mut reader.take(drain as u64), &mut sink);
         return Err(HttpResponse::error(413, "request body too large"));
@@ -630,7 +726,13 @@ fn read_request<R: BufRead>(reader: &mut R, max_body: usize) -> Result<HttpReque
     if content_length > 0 {
         reader
             .read_exact(&mut body)
-            .map_err(|_| HttpResponse::error(400, "truncated request body"))?;
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::TimedOut {
+                    HttpResponse::error(408, "request read timed out")
+                } else {
+                    HttpResponse::error(400, "truncated request body")
+                }
+            })?;
     }
     Ok(HttpRequest {
         method,
@@ -676,7 +778,7 @@ fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
                     (
                         "data".into(),
                         JsonValue::Array(vec![JsonValue::Object(vec![
-                            ("id".into(), JsonValue::String("0z".into())),
+                            ("id".into(), JsonValue::String(state.model_id.clone())),
                             ("object".into(), JsonValue::String("model".into())),
                             (
                                 "vocab_size".into(),
@@ -972,7 +1074,7 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         prompt.push(if cfg.vocab_size > BOS_ID { BOS_ID } else { 0 });
     }
     let max_tokens = match v.get("max_tokens") {
-        Some(JsonValue::Null) | None => 16,
+        Some(JsonValue::Null) | None => state.default_max_tokens,
         Some(x) => match x.as_u64() {
             Some(n) => match usize::try_from(n) {
                 Ok(v) => v,
@@ -1027,6 +1129,7 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             prompt_tokens,
             max_tokens,
             eos,
+            model_id: state.model_id.clone(),
             rx,
         });
     }
@@ -1059,6 +1162,7 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         ),
         ("total_tokens".into(), JsonValue::Number(total)),
     ]);
+    let completion_id = format!("cmpl-{}", state.model_id);
     let body = if chat {
         let mut message = vec![
             ("role".into(), JsonValue::String("assistant".into())),
@@ -1071,9 +1175,9 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
             message.push(("reasoning_truncated".into(), JsonValue::Bool(true)));
         }
         JsonValue::Object(vec![
-            ("id".into(), JsonValue::String("cmpl-0z".into())),
+            ("id".into(), JsonValue::String(completion_id.clone())),
             ("object".into(), JsonValue::String("chat.completion".into())),
-            ("model".into(), JsonValue::String("0z".into())),
+            ("model".into(), JsonValue::String(state.model_id.clone())),
             (
                 "choices".into(),
                 JsonValue::Array(vec![JsonValue::Object(vec![
@@ -1091,9 +1195,9 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         ])
     } else {
         JsonValue::Object(vec![
-            ("id".into(), JsonValue::String("cmpl-0z".into())),
+            ("id".into(), JsonValue::String(completion_id)),
             ("object".into(), JsonValue::String("text_completion".into())),
-            ("model".into(), JsonValue::String("0z".into())),
+            ("model".into(), JsonValue::String(state.model_id.clone())),
             (
                 "choices".into(),
                 JsonValue::Array(vec![JsonValue::Object(vec![
@@ -1146,9 +1250,9 @@ impl IncrementalText {
                 Err(err) => {
                     let valid = err.valid_up_to();
                     if valid > 0 {
-                        out.push_str(
-                            std::str::from_utf8(&self.pending[..valid]).expect("valid utf8 prefix"),
-                        );
+                        if let Ok(text) = std::str::from_utf8(&self.pending[..valid]) {
+                            out.push_str(text);
+                        }
                         self.pending.drain(..valid);
                         continue;
                     }
@@ -1239,6 +1343,8 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
     let prompt_tokens = stream.prompt_tokens;
     let max_tokens = stream.max_tokens;
     let eos = stream.eos;
+    let model_id = stream.model_id;
+    let completion_id = format!("cmpl-{model_id}");
     let mut decoder = IncrementalText::new();
     let mut reasoning = if chat {
         Some(ReasoningStream::new(thinking))
@@ -1300,7 +1406,7 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
             ])
         };
         JsonValue::Object(vec![
-            ("id".into(), JsonValue::String("cmpl-0z".into())),
+            ("id".into(), JsonValue::String(completion_id.clone())),
             (
                 "object".into(),
                 JsonValue::String(
@@ -1312,7 +1418,7 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
                     .into(),
                 ),
             ),
-            ("model".into(), JsonValue::String("0z".into())),
+            ("model".into(), JsonValue::String(model_id.clone())),
             ("choices".into(), JsonValue::Array(vec![choice])),
         ])
     };

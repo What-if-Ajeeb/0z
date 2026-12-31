@@ -177,23 +177,43 @@ impl BenchReport {
                 .and_then(|x| x.as_f64())
                 .ok_or_else(|| format!("missing numeric field '{k}'"))
         };
-        let get_u = |k: &str| -> Result<usize, String> { Ok(get_num(k)? as usize) };
+        let get_u = |k: &str| -> Result<usize, String> {
+            let v = get_num(k)?;
+            if !v.is_finite() || v < 0.0 || v.fract() != 0.0 || v > usize::MAX as f64 {
+                return Err(format!("field '{k}' is not a valid unsigned integer"));
+            }
+            Ok(v as usize)
+        };
+        let get_u32 = |k: &str| -> Result<u32, String> {
+            let v = get_num(k)?;
+            if !v.is_finite() || v < 0.0 || v.fract() != 0.0 || v > u32::MAX as f64 {
+                return Err(format!("field '{k}' is not a valid u32"));
+            }
+            Ok(v as u32)
+        };
+        let get_finite = |k: &str| -> Result<f64, String> {
+            let v = get_num(k)?;
+            if !v.is_finite() {
+                return Err(format!("field '{k}' must be finite"));
+            }
+            Ok(v)
+        };
         Ok(BenchReport {
             prompt_tokens: get_u("prompt_tokens")?,
             decode_tokens: get_u("decode_tokens")?,
-            prefill_ms: get_num("prefill_ms")?,
-            decode_ms: get_num("decode_ms")?,
-            prefill_tokens_per_sec: get_num("prefill_tokens_per_sec")?,
-            decode_tokens_per_sec: get_num("decode_tokens_per_sec")?,
-            ttft_ms: get_num("ttft_ms")?,
-            tpot_ms: get_num("tpot_ms")?,
+            prefill_ms: get_finite("prefill_ms")?,
+            decode_ms: get_finite("decode_ms")?,
+            prefill_tokens_per_sec: get_finite("prefill_tokens_per_sec")?,
+            decode_tokens_per_sec: get_finite("decode_tokens_per_sec")?,
+            ttft_ms: get_finite("ttft_ms")?,
+            tpot_ms: get_finite("tpot_ms")?,
             unique_blocks: get_u("unique_blocks")?,
             loops: get_u("loops")?,
             d_model: get_u("d_model")?,
-            vocab_size: get_num("vocab_size")? as u32,
+            vocab_size: get_u32("vocab_size")?,
             n_kv_heads: get_u("n_kv_heads")?,
             head_dim: get_u("head_dim")?,
-            kv_bytes_per_token: get_num("kv_bytes_per_token")?,
+            kv_bytes_per_token: get_finite("kv_bytes_per_token")?,
         })
     }
 }

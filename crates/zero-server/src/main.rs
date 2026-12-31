@@ -18,7 +18,10 @@ usage: 0z-server (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
                   [--prefill-addr HOST:PORT[,...] --decode-addr HOST:PORT[,...]]
                   [--block-size N] [--max-active N]
                   [--prefix-cache-entries N] [--prefix-cache-tokens N]
-                  [--max-new-limit N] [--max-body-bytes N]";
+                  [--max-new-limit N] [--max-body-bytes N] [--max-header-bytes N]
+                  [--max-connections N] [--max-error-drain N]
+                  [--request-timeout-secs N] [--write-timeout-secs N]
+                  [--model-id ID] [--default-max-tokens N]";
 
 fn parse<T: std::str::FromStr>(flag: &str, args: &[String], i: &mut usize) -> Result<T, String> {
     let v = args
@@ -43,7 +46,15 @@ fn run() -> Result<(), String> {
     let mut top_p = s.top_p;
     let mut repetition_penalty = s.repetition_penalty;
     let mut sched = SchedulerConfig::default();
-    let mut max_body_bytes = ServerConfig::default().max_body_bytes;
+    let defaults = ServerConfig::default();
+    let mut max_body_bytes = defaults.max_body_bytes;
+    let mut max_header_bytes = defaults.max_header_bytes;
+    let mut max_connections = defaults.max_concurrent_connections;
+    let mut max_error_drain = defaults.max_error_drain;
+    let mut request_timeout_secs = defaults.request_read_timeout.as_secs();
+    let mut write_timeout_secs = defaults.write_timeout.as_secs();
+    let mut model_id = defaults.model_id;
+    let mut default_max_tokens = defaults.default_max_tokens;
     let mut prefill_addr: Option<String> = None;
     let mut decode_addr: Option<String> = None;
 
@@ -83,6 +94,21 @@ fn run() -> Result<(), String> {
             }
             "--max-new-limit" => sched.max_new_limit = parse("--max-new-limit", &args, &mut i)?,
             "--max-body-bytes" => max_body_bytes = parse("--max-body-bytes", &args, &mut i)?,
+            "--max-header-bytes" => {
+                max_header_bytes = parse("--max-header-bytes", &args, &mut i)?
+            }
+            "--max-connections" => max_connections = parse("--max-connections", &args, &mut i)?,
+            "--max-error-drain" => max_error_drain = parse("--max-error-drain", &args, &mut i)?,
+            "--request-timeout-secs" => {
+                request_timeout_secs = parse("--request-timeout-secs", &args, &mut i)?
+            }
+            "--write-timeout-secs" => {
+                write_timeout_secs = parse("--write-timeout-secs", &args, &mut i)?
+            }
+            "--model-id" => model_id = parse("--model-id", &args, &mut i)?,
+            "--default-max-tokens" => {
+                default_max_tokens = parse("--default-max-tokens", &args, &mut i)?
+            }
             "--prefill-addr" => {
                 prefill_addr = Some(parse("--prefill-addr", &args, &mut i)?);
             }
@@ -97,6 +123,29 @@ fn run() -> Result<(), String> {
         }
     }
 
+    if max_header_bytes == 0
+        || max_connections == 0
+        || request_timeout_secs == 0
+        || write_timeout_secs == 0
+    {
+        return Err(
+            "header/connection/timeout limits must be > 0 (use --max-body-bytes for body size)"
+                .into(),
+        );
+    }
+    if model_id.trim().is_empty() {
+        return Err("--model-id must not be empty".into());
+    }
+    let server_cfg = || ServerConfig {
+        max_body_bytes,
+        max_header_bytes,
+        max_concurrent_connections: max_connections,
+        max_error_drain,
+        request_read_timeout: std::time::Duration::from_secs(request_timeout_secs),
+        write_timeout: std::time::Duration::from_secs(write_timeout_secs),
+        model_id: model_id.clone(),
+        default_max_tokens,
+    };
     if prefill_addr.is_some() || decode_addr.is_some() {
         let (Some(prefill_addr), Some(decode_addr)) = (prefill_addr, decode_addr) else {
             return Err("--prefill-addr and --decode-addr must be given together".into());
@@ -143,7 +192,7 @@ fn run() -> Result<(), String> {
             Arc::new(vocab),
             router,
             block_size,
-            ServerConfig { max_body_bytes },
+            server_cfg(),
         )
         .map_err(|e| format!("failed to start server on {addr}: {e}"))?;
         println!(
@@ -192,7 +241,7 @@ fn run() -> Result<(), String> {
         Arc::new(vocab),
         sampler,
         sched,
-        ServerConfig { max_body_bytes },
+        server_cfg(),
     )
     .map_err(|e| format!("failed to start server on {addr}: {e}"))?;
     println!(

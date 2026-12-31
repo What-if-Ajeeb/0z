@@ -69,13 +69,18 @@ impl DataShard {
         let need = token_count
             .checked_mul(dtype.bytes_per_token() as u64)
             .ok_or_else(|| FormatError::InvalidHeader("token count overflow".into()))?;
-        let payload = bytes[FIXED_HEADER_LEN..].to_vec();
-        if payload.len() as u64 != need {
+        let raw_payload = &bytes[FIXED_HEADER_LEN..];
+        if raw_payload.len() as u64 != need {
             return Err(FormatError::InvalidHeader(format!(
                 "shard payload size mismatch: have {}, need {need}",
-                payload.len()
+                raw_payload.len()
             )));
         }
+        let mut payload = Vec::new();
+        payload.try_reserve_exact(raw_payload.len()).map_err(|_| {
+            FormatError::InvalidHeader("out of memory while parsing shard".into())
+        })?;
+        payload.extend_from_slice(raw_payload);
         Ok(DataShard {
             vocab_size,
             dtype,
@@ -146,8 +151,16 @@ impl DataShardWriter {
         if self.tokens.iter().any(|&t| t >= self.vocab_size) {
             return Err(FormatError::InvalidHeader("token id >= vocab_size".into()));
         }
-        let mut out =
-            Vec::with_capacity(FIXED_HEADER_LEN + self.tokens.len() * self.dtype.bytes_per_token());
+        let payload_len = self
+            .tokens
+            .len()
+            .checked_mul(self.dtype.bytes_per_token())
+            .and_then(|n| n.checked_add(FIXED_HEADER_LEN))
+            .ok_or_else(|| FormatError::InvalidHeader("shard size overflow".into()))?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(payload_len).map_err(|_| {
+            FormatError::InvalidHeader("out of memory while serializing shard".into())
+        })?;
         out.extend_from_slice(&DATA_MAGIC);
         out.extend_from_slice(&DATA_VERSION.to_le_bytes());
         out.extend_from_slice(&self.vocab_size.to_le_bytes());

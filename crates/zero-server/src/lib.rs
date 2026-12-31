@@ -10,4 +10,7 @@ pub mod scheduler;
 pub use disagg::DisaggRouter;
 pub use http::{HttpRequest, HttpResponse, Server, ServerConfig, ServerHandle};
 pub use prefix::PrefixCache;
-pub use scheduler::{Generation, SchedulerConfig, SchedulerHandle, SchedulerStats, StreamEvent};
+pub use scheduler::{
+    spawn_scheduler, try_spawn_scheduler, Generation, SchedulerConfig, SchedulerHandle,
+    SchedulerStats, StreamEvent,
+};

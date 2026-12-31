@@ -258,10 +258,10 @@ impl KvBlock {
 
     /// Serialize this block in the `0ZKVBLK` v1 wire format.
     ///
-    /// Returns an empty vector if the block fails validation; use
-    /// [`KvBlock::try_to_bytes`] to surface the error.
+    /// Panics if the block fails validation; use [`KvBlock::try_to_bytes`] to
+    /// handle invalid blocks without panicking.
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.try_to_bytes().unwrap_or_default()
+        self.try_to_bytes().expect("invalid KvBlock")
     }
 
     /// Parse one `0ZKVBLK` record starting at byte 0; returns `(block, consumed)`.
@@ -390,16 +390,31 @@ impl KvBlock {
     }
 }
 
-/// Encode a sequence of KV blocks in the `0ZKVBAT` v1 batch envelope.
-pub fn encode_kv_batch(blocks: &[KvBlock]) -> Vec<u8> {
+/// Fallibly encode a sequence of KV blocks in the `0ZKVBAT` v1 batch envelope.
+pub fn try_encode_kv_batch(blocks: &[KvBlock]) -> Result<Vec<u8>, KvError> {
+    let count = u32::try_from(blocks.len())
+        .map_err(|_| KvError::ShapeMismatch("KV batch has too many blocks".into()))?;
     let mut out = Vec::new();
+    out.try_reserve(16)
+        .map_err(|_| KvError::ShapeMismatch("KV batch allocation failed".into()))?;
     out.extend_from_slice(&KV_BATCH_MAGIC);
     out.extend_from_slice(&KV_FORMAT_VERSION.to_le_bytes());
-    out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
     for b in blocks {
-        out.extend_from_slice(&b.to_bytes());
+        let encoded = b.try_to_bytes()?;
+        out.try_reserve(encoded.len())
+            .map_err(|_| KvError::ShapeMismatch("KV batch allocation failed".into()))?;
+        out.extend_from_slice(&encoded);
     }
-    out
+    Ok(out)
+}
+
+/// Encode a sequence of KV blocks in the `0ZKVBAT` v1 batch envelope.
+///
+/// Panics if any block fails validation; use [`try_encode_kv_batch`] to handle
+/// invalid blocks without panicking.
+pub fn encode_kv_batch(blocks: &[KvBlock]) -> Vec<u8> {
+    try_encode_kv_batch(blocks).expect("invalid KV batch")
 }
 
 /// Decode a `0ZKVBAT` v1 batch; validates dims are consistent across blocks.

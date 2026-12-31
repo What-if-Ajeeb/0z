@@ -2,6 +2,8 @@
 
 use zero_econ::{parse_json, BenchReport, Cluster, EconReport, Slo, Workload};
 
+use super::train::atomic_write;
+
 const USAGE: &str = "\
 usage: 0z econ --report FILE.json [--prompt-tokens N] [--output-tokens N]
                [--ttft-ms F] [--tpot-ms F] [--gpu-usd-hour F] [--gpus N]
@@ -114,7 +116,8 @@ pub fn run(args: &[String]) -> i32 {
     print!("{}", report.render_text());
     if let Some(out) = &a.out {
         let json = report.to_json().to_json_string();
-        if let Err(e) = std::fs::write(out, format!("{json}\n")) {
+        let contents = format!("{json}\n");
+        if let Err(e) = atomic_write(out, contents.as_bytes()) {
             eprintln!("cannot write {out}: {e}");
             return 1;
         }

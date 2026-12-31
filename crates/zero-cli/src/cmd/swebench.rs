@@ -17,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zero_econ::json::{parse_json, JsonValue};
 
 use super::swebench_tasks::TASKS;
+use super::train::atomic_write;
 
 const USAGE: &str = "\
 usage: 0z swe-bench [--base URL] [--filter TEXT] [--language LANG]
@@ -251,10 +252,20 @@ fn http_request(
     let status_line = lines
         .next()
         .ok_or_else(|| "empty HTTP response".to_string())?;
-    let status = status_line
-        .split_whitespace()
-        .nth(1)
-        .ok_or_else(|| format!("bad status line: {status_line}"))?
+    let mut status_parts = status_line.split_whitespace();
+    let version = status_parts
+        .next()
+        .ok_or_else(|| format!("bad status line: {status_line}"))?;
+    let code = status_parts
+        .next()
+        .ok_or_else(|| format!("bad status line: {status_line}"))?;
+    if !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+        || code.len() != 3
+        || !code.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(format!("bad status line: {status_line}"));
+    }
+    let status = code
         .parse::<u16>()
         .map_err(|_| format!("bad status code in: {status_line}"))?;
     let mut chunked = false;
@@ -293,6 +304,18 @@ fn decode_chunked(mut rest: &[u8]) -> Result<Vec<u8>, String> {
             .map_err(|_| format!("invalid chunk size {size_hex:?}"))?;
         rest = &rest[pos + 2..];
         if size == 0 {
+            if rest.starts_with(b"\r\n") {
+                if rest.len() != 2 {
+                    return Err("trailing bytes after chunked body".into());
+                }
+            } else {
+                let Some(trailer_end) = rest.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    return Err("truncated chunked trailer".into());
+                };
+                if trailer_end + 4 != rest.len() {
+                    return Err("trailing bytes after chunked body".into());
+                }
+            }
             break;
         }
         if size > MAX_HTTP_RESPONSE_BYTES
@@ -515,6 +538,27 @@ fn kill_process_tree(child: &mut Child) {
     let _ = child.kill();
 }
 
+const MAX_CAPTURED_OUTPUT: usize = 4 * 1024 * 1024;
+
+fn read_limited(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match r.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let room = MAX_CAPTURED_OUTPUT.saturating_sub(out.len());
+                    if room > 0 {
+                        out.extend_from_slice(&buf[..n.min(room)]);
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
 fn run_cmd(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
     #[cfg(unix)]
     {
@@ -526,18 +570,28 @@ fn run_cmd(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("spawn {:?}: {e}", cmd.get_program()))?;
+    // Drain stdout/stderr concurrently so verbose children cannot deadlock on
+    // full pipe buffers before exiting.
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "stdout pipe unavailable".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "stderr pipe unavailable".to_string())?;
+    let stdout_reader = read_limited(stdout);
+    let stderr_reader = read_limited(stderr);
     let start = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                return child
-                    .wait_with_output()
-                    .map_err(|e| format!("wait output: {e}"));
-            }
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() > timeout {
                     kill_process_tree(&mut child);
                     let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
                     return Err(format!("timed out after {} ms", timeout.as_millis()));
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -545,10 +599,19 @@ fn run_cmd(mut cmd: Command, timeout: Duration) -> Result<Output, String> {
             Err(e) => {
                 kill_process_tree(&mut child);
                 let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
                 return Err(format!("wait: {e}"));
             }
         }
-    }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 fn excerpt(output: &Output) -> String {
@@ -920,7 +983,8 @@ fn run_live(opts: &Opts, tasks: &[&'static Task]) -> i32 {
     let report = build_report(opts, &results);
     let report_json = report.to_json_string();
     if let Some(path) = &opts.out {
-        if let Err(e) = std::fs::write(path, format!("{report_json}\n")) {
+        let contents = format!("{report_json}\n");
+        if let Err(e) = atomic_write(path, contents.as_bytes()) {
             eprintln!("cannot write {path}: {e}");
             return 1;
         }
@@ -1078,9 +1142,47 @@ mod tests {
     #[test]
     fn chunked_decoder_rejects_malformed_chunks() {
         assert_eq!(decode_chunked(b"4\r\nabcd\r\n0\r\n\r\n").unwrap(), b"abcd");
+        assert_eq!(
+            decode_chunked(b"4\r\nabcd\r\n0\r\nX-Trailer: y\r\n\r\n").unwrap(),
+            b"abcd"
+        );
         assert!(decode_chunked(b"zz\r\nabcd\r\n").is_err());
         assert!(decode_chunked(b"4\r\nabcdXX0\r\n\r\n").is_err());
         assert!(decode_chunked(b"4\r\nab\r\n").is_err());
         assert!(decode_chunked(b"ffffffffffffffff\r\n").is_err());
+        assert!(decode_chunked(b"0\r\n").is_err());
+        assert!(decode_chunked(b"0\r\n\r\ntrailing").is_err());
+        assert!(decode_chunked(b"0\r\ntrailer-without-end").is_err());
+    }
+
+    #[test]
+    fn http_request_rejects_malformed_status_lines() {
+        let respond = |response: &[u8]| -> Result<(u16, Vec<u8>), String> {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let response = response.to_vec();
+            let handle = std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf);
+                sock.write_all(&response).unwrap();
+            });
+            let result = http_request(
+                &addr.to_string(),
+                "GET",
+                "/health",
+                None,
+                Duration::from_secs(2),
+            );
+            handle.join().unwrap();
+            result
+        };
+        assert!(respond(b"garbage 200 OK\r\n\r\n").is_err());
+        assert!(respond(b"HTTP/2.0 200 OK\r\n\r\n").is_err());
+        assert!(respond(b"HTTP/1.1 2000 OK\r\n\r\n").is_err());
+        assert_eq!(
+            respond(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
+            (200, b"ok".to_vec())
+        );
     }
 }

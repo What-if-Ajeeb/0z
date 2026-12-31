@@ -219,7 +219,12 @@ impl ModelFile {
         if data_start > bytes.len() {
             return Err(FormatError::InvalidHeader("data section missing".into()));
         }
-        let data = bytes[data_start..].to_vec();
+        let payload_len = bytes.len() - data_start;
+        let mut data = Vec::new();
+        data.try_reserve_exact(payload_len).map_err(|_| {
+            FormatError::InvalidHeader("out of memory while parsing model".into())
+        })?;
+        data.extend_from_slice(&bytes[data_start..]);
         Self::from_parts(h, data, 0)
     }
 

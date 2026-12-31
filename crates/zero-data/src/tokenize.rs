@@ -189,7 +189,10 @@ pub fn write_shards(dir: &Path, prefix: &str, shards: &[Vec<u8>]) -> std::io::Re
     let mut paths = Vec::with_capacity(shards.len());
     for (i, bytes) in shards.iter().enumerate() {
         let path = dir.join(format!("{prefix}-{i:06}.0zdata"));
-        std::fs::write(&path, bytes)?;
+        crate::fsutil::write_atomic(&path, bytes).map_err(|e| match e {
+            DataError::Io(io) => io,
+            other => std::io::Error::other(other.to_string()),
+        })?;
         paths.push(path);
     }
     Ok(paths)

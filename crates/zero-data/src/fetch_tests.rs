@@ -112,6 +112,39 @@ fn fetch_manifest_rejects_destination_traversal() {
 
 #[cfg(unix)]
 #[test]
+fn fetch_refuses_symlink_parent_destinations() {
+    use std::os::unix::fs::symlink;
+    let base_root =
+        std::env::temp_dir().join(format!("0z-fetch-symlink-parent-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base_root);
+    fs::create_dir_all(&base_root).unwrap();
+    let base = fs::canonicalize(&base_root).unwrap();
+    let src = base.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("ok.txt"), b"ok").unwrap();
+    let outside = base.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let out_dir = base.join("out");
+    fs::create_dir_all(&out_dir).unwrap();
+    symlink(&outside, out_dir.join("copy")).unwrap();
+    symlink(&outside, out_dir.join("nested")).unwrap();
+    let manifest = base.join("manifest.txt");
+
+    fs::write(&manifest, format!("{}\tcopy\n", src.display())).unwrap();
+    let err = fetch_manifest(&manifest, &out_dir).unwrap_err();
+    assert!(err.to_string().contains("symlink"), "{err}");
+    assert!(!outside.join("ok.txt").exists());
+
+    fs::write(base.join("local.txt"), b"secret").unwrap();
+    fs::write(&manifest, "local.txt\tnested/escaped.txt\n").unwrap();
+    let err = fetch_manifest(&manifest, &out_dir).unwrap_err();
+    assert!(err.to_string().contains("symlink"), "{err}");
+    assert!(!outside.join("escaped.txt").exists());
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
 fn fetch_skips_symlinks_inside_directories_and_rejects_symlink_sources() {
     use std::os::unix::fs::symlink;
     let base = std::env::temp_dir().join(format!("0z-fetch-symlink-{}", std::process::id()));
@@ -141,7 +174,7 @@ fn fetch_skips_symlinks_inside_directories_and_rejects_symlink_sources() {
     let _ = fs::remove_dir_all(&base);
 }
 
-fn http_get_once(response: &[u8]) -> DResult<Vec<u8>> {
+fn http_get_once_with_config(response: &[u8], cfg: &FetchConfig) -> DResult<Vec<u8>> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let response = response.to_vec();
@@ -149,11 +182,15 @@ fn http_get_once(response: &[u8]) -> DResult<Vec<u8>> {
         let (mut sock, _) = listener.accept().unwrap();
         let mut buf = [0u8; 512];
         let _ = sock.read(&mut buf);
-        sock.write_all(&response).unwrap();
+        let _ = sock.write_all(&response);
     });
-    let result = http_get(&format!("http://{addr}/file"));
+    let result = http_get_with_config(&format!("http://{addr}/file"), cfg);
     handle.join().unwrap();
     result
+}
+
+fn http_get_once(response: &[u8]) -> DResult<Vec<u8>> {
+    http_get_once_with_config(response, &FetchConfig::default())
 }
 
 #[test]
@@ -173,4 +210,41 @@ fn http_get_rejects_smuggling_and_malformed_responses() {
         http_get_once(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap(),
         b"ok"
     );
+}
+
+#[test]
+fn http_get_config_limits_and_absolute_deadline() {
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    let mut cfg = FetchConfig::default();
+    cfg.max_header_bytes = 16;
+    assert!(http_get_once_with_config(response, &cfg).is_err());
+
+    let mut cfg = FetchConfig::default();
+    cfg.max_body_bytes = 1;
+    assert!(http_get_once_with_config(response, &cfg).is_err());
+
+    // A server that trickles bytes forever must still hit the absolute
+    // response deadline rather than being reset by each individual read.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 512];
+        let _ = sock.read(&mut buf);
+        for _ in 0..50 {
+            if sock.write_all(b"H").is_err() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let cfg = FetchConfig {
+        io_timeout: std::time::Duration::from_secs(5),
+        read_deadline: std::time::Duration::from_millis(120),
+        ..FetchConfig::default()
+    };
+    let start = std::time::Instant::now();
+    assert!(http_get_with_config(&format!("http://{addr}/slow"), &cfg).is_err());
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    handle.join().unwrap();
 }

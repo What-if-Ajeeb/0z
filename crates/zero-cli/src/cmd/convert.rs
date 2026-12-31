@@ -3,6 +3,8 @@
 use zero_core::{ModelConfig, Rng};
 use zero_model::Weights;
 
+use super::train::atomic_write;
+
 const USAGE: &str = "usage: 0z convert --random --config FILE --out FILE.0z [--seed N]";
 
 pub fn run(args: &[String]) -> i32 {
@@ -43,12 +45,14 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    if !random || config.is_none() || out.is_none() {
+    let (Some(config_path), Some(out_path)) = (config, out) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    if !random {
         eprintln!("{USAGE}");
         return 2;
     }
-    let config_path = config.unwrap();
-    let out_path = out.unwrap();
 
     let src = match std::fs::read_to_string(&config_path) {
         Ok(s) => s,
@@ -73,7 +77,7 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    match std::fs::write(&out_path, bytes) {
+    match atomic_write(&out_path, &bytes) {
         Ok(()) => {
             println!("wrote random model to {out_path} (config: {config_path})");
             0

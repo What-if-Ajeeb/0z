@@ -1,5 +1,7 @@
 use super::*;
 use std::io::Cursor;
+use std::net::{TcpListener, TcpStream};
+use std::time::{Duration, Instant};
 use zero_tokenizer::{THINK_CLOSE, THINK_OPEN};
 
 #[test]
@@ -61,6 +63,7 @@ fn sse_chat_splits_reasoning_into_delta_field() {
         prompt_tokens: 1,
         max_tokens: 64,
         eos: None,
+        model_id: "0z".into(),
         rx,
     };
     let mut bytes = Vec::new();
@@ -95,6 +98,14 @@ fn sse_chat_splits_reasoning_into_delta_field() {
 fn req_status(raw: &[u8]) -> u16 {
     let mut cursor = Cursor::new(raw);
     match read_request(&mut cursor, 1024) {
+        Ok(_) => 200,
+        Err(resp) => resp.status,
+    }
+}
+
+fn req_status_with_limit(raw: &[u8], max_header_bytes: usize, max_error_drain: usize) -> u16 {
+    let mut cursor = Cursor::new(raw);
+    match read_request_with_limits(&mut cursor, 1024, max_header_bytes, max_error_drain) {
         Ok(_) => 200,
         Err(resp) => resp.status,
     }
@@ -149,6 +160,33 @@ fn http_reader_enforces_framing_and_header_limits() {
 }
 
 #[test]
+fn request_read_deadline_bounds_trickled_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let writer = std::thread::spawn(move || {
+        let mut sock = TcpStream::connect(addr).unwrap();
+        for _ in 0..30 {
+            if sock.write_all(b"G").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    });
+    let (server, _) = listener.accept().unwrap();
+    let mut reader = BufReader::new(DeadlineReader::new(server, Duration::from_millis(100)));
+    let start = Instant::now();
+    let resp = read_request(&mut reader, 1024).unwrap_err();
+    assert_eq!(resp.status, 408);
+    assert!(
+        start.elapsed() < Duration::from_millis(800),
+        "trickled request was not bounded: {:?}",
+        start.elapsed()
+    );
+    drop(reader);
+    writer.join().unwrap();
+}
+
+#[test]
 fn sse_chat_flags_unclosed_reasoning_block() {
     let vocab = BpeVocab::base();
     let raw = "unfinished thinking";
@@ -168,6 +206,7 @@ fn sse_chat_flags_unclosed_reasoning_block() {
         prompt_tokens: 1,
         max_tokens: 64,
         eos: None,
+        model_id: "0z".into(),
         rx,
     };
     let mut bytes = Vec::new();
@@ -188,4 +227,19 @@ fn sse_chat_flags_unclosed_reasoning_block() {
         }
     }
     assert!(truncated, "{out}");
+}
+
+
+#[test]
+fn configured_header_and_drain_limits_are_enforced() {
+    assert_eq!(
+        req_status_with_limit(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n", 16, 0),
+        413
+    );
+    assert_eq!(
+        req_status_with_limit(b"GET / HTTP/1.1\r\nX: y\r\n\r\n", 32, 0),
+        200
+    );
+    let oversized = b"POST / HTTP/1.1\r\nContent-Length: 2048\r\n\r\n";
+    assert_eq!(req_status_with_limit(oversized, 1024, 8), 413);
 }

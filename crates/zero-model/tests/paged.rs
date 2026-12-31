@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use zero_core::{ModelConfig, Rng};
 use zero_model::{
-    decode_kv_batch, encode_kv_batch, kv_block_size_for_model, KvBlock, KvCache, KvError, KvStore,
-    Model, PagedKvCache, Weights,
+    decode_kv_batch, encode_kv_batch, kv_block_size_for_model, try_encode_kv_batch, KvBlock,
+    KvCache, KvError, KvStore, Model, PagedKvCache, Weights,
 };
 
 fn load_tiny() -> ModelConfig {
@@ -144,6 +144,19 @@ fn kv_block_serialization_roundtrip_and_validation() {
         decode_kv_batch(&encode_kv_batch(&[decoded[0].clone(), wrong])),
         Err(KvError::ShapeMismatch(_))
     ));
+}
+
+#[test]
+fn kv_block_try_serialization_reports_invalid_blocks() {
+    let mut bad_filled = KvBlock::new(1, 1, 1, 2);
+    bad_filled.filled = 3;
+    assert!(bad_filled.try_to_bytes().is_err());
+    assert!(try_encode_kv_batch(&[bad_filled]).is_err());
+
+    let mut bad_shape = KvBlock::new(1, 1, 1, 2);
+    bad_shape.keys.pop();
+    assert!(bad_shape.validate().is_err());
+    assert!(try_encode_kv_batch(&[bad_shape]).is_err());
 }
 
 #[test]

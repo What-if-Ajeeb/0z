@@ -7,15 +7,39 @@
 //! Local directories are copied recursively.
 
 use std::fs;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{DResult, DataError};
 
 const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
 const MAX_HTTP_BODY_BYTES: usize = 512 * 1024 * 1024;
+const DEFAULT_HTTP_IO_TIMEOUT: Duration = Duration::from_secs(60);
+const DEFAULT_HTTP_READ_DEADLINE: Duration = Duration::from_secs(600);
+
+/// Runtime limits for the manifest fetcher and HTTP client.
+#[derive(Debug, Clone)]
+pub struct FetchConfig {
+    pub connect_timeout: Duration,
+    pub io_timeout: Duration,
+    pub read_deadline: Duration,
+    pub max_header_bytes: usize,
+    pub max_body_bytes: usize,
+}
+
+impl Default for FetchConfig {
+    fn default() -> Self {
+        FetchConfig {
+            connect_timeout: DEFAULT_HTTP_IO_TIMEOUT,
+            io_timeout: DEFAULT_HTTP_IO_TIMEOUT,
+            read_deadline: DEFAULT_HTTP_READ_DEADLINE,
+            max_header_bytes: MAX_HTTP_HEADER_BYTES,
+            max_body_bytes: MAX_HTTP_BODY_BYTES,
+        }
+    }
+}
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct FetchStats {
@@ -55,41 +79,135 @@ fn safe_dest_path(dest: &str) -> DResult<PathBuf> {
     Ok(clean)
 }
 
-fn write_file(path: &Path, bytes: &[u8]) -> DResult<u64> {
-    if let Ok(meta) = fs::symlink_metadata(path) {
+fn validate_relative_path(rel: &Path) -> DResult<()> {
+    if rel.as_os_str().is_empty() {
+        return Err(DataError::Invalid("empty destination path".into()));
+    }
+    for component in rel.components() {
+        if !matches!(component, Component::Normal(_)) {
+            return Err(DataError::Invalid(format!(
+                "destination path escapes output directory: {}",
+                rel.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Create/verify each directory component under `root`, refusing to traverse
+/// an existing symlink or non-directory component.
+fn ensure_dir_chain(root: &Path, rel: &Path) -> DResult<()> {
+    if rel.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let mut cur = root.to_path_buf();
+    for component in rel.components() {
+        let Component::Normal(part) = component else {
+            return Err(DataError::Invalid(format!(
+                "destination path escapes output directory: {}",
+                rel.display()
+            )));
+        };
+        cur.push(part);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    return Err(DataError::Invalid(format!(
+                        "refusing to traverse symlink directory: {}",
+                        cur.display()
+                    )));
+                }
+                if !meta.is_dir() {
+                    return Err(DataError::Invalid(format!(
+                        "destination path component is not a directory: {}",
+                        cur.display()
+                    )));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match fs::create_dir(&cur) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let meta = fs::symlink_metadata(&cur)?;
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        return Err(DataError::Invalid(format!(
+                            "unsafe destination directory: {}",
+                            cur.display()
+                        )));
+                    }
+                }
+                Err(e) => return Err(e.into()),
+            },
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+fn prepare_destination(root: &Path, rel: &Path) -> DResult<PathBuf> {
+    validate_relative_path(rel)?;
+    if let Some(parent) = rel.parent() {
+        ensure_dir_chain(root, parent)?;
+    }
+    let path = root.join(rel);
+    if let Ok(meta) = fs::symlink_metadata(&path) {
         if meta.file_type().is_symlink() {
             return Err(DataError::Invalid(format!(
                 "refusing to write through symlink: {}",
                 path.display()
             )));
         }
-    }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
+        if meta.is_dir() {
+            return Err(DataError::Invalid(format!(
+                "destination is a directory: {}",
+                path.display()
+            )));
         }
     }
-    fs::write(path, bytes)?;
+    Ok(path)
+}
+
+fn write_file(root: &Path, rel: &Path, bytes: &[u8]) -> DResult<u64> {
+    let path = prepare_destination(root, rel)?;
+    crate::fsutil::write_atomic(&path, bytes)?;
     Ok(bytes.len() as u64)
 }
 
-fn copy_dir(src: &Path, dst: &Path, stats: &mut FetchStats) -> DResult<()> {
-    fs::create_dir_all(dst)?;
+fn copy_file_atomic(root: &Path, rel: &Path, src: &Path) -> DResult<u64> {
+    let path = prepare_destination(root, rel)?;
+    let (pending, mut out) = crate::fsutil::PendingFile::create(&path)?;
+    let mut input = fs::File::open(src)?;
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = input.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])?;
+        total = total
+            .checked_add(n as u64)
+            .ok_or_else(|| DataError::Invalid("copied file size overflow".into()))?;
+    }
+    pending.commit(out)?;
+    Ok(total)
+}
+
+fn copy_dir(src: &Path, root: &Path, rel_dst: &Path, stats: &mut FetchStats) -> DResult<()> {
+    ensure_dir_chain(root, rel_dst)?;
     let mut entries: Vec<PathBuf> = fs::read_dir(src)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .collect();
     entries.sort();
     for path in entries {
         let name = path.file_name().unwrap_or_default();
-        let target = dst.join(name);
+        let target_rel = rel_dst.join(name);
         let meta = fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
             stats.skipped += 1;
         } else if meta.is_dir() {
-            copy_dir(&path, &target, stats)?;
+            copy_dir(&path, root, &target_rel, stats)?;
         } else if meta.is_file() {
-            let bytes = fs::read(&path)?;
-            let n = write_file(&target, &bytes)?;
+            let n = copy_file_atomic(root, &target_rel, &path)?;
             stats.files += 1;
             stats.bytes += n;
         } else {
@@ -213,12 +331,90 @@ fn parse_content_length(value: &str) -> DResult<usize> {
         .map_err(|_| DataError::Invalid("invalid Content-Length".into()))
 }
 
-/// Minimal HTTP/1.1 GET over plain TCP (`http://` only).
-pub fn http_get(url: &str) -> DResult<Vec<u8>> {
+fn connect_with_timeout(host: &str, port: u16, timeout: Duration) -> DResult<TcpStream> {
+    let addrs = (host, port).to_socket_addrs()?;
+    let mut last_err = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err
+        .unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AddrNotAvailable,
+                "host resolved to no addresses",
+            )
+        })
+        .into())
+}
+
+fn read_http_response(stream: &mut TcpStream, cfg: &FetchConfig) -> DResult<Vec<u8>> {
+    let max_total = cfg
+        .max_header_bytes
+        .checked_add(cfg.max_body_bytes)
+        .ok_or_else(|| DataError::Invalid("HTTP response limits overflow".into()))?;
+    let deadline = Instant::now()
+        .checked_add(cfg.read_deadline)
+        .ok_or_else(|| DataError::Invalid("HTTP read deadline overflow".into()))?;
+    let mut raw = Vec::new();
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| DataError::Invalid("HTTP response read timed out".into()))?;
+        stream.set_read_timeout(Some(remaining.min(cfg.io_timeout)))?;
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                let next_len = raw
+                    .len()
+                    .checked_add(n)
+                    .ok_or_else(|| DataError::Invalid("HTTP response size overflow".into()))?;
+                if next_len > max_total {
+                    return Err(DataError::Invalid(
+                        "HTTP response exceeds maximum size".into(),
+                    ));
+                }
+                raw.try_reserve(n).map_err(|_| {
+                    DataError::Invalid("out of memory reading HTTP response".into())
+                })?;
+                raw.extend_from_slice(&chunk[..n]);
+                if let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    if hdr_end > cfg.max_header_bytes {
+                        return Err(DataError::Invalid(
+                            "HTTP response headers too large".into(),
+                        ));
+                    }
+                } else if raw.len() > cfg.max_header_bytes.saturating_add(4) {
+                    return Err(DataError::Invalid(
+                        "HTTP response headers too large".into(),
+                    ));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(DataError::Invalid("HTTP response read timed out".into()))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(raw)
+}
+
+/// Minimal HTTP/1.1 GET over plain TCP (`http://` only) with explicit limits.
+pub fn http_get_with_config(url: &str, cfg: &FetchConfig) -> DResult<Vec<u8>> {
     let (host, port, path) = parse_http_url(url)?;
-    let mut stream = TcpStream::connect((host.as_str(), port))?;
-    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(60)))?;
+    let mut stream = connect_with_timeout(&host, port, cfg.connect_timeout)?;
+    stream.set_read_timeout(Some(cfg.io_timeout))?;
+    stream.set_write_timeout(Some(cfg.io_timeout))?;
     let host_header = if port == 80 {
         host.clone()
     } else {
@@ -228,24 +424,13 @@ pub fn http_get(url: &str) -> DResult<Vec<u8>> {
         "GET {path} HTTP/1.1\r\nHost: {host_header}\r\nUser-Agent: 0z-data/0.1\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(req.as_bytes())?;
-    let raw_limit = MAX_HTTP_HEADER_BYTES
-        .saturating_add(MAX_HTTP_BODY_BYTES)
-        .saturating_add(1);
-    let mut raw = Vec::new();
-    (&mut stream)
-        .take(raw_limit as u64)
-        .read_to_end(&mut raw)?;
-    if raw.len() >= raw_limit {
-        return Err(DataError::Invalid(
-            "HTTP response exceeds maximum size".into(),
-        ));
-    }
+    let raw = read_http_response(&mut stream, cfg)?;
     let Some(hdr_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
         return Err(DataError::Invalid(
             "bad HTTP response (no header terminator)".into(),
         ));
     };
-    if hdr_end > MAX_HTTP_HEADER_BYTES {
+    if hdr_end > cfg.max_header_bytes {
         return Err(DataError::Invalid("HTTP response headers too large".into()));
     }
     let head = String::from_utf8_lossy(&raw[..hdr_end]).to_string();
@@ -311,9 +496,9 @@ pub fn http_get(url: &str) -> DResult<Vec<u8>> {
     }
     let body = &raw[hdr_end + 4..];
     if chunked {
-        decode_chunked_limited(body, MAX_HTTP_BODY_BYTES)
+        decode_chunked_limited(body, cfg.max_body_bytes)
     } else if let Some(len) = content_length {
-        if len > MAX_HTTP_BODY_BYTES {
+        if len > cfg.max_body_bytes {
             return Err(DataError::Invalid("HTTP body too large".into()));
         }
         if body.len() < len {
@@ -324,11 +509,16 @@ pub fn http_get(url: &str) -> DResult<Vec<u8>> {
         }
         Ok(body[..len].to_vec())
     } else {
-        if body.len() > MAX_HTTP_BODY_BYTES {
+        if body.len() > cfg.max_body_bytes {
             return Err(DataError::Invalid("HTTP body too large".into()));
         }
         Ok(body.to_vec())
     }
+}
+
+/// Minimal HTTP/1.1 GET over plain TCP (`http://` only).
+pub fn http_get(url: &str) -> DResult<Vec<u8>> {
+    http_get_with_config(url, &FetchConfig::default())
 }
 
 fn url_filename(url: &str) -> String {
@@ -346,11 +536,22 @@ fn url_filename(url: &str) -> String {
 
 /// Fetch every entry in a manifest file into `out_dir`.
 pub fn fetch_manifest(manifest: &Path, out_dir: &Path) -> DResult<FetchStats> {
-    let text = fs::read_to_string(manifest)?;
+    fetch_manifest_with_config(manifest, out_dir, &FetchConfig::default())
+}
+
+/// Fetch every entry in a manifest file with explicit runtime limits.
+pub fn fetch_manifest_with_config(
+    manifest: &Path,
+    out_dir: &Path,
+    cfg: &FetchConfig,
+) -> DResult<FetchStats> {
+    let manifest_file = fs::File::open(manifest)?;
     let base_dir = manifest.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(out_dir)?;
+    let root = fs::canonicalize(out_dir)?;
     let mut stats = FetchStats::default();
-    for (lineno, raw) in text.lines().enumerate() {
+    for (lineno, raw) in BufReader::new(manifest_file).lines().enumerate() {
+        let raw = raw?;
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -374,7 +575,7 @@ pub fn fetch_manifest(manifest: &Path, out_dir: &Path) -> DResult<FetchStats> {
             )));
         }
         if src.starts_with("http://") {
-            let bytes = http_get(src)?;
+            let bytes = http_get_with_config(src, cfg)?;
             let name = match dest {
                 Some(d) => safe_dest_path(d).map_err(|e| {
                     DataError::Invalid(format!("manifest line {}: {e}", lineno + 1))
@@ -383,7 +584,7 @@ pub fn fetch_manifest(manifest: &Path, out_dir: &Path) -> DResult<FetchStats> {
                     DataError::Invalid(format!("manifest line {}: {e}", lineno + 1))
                 })?,
             };
-            let n = write_file(&out_dir.join(name), &bytes)?;
+            let n = write_file(&root, &name, &bytes)?;
             stats.files += 1;
             stats.bytes += n;
             continue;
@@ -420,12 +621,10 @@ pub fn fetch_manifest(manifest: &Path, out_dir: &Path) -> DResult<FetchStats> {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("corpus")),
         };
-        let target = out_dir.join(target_name);
         if src_meta.is_dir() {
-            copy_dir(&src_path, &target, &mut stats)?;
+            copy_dir(&src_path, &root, &target_name, &mut stats)?;
         } else if src_meta.is_file() {
-            let bytes = fs::read(&src_path)?;
-            let n = write_file(&target, &bytes)?;
+            let n = copy_file_atomic(&root, &target_name, &src_path)?;
             stats.files += 1;
             stats.bytes += n;
         } else {

@@ -204,12 +204,12 @@ impl Active {
     }
 }
 
-/// Spawn the scheduler thread and return its handle.
-pub fn spawn_scheduler(
+/// Spawn the scheduler thread, returning an error if the OS cannot create it.
+pub fn try_spawn_scheduler(
     model: Arc<Model>,
     sampler: SamplerConfig,
     cfg: SchedulerConfig,
-) -> SchedulerHandle {
+) -> std::io::Result<SchedulerHandle> {
     let cfg = SchedulerConfig {
         block_size: cfg.block_size.max(1),
         max_active: cfg.max_active.max(1),
@@ -218,12 +218,22 @@ pub fn spawn_scheduler(
     let (tx, rx) = mpsc::channel::<Job>();
     let stats = Arc::new(Mutex::new(SchedulerStats::default()));
     let stats_thread = Arc::clone(&stats);
-    let handle = thread::Builder::new()
+    thread::Builder::new()
         .name("0z-scheduler".into())
-        .spawn(move || scheduler_loop(model, sampler, cfg, rx, stats_thread))
-        .expect("failed to spawn 0z scheduler thread");
-    drop(handle);
-    SchedulerHandle { tx, stats }
+        .spawn(move || scheduler_loop(model, sampler, cfg, rx, stats_thread))?;
+    Ok(SchedulerHandle { tx, stats })
+}
+
+/// Spawn the scheduler thread and return its handle.
+///
+/// Panics only if the OS refuses to create the scheduler thread; callers that
+/// need fallible startup should use [`try_spawn_scheduler`].
+pub fn spawn_scheduler(
+    model: Arc<Model>,
+    sampler: SamplerConfig,
+    cfg: SchedulerConfig,
+) -> SchedulerHandle {
+    try_spawn_scheduler(model, sampler, cfg).expect("failed to spawn 0z scheduler thread")
 }
 
 fn bump<F: FnOnce(&mut SchedulerStats)>(stats: &Arc<Mutex<SchedulerStats>>, f: F) {

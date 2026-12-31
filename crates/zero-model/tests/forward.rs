@@ -132,3 +132,18 @@ fn missing_tensor_is_reported() {
         Err(ModelError::MissingTensor(_))
     ));
 }
+
+#[test]
+fn try_to_model_writer_reports_missing_untied_head() {
+    let mut cfg = load_tiny();
+    cfg.tie_embeddings = true;
+    let mut rng = Rng::new(42);
+    let weights = Weights::random(&cfg, &mut rng);
+    assert!(weights.head.is_none());
+    let mut untied = cfg.clone();
+    untied.tie_embeddings = false;
+    assert!(matches!(
+        weights.try_to_model_writer(&untied, &untied.to_toml()),
+        Err(ModelError::MissingTensor(_))
+    ));
+}

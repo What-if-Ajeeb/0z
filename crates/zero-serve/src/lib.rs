@@ -29,8 +29,9 @@ pub use protocol::{
     KV_FRAME_HEADER_LEN, KV_FRAME_MAGIC, KV_FRAME_VERSION,
 };
 pub use rpc::{
-    spawn_decode_service, spawn_prefill_service, CaptureTransport, DecodeClient, OneShotTransport,
-    PrefillClient, ServiceHandle,
+    spawn_decode_service, spawn_decode_service_with_config, spawn_prefill_service,
+    spawn_prefill_service_with_config, CaptureTransport, DecodeClient, OneShotTransport,
+    PrefillClient, RpcConfig, ServiceHandle,
 };
 pub use transport::{InProcessTransport, KvTransport, TcpTransport};
 pub use worker::{

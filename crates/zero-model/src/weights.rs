@@ -222,7 +222,21 @@ impl Weights {
     }
 
     /// Convert to a `.0z` model file writer. `config_toml` is stored verbatim.
+    ///
+    /// Panics if the weights are inconsistent with `cfg` (e.g. an untied config
+    /// without `head`). Use [`Weights::try_to_model_writer`] to handle that as
+    /// an error instead.
     pub fn to_model_writer(&self, cfg: &ModelConfig, config_toml: &str) -> ModelWriter {
+        self.try_to_model_writer(cfg, config_toml)
+            .unwrap_or_else(|e| panic!("cannot serialize weights: {e}"))
+    }
+
+    /// Fallible version of [`Weights::to_model_writer`].
+    pub fn try_to_model_writer(
+        &self,
+        cfg: &ModelConfig,
+        config_toml: &str,
+    ) -> Result<ModelWriter, ModelError> {
         let d = cfg.d_model;
         let q_dim = cfg.n_q_heads * cfg.head_dim;
         let kv_dim = cfg.n_kv_heads * cfg.head_dim;
@@ -253,7 +267,15 @@ impl Weights {
             let head = self
                 .head
                 .as_ref()
-                .expect("untied config must have head.weight");
+                .ok_or_else(|| ModelError::MissingTensor("head.weight".into()))?;
+            let expected = d.saturating_mul(vocab);
+            if head.len() != expected {
+                return Err(ModelError::ShapeMismatch {
+                    name: "head.weight".into(),
+                    expected: vec![d, vocab],
+                    got: vec![head.len()],
+                });
+            }
             put("head.weight".into(), &[d as u32, vocab as u32], head);
         }
         for (u, b) in self.blocks.iter().enumerate() {
@@ -276,7 +298,7 @@ impl Weights {
                 put_expert(&mut put, &format!("{p}.experts.{i}"), d, ff, e);
             }
         }
-        w
+        Ok(w)
     }
 }
 

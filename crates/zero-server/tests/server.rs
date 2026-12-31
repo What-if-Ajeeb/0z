@@ -171,6 +171,7 @@ fn http_server_endpoints_and_errors() {
         sched_cfg(),
         ServerConfig {
             max_body_bytes: 64 * 1024,
+            ..ServerConfig::default()
         },
     )
     .unwrap();

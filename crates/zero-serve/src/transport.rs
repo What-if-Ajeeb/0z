@@ -57,12 +57,12 @@ impl InProcessTransport {
     }
 
     pub fn pending(&self) -> usize {
-        self.bus.lock().unwrap().order.len()
+        self.bus.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).order.len()
     }
 
     /// Inspect the queued handle for `request_id` without removing it.
     pub fn peek_handle(&self, request_id: u64) -> Option<KvHandle> {
-        let bus = self.bus.lock().unwrap();
+        let bus = self.bus.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         bus.entries.get(&request_id).map(|(h, _)| h.clone())
     }
 }
@@ -74,7 +74,7 @@ impl KvTransport for InProcessTransport {
         blocks: Vec<KvBlock>,
     ) -> Result<(), TransportError> {
         validate_transfer(handle, &blocks)?;
-        let mut bus = self.bus.lock().unwrap();
+        let mut bus = self.bus.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if bus.entries.contains_key(&handle.request_id) {
             return Err(TransportError::DuplicateRequest(handle.request_id));
         }
@@ -85,7 +85,7 @@ impl KvTransport for InProcessTransport {
     }
 
     fn recv_blocks(&mut self, handle: &KvHandle) -> Result<Vec<KvBlock>, TransportError> {
-        let mut bus = self.bus.lock().unwrap();
+        let mut bus = self.bus.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Some((stored_handle, blocks)) = bus.entries.remove(&handle.request_id) else {
             return Err(TransportError::NotFound(handle.request_id));
         };

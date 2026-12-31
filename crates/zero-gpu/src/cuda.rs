@@ -131,8 +131,7 @@ impl CudaLib {
     fn load() -> Result<Self, GpuError> {
         let mut handle: *mut c_void = std::ptr::null_mut();
         let mut last_err = String::new();
-        for candidate in ["libcuda.so.1", "libcuda.so"] {
-            let c_name = CString::new(candidate).unwrap();
+        for c_name in [c"libcuda.so.1", c"libcuda.so"] {
             unsafe {
                 dlerror();
                 handle = dlopen(c_name.as_ptr(), RTLD_NOW);
