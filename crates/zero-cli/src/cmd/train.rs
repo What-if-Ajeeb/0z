@@ -438,7 +438,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
 }
 
 /// Learning-rate schedule: optional linear warmup then cosine decay to lr_min.
-fn scheduled_lr(step: u64, total: u64, lr: f32, lr_min: Option<f32>, warmup: u64) -> f32 {
+pub(crate) fn scheduled_lr(step: u64, total: u64, lr: f32, lr_min: Option<f32>, warmup: u64) -> f32 {
     if lr_min.is_none() && warmup == 0 {
         return lr;
     }
@@ -459,10 +459,10 @@ fn shuffle_indices(order: &mut [usize], rng: &mut Rng) {
 }
 
 #[derive(Clone)]
-struct Sample {
-    input: Vec<u32>,
-    targets: Vec<u32>,
-    mask: Option<Vec<f32>>,
+pub(crate) struct Sample {
+    pub(crate) input: Vec<u32>,
+    pub(crate) targets: Vec<u32>,
+    pub(crate) mask: Option<Vec<f32>>,
 }
 
 /// Split a token document into context-sized chunks with one-token overlap so
@@ -495,7 +495,7 @@ fn push_doc_chunks(
 /// Split an EOS-delimited token stream into document-aligned training samples.
 /// When `mask_prompt` is set, only tokens after the last `assistant:` marker
 /// contribute to the loss, keeping the prompt as context.
-fn build_doc_samples(
+pub(crate) fn build_doc_samples(
     tokens: &[u32],
     max_len: usize,
     mask_prompt: bool,
@@ -548,7 +548,7 @@ fn build_doc_samples(
 }
 
 /// Build fixed-length samples from a token stream (validation windows).
-fn build_window_samples(tokens: &[u32], seq_len: usize, stride: usize, out: &mut Vec<Sample>) {
+pub(crate) fn build_window_samples(tokens: &[u32], seq_len: usize, stride: usize, out: &mut Vec<Sample>) {
     if tokens.len() < seq_len + 1 || seq_len == 0 {
         return;
     }
@@ -566,7 +566,7 @@ fn build_window_samples(tokens: &[u32], seq_len: usize, stride: usize, out: &mut
 }
 
 #[derive(Clone)]
-enum SourceKind {
+pub(crate) enum SourceKind {
     Windows {
         tokens: Vec<u32>,
         seq_len: usize,
@@ -578,16 +578,16 @@ enum SourceKind {
     },
 }
 
-struct SampleSource {
+pub(crate) struct SampleSource {
     kind: SourceKind,
     order: Vec<usize>,
     next: usize,
     shuffle: bool,
-    epochs: u64,
+    pub(crate) epochs: u64,
 }
 
 impl SampleSource {
-    fn new(kind: SourceKind, shuffle: bool, rng: &mut Rng) -> Result<Self, String> {
+    pub(crate) fn new(kind: SourceKind, shuffle: bool, rng: &mut Rng) -> Result<Self, String> {
         let n = match &kind {
             SourceKind::Windows { count, .. } => *count,
             SourceKind::Samples { samples } => samples.len(),
@@ -602,7 +602,7 @@ impl SampleSource {
         Ok(SampleSource { kind, order, next: 0, shuffle, epochs: 0 })
     }
 
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match &self.kind {
             SourceKind::Windows { count, .. } => *count,
             SourceKind::Samples { samples } => samples.len(),
@@ -623,7 +623,7 @@ impl SampleSource {
         }
     }
 
-    fn next_cyclic(&mut self, rng: &mut Rng) -> Sample {
+    pub(crate) fn next_cyclic(&mut self, rng: &mut Rng) -> Sample {
         let n = self.len();
         if self.next >= n {
             self.next = 0;
@@ -802,7 +802,7 @@ fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
     Err("expected {\"messages\":[...]}, {\"prompt\",\"response\"}, {\"user\",\"assistant\"}, or {\"instruction\",\"input\",\"output\"}".into())
 }
 
-fn load_jsonl_samples(
+pub(crate) fn load_jsonl_samples(
     files: &[PathBuf],
     vocab: &BpeVocab,
     cfg: &ModelConfig,
@@ -838,7 +838,7 @@ fn load_jsonl_samples(
     Ok(samples)
 }
 
-fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Result<(), String> {
+pub(crate) fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Result<(), String> {
     if let Some(parent) = Path::new(path).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -862,7 +862,7 @@ fn save_checkpoint(trainer: &Trainer, path: &str, with_opt: bool) -> Result<(), 
     Ok(())
 }
 
-fn periodic_save_path(a: &Args, global_step: u64) -> Option<String> {
+pub(crate) fn periodic_save_path(a: &Args, global_step: u64) -> Option<String> {
     if let Some(path) = &a.save {
         return Some(path.clone());
     }
@@ -871,7 +871,7 @@ fn periodic_save_path(a: &Args, global_step: u64) -> Option<String> {
         .map(|dir| format!("{dir}/{}-step{global_step:07}.0z", a.run_name))
 }
 
-fn final_save_path(a: &Args) -> Option<String> {
+pub(crate) fn final_save_path(a: &Args) -> Option<String> {
     if let Some(path) = &a.save {
         return Some(path.clone());
     }

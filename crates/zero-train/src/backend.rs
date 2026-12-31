@@ -227,20 +227,25 @@ pub trait TrainBackend {
         cols: usize,
     ) -> BResult<()>;
 
-    /// Mean cross-entropy loss over `t` rows of `logits [t, v]`.
+    /// Weighted-mean cross-entropy loss over `t` rows of `logits [t, v]`.
+    /// `mask` is an optional per-row weight (0 = ignore prompt/context token);
+    /// the loss is normalized by the sum of weights (or `t` when `mask` is None).
     fn cross_entropy_fwd(
         &self,
         logits: &Self::Buf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         t: usize,
         v: usize,
     ) -> BResult<f32>;
 
-    /// Writes `dlogits = grad_scale * (softmax(logits) - onehot) / t`.
+    /// Writes `dlogits = grad_scale * mask[i] / sum(mask) * (softmax - onehot)`
+    /// (or `/ t` when `mask` is None).
     fn cross_entropy_bwd(
         &self,
         logits: &Self::Buf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         dlogits: &mut Self::Buf,
         t: usize,
         v: usize,
@@ -819,6 +824,7 @@ impl TrainBackend for CpuBackend {
         &self,
         logits: &CpuBuf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         t: usize,
         v: usize,
     ) -> BResult<f32> {
@@ -826,8 +832,22 @@ impl TrainBackend for CpuBackend {
         if targets.len() != t {
             return Err("ce_fwd: targets length mismatch".into());
         }
+        if let Some(m) = mask {
+            if m.len() != t {
+                return Err("ce_fwd: mask length mismatch".into());
+            }
+        }
+        let weights: Vec<f32> = match mask {
+            Some(m) => m.to_vec(),
+            None => vec![1.0; t],
+        };
+        let denom: f32 = weights.iter().sum();
+        let denom = if denom > 0.0 { denom } else { 1.0 };
         let mut loss = 0.0f32;
         for i in 0..t {
+            if weights[i] == 0.0 {
+                continue;
+            }
             let row = &logits.data[i * v..(i + 1) * v];
             let max = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let sum: f32 = row.iter().map(|x| (x - max).exp()).sum();
@@ -836,7 +856,7 @@ impl TrainBackend for CpuBackend {
                 return Err(format!("ce_fwd: target {tgt} >= vocab {v}"));
             }
             let logp = (row[tgt] - max) - sum.ln();
-            loss -= logp / t as f32;
+            loss -= weights[i] * logp / denom;
         }
         Ok(loss)
     }
@@ -845,6 +865,7 @@ impl TrainBackend for CpuBackend {
         &self,
         logits: &CpuBuf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         dlogits: &mut CpuBuf,
         t: usize,
         v: usize,
@@ -855,7 +876,24 @@ impl TrainBackend for CpuBackend {
         if targets.len() != t {
             return Err("ce_bwd: targets length mismatch".into());
         }
+        if let Some(m) = mask {
+            if m.len() != t {
+                return Err("ce_bwd: mask length mismatch".into());
+            }
+        }
+        let weights: Vec<f32> = match mask {
+            Some(m) => m.to_vec(),
+            None => vec![1.0; t],
+        };
+        let denom: f32 = weights.iter().sum();
+        let denom = if denom > 0.0 { denom } else { 1.0 };
         for i in 0..t {
+            if weights[i] == 0.0 {
+                for j in 0..v {
+                    dlogits.data[i * v + j] = 0.0;
+                }
+                continue;
+            }
             let row = &logits.data[i * v..(i + 1) * v];
             let max = row.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let exps: Vec<f32> = row.iter().map(|x| (x - max).exp()).collect();
@@ -869,7 +907,7 @@ impl TrainBackend for CpuBackend {
                 if j == tgt {
                     p -= 1.0;
                 }
-                dlogits.data[i * v + j] = grad_scale * p / t as f32;
+                dlogits.data[i * v + j] = grad_scale * weights[i] * p / denom;
             }
         }
         Ok(())

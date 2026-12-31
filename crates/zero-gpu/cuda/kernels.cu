@@ -603,6 +603,74 @@ extern "C" __global__ void cross_entropy_bwd_f32(
     }
 }
 
+// Masked cross-entropy: weights[row] in [0, 1] (0 = prompt/context token).
+// Writes weighted per-row CE losses; host divides by sum(weights).
+extern "C" __global__ void cross_entropy_masked_fwd_f32(
+    const float* __restrict__ logits, const int* __restrict__ targets,
+    const float* __restrict__ weights, float* __restrict__ losses,
+    int t, int v) {
+    __shared__ float red[256];
+    int row = blockIdx.x;
+    if (row >= t) {
+        return;
+    }
+    const float* lr = logits + (long long)row * v;
+    float local_max = -CUDART_INF_F;
+    for (int j = threadIdx.x; j < v; j += blockDim.x) {
+        local_max = fmaxf(local_max, lr[j]);
+    }
+    float mx = block_reduce_max(local_max, red);
+    float local_sum = 0.0f;
+    for (int j = threadIdx.x; j < v; j += blockDim.x) {
+        local_sum += expf(lr[j] - mx);
+    }
+    float sum = block_reduce_sum(local_sum, red);
+    if (threadIdx.x == 0) {
+        losses[row] = weights[row] * ((mx + logf(sum)) - lr[targets[row]]);
+    }
+}
+
+// Masked cross-entropy backward:
+// dlogits[row] = grad_scale * inv_denom * weights[row] * (softmax - onehot).
+extern "C" __global__ void cross_entropy_masked_bwd_f32(
+    const float* __restrict__ logits, const int* __restrict__ targets,
+    const float* __restrict__ weights, float* __restrict__ dlogits,
+    int t, int v, float grad_scale, float inv_denom) {
+    __shared__ float red[256];
+    int row = blockIdx.x;
+    if (row >= t) {
+        return;
+    }
+    const float* lr = logits + (long long)row * v;
+    float* dr = dlogits + (long long)row * v;
+    float w = weights[row];
+    if (w == 0.0f) {
+        for (int j = threadIdx.x; j < v; j += blockDim.x) {
+            dr[j] = 0.0f;
+        }
+        return;
+    }
+    float local_max = -CUDART_INF_F;
+    for (int j = threadIdx.x; j < v; j += blockDim.x) {
+        local_max = fmaxf(local_max, lr[j]);
+    }
+    float mx = block_reduce_max(local_max, red);
+    float local_sum = 0.0f;
+    for (int j = threadIdx.x; j < v; j += blockDim.x) {
+        local_sum += expf(lr[j] - mx);
+    }
+    float sum = block_reduce_sum(local_sum, red);
+    float factor = grad_scale * inv_denom * w;
+    int tgt = targets[row];
+    for (int j = threadIdx.x; j < v; j += blockDim.x) {
+        float p = expf(lr[j] - mx) / sum;
+        if (j == tgt) {
+            p -= 1.0f;
+        }
+        dr[j] = factor * p;
+    }
+}
+
 extern "C" __global__ void adamw_step_f32(
     float* __restrict__ param, const float* __restrict__ grad,
     float* __restrict__ m, float* __restrict__ v, int n, float lr,

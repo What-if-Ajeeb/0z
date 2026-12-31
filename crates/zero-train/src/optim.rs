@@ -3,6 +3,89 @@
 const OPT_STATE_MAGIC: [u8; 8] = *b"0ZOPT\0\0\0";
 const OPT_STATE_VERSION: u32 = 1;
 
+/// Serialize optimizer moments + step counter into the `.opt` sidecar format.
+/// Shared by the CPU `AdamW` and the GPU `DeviceTrainer`.
+pub fn encode_optimizer_state(step_count: u64, m: &[Vec<f32>], v: &[Vec<f32>]) -> Vec<u8> {
+    assert_eq!(m.len(), v.len(), "optimizer state m/v length mismatch");
+    let mut out = Vec::new();
+    out.extend_from_slice(&OPT_STATE_MAGIC);
+    out.extend_from_slice(&OPT_STATE_VERSION.to_le_bytes());
+    out.extend_from_slice(&step_count.to_le_bytes());
+    out.extend_from_slice(&(m.len() as u32).to_le_bytes());
+    for (mi, vi) in m.iter().zip(v.iter()) {
+        assert_eq!(mi.len(), vi.len());
+        out.extend_from_slice(&(mi.len() as u32).to_le_bytes());
+        for &x in mi {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+        for &x in vi {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// Decode a `.opt` sidecar, validating tensor sizes against `expected_lens`.
+pub fn decode_optimizer_state(
+    bytes: &[u8],
+    expected_lens: &[usize],
+) -> Result<(u64, Vec<Vec<f32>>, Vec<Vec<f32>>), String> {
+    let mut off = 0usize;
+    let take = |off: &mut usize, n: usize| -> Result<&[u8], String> {
+        if *off + n > bytes.len() {
+            return Err("optimizer state truncated".into());
+        }
+        let s = &bytes[*off..*off + n];
+        *off += n;
+        Ok(s)
+    };
+    let read_u32 = |off: &mut usize| -> Result<u32, String> {
+        Ok(u32::from_le_bytes(take(off, 4)?.try_into().unwrap()))
+    };
+    let read_u64 = |off: &mut usize| -> Result<u64, String> {
+        Ok(u64::from_le_bytes(take(off, 8)?.try_into().unwrap()))
+    };
+    if take(&mut off, 8)? != OPT_STATE_MAGIC {
+        return Err("bad optimizer state magic".into());
+    }
+    let version = read_u32(&mut off)?;
+    if version != OPT_STATE_VERSION {
+        return Err(format!("unsupported optimizer state version {version}"));
+    }
+    let step_count = read_u64(&mut off)?;
+    let n = read_u32(&mut off)? as usize;
+    if n != expected_lens.len() {
+        return Err(format!(
+            "optimizer state has {n} tensors, model has {}",
+            expected_lens.len()
+        ));
+    }
+    let mut m = Vec::with_capacity(n);
+    let mut v = Vec::with_capacity(n);
+    for (i, &len) in expected_lens.iter().enumerate() {
+        let got = read_u32(&mut off)? as usize;
+        if got != len {
+            return Err(format!(
+                "optimizer state tensor {i} has {got} params, model has {len}"
+            ));
+        }
+        let mut mi = Vec::with_capacity(len);
+        for _ in 0..len {
+            mi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
+        }
+        let mut vi = Vec::with_capacity(len);
+        for _ in 0..len {
+            vi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
+        }
+        m.push(mi);
+        v.push(vi);
+    }
+    if off != bytes.len() {
+        return Err("trailing bytes in optimizer state".into());
+    }
+    Ok((step_count, m, v))
+}
+
 #[derive(Debug, Clone)]
 pub struct AdamWConfig {
     pub lr: f32,
@@ -46,80 +129,13 @@ impl AdamW {
     /// Serialize AdamW moments and step counter into a self-contained byte
     /// stream for checkpoint resume (stored as a `.opt` sidecar next to `.0z`).
     pub fn state_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&OPT_STATE_MAGIC);
-        out.extend_from_slice(&OPT_STATE_VERSION.to_le_bytes());
-        out.extend_from_slice(&self.step_count.to_le_bytes());
-        out.extend_from_slice(&(self.m.len() as u32).to_le_bytes());
-        for (mi, vi) in self.m.iter().zip(self.v.iter()) {
-            assert_eq!(mi.len(), vi.len());
-            out.extend_from_slice(&(mi.len() as u32).to_le_bytes());
-            for &x in mi {
-                out.extend_from_slice(&x.to_le_bytes());
-            }
-            for &x in vi {
-                out.extend_from_slice(&x.to_le_bytes());
-            }
-        }
-        out
+        encode_optimizer_state(self.step_count, &self.m, &self.v)
     }
 
     /// Restore moments and step counter from [`state_bytes`]. The tensor sizes
     /// must match `expected_lens` (from the model weights being resumed).
     pub fn load_state_bytes(&mut self, bytes: &[u8], expected_lens: &[usize]) -> Result<(), String> {
-        let mut off = 0usize;
-        let take = |off: &mut usize, n: usize| -> Result<&[u8], String> {
-            if *off + n > bytes.len() {
-                return Err("optimizer state truncated".into());
-            }
-            let s = &bytes[*off..*off + n];
-            *off += n;
-            Ok(s)
-        };
-        let read_u32 = |off: &mut usize| -> Result<u32, String> {
-            Ok(u32::from_le_bytes(take(off, 4)?.try_into().unwrap()))
-        };
-        let read_u64 = |off: &mut usize| -> Result<u64, String> {
-            Ok(u64::from_le_bytes(take(off, 8)?.try_into().unwrap()))
-        };
-        if take(&mut off, 8)? != OPT_STATE_MAGIC {
-            return Err("bad optimizer state magic".into());
-        }
-        let version = read_u32(&mut off)?;
-        if version != OPT_STATE_VERSION {
-            return Err(format!("unsupported optimizer state version {version}"));
-        }
-        let step_count = read_u64(&mut off)?;
-        let n = read_u32(&mut off)? as usize;
-        if n != expected_lens.len() {
-            return Err(format!(
-                "optimizer state has {n} tensors, model has {}",
-                expected_lens.len()
-            ));
-        }
-        let mut m = Vec::with_capacity(n);
-        let mut v = Vec::with_capacity(n);
-        for (i, &len) in expected_lens.iter().enumerate() {
-            let got = read_u32(&mut off)? as usize;
-            if got != len {
-                return Err(format!(
-                    "optimizer state tensor {i} has {got} params, model has {len}"
-                ));
-            }
-            let mut mi = Vec::with_capacity(len);
-            for _ in 0..len {
-                mi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
-            }
-            let mut vi = Vec::with_capacity(len);
-            for _ in 0..len {
-                vi.push(f32::from_le_bytes(take(&mut off, 4)?.try_into().unwrap()));
-            }
-            m.push(mi);
-            v.push(vi);
-        }
-        if off != bytes.len() {
-            return Err("trailing bytes in optimizer state".into());
-        }
+        let (step_count, m, v) = decode_optimizer_state(bytes, expected_lens)?;
         self.m = m;
         self.v = v;
         self.step_count = step_count;

@@ -120,7 +120,9 @@ fn kernels_elementwise_and_memory_ops() {
     let mut p0 = rand_vec(5, n);
     let g0 = rand_vec(6, n);
     let mut m0 = rand_vec(7, n);
-    let mut v0 = rand_vec(8, n);
+    // Second moments are non-negative in real training; abs() keeps the host
+    // reference finite so the parity check is meaningful.
+    let mut v0: Vec<f32> = rand_vec(8, n).into_iter().map(|x| x.abs()).collect();
     let p = upload(&dev, &p0);
     let g = upload(&dev, &g0);
     let m = upload(&dev, &m0);

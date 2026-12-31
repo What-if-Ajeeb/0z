@@ -394,31 +394,81 @@ impl TrainBackend for GpuBackend {
         &self,
         logits: &GpuBuf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         t: usize,
         v: usize,
     ) -> BResult<f32> {
+        if targets.len() != t {
+            return Err("gpu backend ce_fwd: targets length mismatch".into());
+        }
+        let weights: Vec<f32> = match mask {
+            Some(m) => {
+                if m.len() != t {
+                    return Err("gpu backend ce_fwd: mask length mismatch".into());
+                }
+                m.to_vec()
+            }
+            None => vec![1.0; t],
+        };
+        let denom: f32 = weights.iter().sum();
+        if denom <= 0.0 {
+            return Ok(0.0);
+        }
         let tb = self.upload_i32(targets)?;
+        let wb = self.upload(&weights)?;
         let losses = self.wrap(self.dev.alloc_zeroed(t * 4).map_err(err)?);
         self.dev
-            .cross_entropy_fwd_f32(logits.buf(), tb.buf(), losses.buf(), t, v)
+            .cross_entropy_masked_fwd_f32(
+                logits.buf(),
+                tb.buf(),
+                wb.buf(),
+                losses.buf(),
+                t,
+                v,
+            )
             .map_err(err)?;
         let mut host = vec![0.0f32; t];
         losses.buf().copy_to_f32(&mut host).map_err(err)?;
-        Ok(host.iter().sum::<f32>() / t as f32)
+        Ok(host.iter().sum::<f32>() / denom)
     }
 
     fn cross_entropy_bwd(
         &self,
         logits: &GpuBuf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         dlogits: &mut GpuBuf,
         t: usize,
         v: usize,
         grad_scale: f32,
     ) -> BResult<()> {
+        if targets.len() != t {
+            return Err("gpu backend ce_bwd: targets length mismatch".into());
+        }
+        let weights: Vec<f32> = match mask {
+            Some(m) => {
+                if m.len() != t {
+                    return Err("gpu backend ce_bwd: mask length mismatch".into());
+                }
+                m.to_vec()
+            }
+            None => vec![1.0; t],
+        };
+        let denom: f32 = weights.iter().sum();
+        let inv_denom = if denom > 0.0 { 1.0 / denom } else { 0.0 };
         let tb = self.upload_i32(targets)?;
+        let wb = self.upload(&weights)?;
         self.dev
-            .cross_entropy_bwd_f32(logits.buf(), tb.buf(), dlogits.buf(), t, v, grad_scale)
+            .cross_entropy_masked_bwd_f32(
+                logits.buf(),
+                tb.buf(),
+                wb.buf(),
+                dlogits.buf(),
+                t,
+                v,
+                grad_scale,
+                inv_denom,
+            )
             .map_err(err)
     }
 

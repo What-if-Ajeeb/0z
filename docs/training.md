@@ -190,10 +190,57 @@ repository was built and tested there:
 
 Limitations: this is a tiny synthetic model; it memorizes small patterns and
 does not reliably generalize arithmetic. Real 1.5B pretraining (30B tokens) is
-still blocked by the absence of local GPU/RAM and a corpus; the 8×A100 stage
+still blocked by the absence of a corpus and GPU capacity: the 8×A100 stage
 recipes are prepared but have not been executed here. The CPU `0z train`
-executes all four stages end-to-end; `0z train-gpu` is still the earlier CUDA
-window trainer (no staged recipe/JSONL resume wiring yet), so the 8×A100
-recipes are deployment targets rather than locally verified GPU runs.
+executes all four stages end-to-end.
 Post-training currently implements SFT; preference optimization (DPO) is not
 part of this change.
+
+
+## Colab T4 GPU verification (2026-12-31)
+
+The Colab runtime was switched to a Tesla T4 (15,360 MiB, driver 580.82.07,
+CUDA 13.0). `zero-gpu` builds with `CUDA_ARCH=compute_75` (T4 is sm_75):
+
+```bash
+PATH=/root/.cargo/bin:/usr/local/cuda/bin:$PATH CUDA_ARCH=compute_75 \
+  cargo build --release -p zero-cli --features zero-gpu/cuda
+```
+
+GPU path additions in `0z train-gpu` / `zero-train` / `zero-gpu`:
+- Same staged data pipeline as CPU `0z train`: `.0zdata` windows,
+  `--stage posttrain|finetune` JSONL with shared chat template + assistant-only
+  prompt masking, `--val-data` masked validation loss, shuffle, batch × grad
+  accumulation with token-weighted averaging, cosine/warmup LR schedule.
+- Masked cross-entropy CUDA kernels (`cross_entropy_masked_{fwd,bwd}_f32`) and
+  backend/device-graph masked forward/backward/eval paths.
+- `--resume FILE.0z` plus `.opt` AdamW sidecar save/load on the device trainer,
+  `--save`, `--save-every`, `--checkpoint-dir` and periodic/final checkpoints.
+
+Verified on the T4:
+- `cargo test -p zero-gpu --features cuda -- --nocapture`: 5/5 kernel parity
+  tests pass (also fixed the AdamW kernel test to use non-negative second
+  moments so its host reference is finite).
+- `cargo test -p zero-train --test gpu_device --features zero-gpu/cuda --
+  --nocapture`: 2/2 pass, now also covering masked SFT loss/gradients and
+  optimizer-state save/restore resume parity against the CPU tape trainer.
+- Real T4 fine-tune of `demo-v2` with the same replay-mixed recipe as the CPU
+  run (260 examples = 195 chat/code + 65 multiply, 700 steps, lr 1e-4,
+  lr_min 1e-5, warmup 20, seq_len 128, batch 1 × accum 1, shuffle, seed 42,
+  gradient checkpointing on): 9.3 s on the T4. Held-out multiply loss
+  1.0898 -> 0.0769 (CPU run was 0.0767), held-out exact 3/16 -> 15/16
+  (only `6 * 6 -> 42` wrong), `eval_demo.py` 11/11, `0z-harness` PASS,
+  `0z swe-bench` 2/56 (same as the Colab CPU run for `demo-v3`).
+- The `.0z` + `.opt` sidecar resume was also exercised on GPU: resuming at
+  global step 700 loaded the optimizer state and continued to step 701.
+- Checkpoint downloaded to `/tmp/opencode/demo-v3-t4.0z`
+  (SHA-256 `a350e50a9022eb988631ccbd81abb929df43ccff70e3d0b6ea619dcfc96d342d`)
+  and `/tmp/opencode/demo-v3-t4.0z.opt`
+  (SHA-256 `d952ec35228f63c35304ca8d911fa136d9ae3c8fa6d962a9a6712c0b01ae3a32`);
+  the local server loads it and scores 11/11 on `eval_demo.py`.
+
+Still honest about scale: this run fine-tunes the tiny `0z-chat` demo model
+(~1.1 MB `.0z`) that fits on a T4 in fp32. It is not the 0z-v0 1.5B run — full
+1.5B fp32 weights + grads + AdamW moments exceed 15 GiB, the requester has no
+30B-token corpus yet, and mixed-precision/bf16 GPU training is not implemented.
+The 8×A100 recipes remain deployment targets.

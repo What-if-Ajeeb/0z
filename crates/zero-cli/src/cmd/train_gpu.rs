@@ -1,79 +1,194 @@
 //! `0z train-gpu` — device-backed training loop (CUDA via `zero-gpu`).
 //!
 //! Uses the same buffer-based training graph as the CPU parity tests, but maps
-//! every op to our own CUDA kernels. Gradient checkpointing is enabled by
-//! default (disable with `--no-checkpoint`).
+//! every op to our own CUDA kernels. Supports the same staged pipeline as
+//! `0z train`: token-shard pretraining/midtraining, JSONL/shards SFT with
+//! prompt masking, `--resume` (`.0z` + `.opt` sidecar), batch accumulation,
+//! cosine LR schedule, validation loss and periodic checkpoints.
+//! Gradient checkpointing is enabled by default (disable with `--no-checkpoint`).
+
+use std::path::Path;
 
 use zero_core::{ModelConfig, Rng};
+use zero_format::ModelFile;
 use zero_model::Weights;
+use zero_tokenizer::BpeVocab;
 use zero_train::{AdamWConfig, DeviceTrainer, GpuBackend};
 
-use super::train::{load_shard_tokens, parse, resolve_files, synthetic_tokens, Args};
+use super::train::{
+    build_doc_samples, build_window_samples, final_save_path, load_jsonl_samples,
+    load_shard_tokens, parse, periodic_save_path, resolve_files, save_model, scheduled_lr,
+    synthetic_tokens, DataKind, Sample, SampleSource, SourceKind,
+};
 
 const USAGE: &str = "\
-usage: 0z train-gpu --config FILE [--data FILE.0zdata] [--steps N] [--seq-len N]
-                    [--lr F] [--weight-decay F] [--grad-clip F] [--seed N]
-                    [--save FILE.0z] [--log-every N] [--device N]
-                    [--no-checkpoint]";
+usage: 0z train-gpu --config FILE [--data FILE.0zdata|DIR|FILE.jsonl]... [--steps N]
+                    [--seq-len N] [--stride N] [--batch-size N] [--grad-accum N]
+                    [--lr F] [--lr-min F] [--warmup N] [--total-steps N]
+                    [--weight-decay F] [--grad-clip F] [--seed N]
+                    [--stage pretrain|midtrain|posttrain|finetune]
+                    [--train-config FILE] [--resume FILE.0z] [--save FILE.0z]
+                    [--checkpoint-dir DIR] [--save-every N] [--log-every N]
+                    [--by-doc] [--shuffle] [--vocab FILE.0ztok] [--mask-prompt]
+                    [--val-data FILE.0zdata|DIR|FILE.jsonl]... [--eval-every N]
+                    [--device N] [--no-checkpoint]";
 
-fn run_inner(a: Args) -> i32 {
+fn save_gpu_checkpoint(
+    trainer: &DeviceTrainer<GpuBackend>,
+    path: &str,
+    with_opt: bool,
+) -> Result<(), String> {
+    let host = trainer.weights_to_host().map_err(|e| e.to_string())?;
+    save_model(&host, &trainer.cfg, path)?;
+    if with_opt {
+        let opt_path = format!("{path}.opt");
+        let tmp = format!("{opt_path}.tmp");
+        std::fs::write(&tmp, trainer.optimizer_state()?).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &opt_path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
+    let a = parse(args).map_err(|e| (2, e))?;
     let Some(config_path) = &a.config else {
-        eprintln!("--config is required\n{USAGE}");
-        return 2;
+        return Err((2, "--config is required (or set model_config in --train-config)".into()));
     };
-    let cfg_src = match std::fs::read_to_string(config_path) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("cannot read config {config_path}: {e}");
-            return 1;
-        }
-    };
-    let cfg = match ModelConfig::from_toml_str(&cfg_src) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("config error: {e}");
-            return 1;
-        }
-    };
+    let cfg_src = std::fs::read_to_string(config_path)
+        .map_err(|e| (1, format!("cannot read config {config_path}: {e}")))?;
+    let cfg = ModelConfig::from_toml_str(&cfg_src)
+        .map_err(|e| (1, format!("config error: {e}")))?;
     if a.seq_len > cfg.context_len {
-        eprintln!("--seq-len {} exceeds model context_len {}", a.seq_len, cfg.context_len);
-        return 2;
+        return Err((
+            2,
+            format!("--seq-len {} exceeds model context_len {}", a.seq_len, cfg.context_len),
+        ));
+    }
+    let max_len = if a.seq_len_explicit { a.seq_len } else { cfg.context_len };
+    if max_len == 0 {
+        return Err((2, "effective sequence length is 0".into()));
     }
 
-    let tokens: Vec<u32> = if !a.data.is_empty() {
-        let (files, _) = match resolve_files(&a.data, "train") {
-            Ok(v) => v,
-            Err(e) => {
-                eprintln!("{e}");
-                return 1;
-            }
-        };
-        match load_shard_tokens(&files, &cfg) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("{e}");
-                return 1;
-            }
+    let vocab: Option<BpeVocab> = match &a.vocab {
+        Some(path) => Some(
+            BpeVocab::load(path)
+                .map_err(|e| (1, format!("cannot load vocab {path}: {e}")))?,
+        ),
+        None => None,
+    };
+
+    // Data setup mirrors the CPU staged trainer exactly.
+    let (data_files, data_kind) = if a.data.is_empty() {
+        if a.stage.is_supervised() {
+            return Err((
+                1,
+                format!(
+                    "--stage {} requires --data FILE/DIR (JSONL chat or tokenized shards)",
+                    a.stage
+                ),
+            ));
         }
+        (Vec::new(), DataKind::Shards)
     } else {
-        synthetic_tokens(cfg.vocab_size, a.seq_len, a.steps)
+        resolve_files(&a.data, "train").map_err(|e| (1, e))?
     };
-    if tokens.len() < a.seq_len + 1 {
-        eprintln!(
-            "not enough tokens: need at least {} (seq_len + 1), have {}",
-            a.seq_len + 1,
-            tokens.len()
-        );
-        return 1;
+    let mut by_doc = a.by_doc;
+    let mut mask_prompt = a.mask_prompt;
+    if a.stage.is_supervised() && data_kind == DataKind::Shards {
+        by_doc = true;
+        mask_prompt = true;
+    }
+    if data_kind == DataKind::Jsonl {
+        if !a.stage.is_supervised() {
+            return Err((
+                2,
+                format!(
+                    "--stage {} does not accept JSONL chat data; use --stage posttrain or finetune",
+                    a.stage
+                ),
+            ));
+        }
+        if vocab.is_none() {
+            return Err((2, "JSONL chat training requires --vocab FILE.0ztok".into()));
+        }
     }
 
-    let be = match GpuBackend::open(a.device) {
-        Ok(be) => be,
-        Err(e) => {
-            eprintln!("cannot open CUDA device {}: {e}", a.device);
-            return 1;
-        }
+    let data_tokens: Vec<u32> = if data_files.is_empty() {
+        synthetic_tokens(cfg.vocab_size, a.seq_len, a.steps)
+    } else if data_kind == DataKind::Shards {
+        load_shard_tokens(&data_files, &cfg).map_err(|e| (1, e))?
+    } else {
+        Vec::new()
     };
+
+    let train_samples: Vec<Sample> = if data_kind == DataKind::Jsonl {
+        load_jsonl_samples(
+            &data_files,
+            vocab.as_ref().expect("validated vocab"),
+            &cfg,
+            max_len,
+        )
+        .map_err(|e| (1, e))?
+    } else if by_doc {
+        build_doc_samples(&data_tokens, max_len, mask_prompt, vocab.as_ref())
+    } else {
+        Vec::new()
+    };
+
+    let kind = if data_kind == DataKind::Jsonl || by_doc {
+        if train_samples.is_empty() {
+            return Err((1, "no training samples produced (check --by-doc/--mask-prompt/data)".into()));
+        }
+        SourceKind::Samples { samples: train_samples }
+    } else {
+        if data_tokens.len() < a.seq_len + 1 {
+            return Err((
+                1,
+                format!(
+                    "not enough tokens: need at least {} (seq_len + 1), have {}",
+                    a.seq_len + 1,
+                    data_tokens.len()
+                ),
+            ));
+        }
+        let stride = if a.stride > 0 { a.stride.min(a.seq_len) } else { a.seq_len };
+        let max_start = data_tokens.len() - a.seq_len - 1;
+        let count = max_start / stride + 1;
+        SourceKind::Windows { tokens: data_tokens, seq_len: a.seq_len, stride, count }
+    };
+
+    let mut rng = Rng::new(a.seed);
+    let mut source = SampleSource::new(kind, a.shuffle, &mut rng).map_err(|e| (1, e))?;
+
+    let mut val_samples: Vec<Sample> = Vec::new();
+    if !a.val_data.is_empty() {
+        let (val_files, val_kind) = resolve_files(&a.val_data, "val").map_err(|e| (1, e))?;
+        if val_kind == DataKind::Jsonl {
+            if !a.stage.is_supervised() {
+                return Err((2, "JSONL validation data requires --stage posttrain or finetune".into()));
+            }
+            val_samples = load_jsonl_samples(
+                &val_files,
+                vocab.as_ref().expect("validated vocab"),
+                &cfg,
+                max_len,
+            )
+            .map_err(|e| (1, e))?;
+        } else {
+            let vtokens = load_shard_tokens(&val_files, &cfg).map_err(|e| (1, e))?;
+            if by_doc || mask_prompt {
+                val_samples = build_doc_samples(&vtokens, max_len, mask_prompt, vocab.as_ref());
+            } else {
+                build_window_samples(&vtokens, a.seq_len, a.stride, &mut val_samples);
+            }
+        }
+        if val_samples.is_empty() {
+            return Err((1, "validation data produced no samples".into()));
+        }
+    }
+
+    let be = GpuBackend::open(a.device)
+        .map_err(|e| (1, format!("cannot open CUDA device {}: {e}", a.device)))?;
     println!(
         "device [{}] {}  (checkpoint={})",
         be.device().info().ordinal,
@@ -81,101 +196,192 @@ fn run_inner(a: Args) -> i32 {
         if a.checkpoint { "on" } else { "off" }
     );
 
-    let mut rng = Rng::new(a.seed);
-    let weights = Weights::random(&cfg, &mut rng);
+    let weights = if let Some(path) = &a.resume {
+        let bytes = std::fs::read(path)
+            .map_err(|e| (1, format!("cannot read resume file {path}: {e}")))?;
+        let file = ModelFile::parse(&bytes)
+            .map_err(|e| (1, format!("cannot parse resume file {path}: {e}")))?;
+        let w = Weights::from_model_file_with_config(&file, &cfg)
+            .map_err(|e| (1, format!("cannot load resume weights {path}: {e}")))?;
+        println!("resumed weights from {path}");
+        w
+    } else {
+        Weights::random(&cfg, &mut rng)
+    };
     let opt_cfg = AdamWConfig {
         lr: a.lr,
+        beta1: a.beta1,
+        beta2: a.beta2,
+        eps: a.eps,
         weight_decay: a.weight_decay,
         grad_clip: a.grad_clip,
-        ..AdamWConfig::default()
     };
-    let mut trainer =
-        match DeviceTrainer::new(be, cfg.clone(), &weights, opt_cfg, a.checkpoint) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("cannot initialize trainer on device: {e}");
-                return 1;
+    let mut trainer = DeviceTrainer::new(be, cfg.clone(), &weights, opt_cfg, a.checkpoint)
+        .map_err(|e| (1, format!("cannot initialize trainer on device: {e}")))?;
+    if let Some(path) = &a.resume {
+        let opt_path = format!("{path}.opt");
+        if a.checkpoint {
+            match std::fs::read(&opt_path) {
+                Ok(bytes) => match trainer.load_optimizer_state(&bytes) {
+                    Ok(()) => {
+                        println!(
+                            "resumed optimizer state from {opt_path} at step {}",
+                            trainer.steps
+                        );
+                    }
+                    Err(e) => return Err((1, format!("cannot load optimizer state {opt_path}: {e}"))),
+                },
+                Err(_) => {
+                    println!("no optimizer state sidecar at {opt_path}; starting fresh optimizer");
+                }
             }
-        };
+        }
+    }
 
-    let max_start = tokens.len() - a.seq_len - 1;
-    let mut start = 0usize;
+    let global_start = trainer.steps;
+    let schedule_total = a.total_steps.unwrap_or(global_start + a.steps);
+    let batch_total = a
+        .batch_size
+        .checked_mul(a.grad_accum)
+        .ok_or((2, "--batch-size * --grad-accum overflow".to_string()))?;
+    let data_len = source.len();
+    let uses_windows = data_kind == DataKind::Shards && !by_doc && !a.data.is_empty();
+    println!(
+        "stage={} data={} samples={} val_samples={} seq_len={} batch_size={} grad_accum={} effective_batch={} shuffle={} mask_prompt={} global_start={} schedule_total={}",
+        a.stage,
+        if data_files.is_empty() { "synthetic".to_string() } else { format!("{data_kind:?}") },
+        data_len,
+        val_samples.len(),
+        if uses_windows { a.seq_len } else { max_len },
+        a.batch_size,
+        a.grad_accum,
+        batch_total,
+        a.shuffle,
+        mask_prompt || data_kind == DataKind::Jsonl,
+        global_start,
+        schedule_total
+    );
+
+    let eval_val = |trainer: &DeviceTrainer<GpuBackend>, max_samples: usize| -> Option<f32> {
+        if val_samples.is_empty() {
+            return None;
+        }
+        let mut sum = 0.0f32;
+        let mut n = 0usize;
+        for s in val_samples.iter().take(max_samples) {
+            match trainer.eval_loss_masked(&s.input, &s.targets, s.mask.as_deref()) {
+                Ok(v) => {
+                    sum += v;
+                    n += 1;
+                }
+                Err(e) => {
+                    eprintln!("val eval failed: {e}");
+                    return None;
+                }
+            }
+        }
+        if n == 0 {
+            None
+        } else {
+            Some(sum / n as f32)
+        }
+    };
+
+    if let Some(vloss) = eval_val(&trainer, usize::MAX) {
+        println!("initial val_loss={vloss:.4} val_samples={}", val_samples.len());
+    }
+
+    let mut tokens_seen = 0usize;
     let mut first_loss = None;
     let mut last_loss = 0.0f32;
     let mut last_norm = 0.0f32;
 
     for step in 1..=a.steps {
-        if start > max_start {
-            start = 0;
+        let global_step = global_start + step;
+        let lr = scheduled_lr(global_step, schedule_total, a.lr, a.lr_min, a.warmup);
+        trainer.opt_cfg.lr = lr;
+
+        let mut batch: Vec<Sample> = Vec::with_capacity(batch_total);
+        for _ in 0..batch_total {
+            batch.push(source.next_cyclic(&mut rng));
         }
-        let input = tokens[start..start + a.seq_len].to_vec();
-        let targets = tokens[start + 1..start + 1 + a.seq_len].to_vec();
-        start += a.seq_len;
-        if start > max_start {
-            start = 0;
-        }
-        let stats = match trainer.train_step(&input, &targets) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("step {step} failed: {e}");
-                return 1;
-            }
-        };
+        let refs: Vec<(&[u32], &[u32], Option<&[f32]>)> = batch
+            .iter()
+            .map(|s| (s.input.as_slice(), s.targets.as_slice(), s.mask.as_deref()))
+            .collect();
+        let stats = trainer
+            .train_batch_masked(&refs)
+            .map_err(|e| (1, format!("step {step} failed: {e}")))?;
+
+        tokens_seen += stats.tokens;
         if first_loss.is_none() {
             first_loss = Some(stats.loss);
         }
         last_loss = stats.loss;
         last_norm = stats.grad_norm;
         if step == 1 || step == a.steps || step % a.log_every == 0 {
+            let eval_note = if a.eval_every > 0 && step % a.eval_every == 0 {
+                match eval_val(&trainer, 64) {
+                    Some(v) => format!(" val_loss={v:.4}"),
+                    None => String::new(),
+                }
+            } else {
+                String::new()
+            };
             println!(
-                "step {step}/{} loss={:.4} grad_norm={:.3} tokens={}",
-                a.steps, stats.loss, stats.grad_norm, stats.tokens
+                "step {step}/{} loss={:.4} grad_norm={:.3} tokens={}{}",
+                a.steps, stats.loss, stats.grad_norm, stats.tokens, eval_note
             );
+        }
+        if a.save_every > 0 && step % a.save_every == 0 && step != a.steps {
+            if let Some(path) = periodic_save_path(&a, global_step) {
+                save_gpu_checkpoint(&trainer, &path, a.checkpoint)
+                    .map_err(|e| (1, format!("checkpoint save failed: {e}")))?;
+                println!("saved checkpoint to {path} at step {global_step}");
+            }
         }
     }
 
     println!(
-        "done: steps={} tokens_seen={} first_loss={:.4} last_loss={:.4} grad_norm={:.3}",
+        "done: stage={} steps={} global_step={} tokens_seen={} first_loss={:.4} last_loss={:.4} grad_norm={:.3} data_samples={} epochs={}",
+        a.stage,
         a.steps,
-        a.steps as usize * a.seq_len,
+        global_start + a.steps,
+        tokens_seen,
         first_loss.unwrap_or(0.0),
         last_loss,
-        last_norm
+        last_norm,
+        data_len,
+        source.epochs
     );
 
-    if let Some(path) = &a.save {
-        let host = match trainer.weights_to_host() {
-            Ok(w) => w,
-            Err(e) => {
-                eprintln!("cannot download weights: {e}");
-                return 1;
-            }
-        };
-        let writer = host.to_model_writer(&trainer.cfg, &trainer.cfg.to_toml());
-        match writer.finish() {
-            Ok(bytes) => match std::fs::write(path, bytes) {
-                Ok(()) => println!("saved model to {path}"),
-                Err(e) => {
-                    eprintln!("cannot write {path}: {e}");
-                    return 1;
-                }
-            },
-            Err(e) => {
-                eprintln!("serialize failed: {e}");
-                return 1;
+    if let Some(vloss) = eval_val(&trainer, usize::MAX) {
+        println!("final val_loss={vloss:.4} val_samples={}", val_samples.len());
+    }
+
+    if let Some(path) = final_save_path(&a) {
+        if let Some(parent) = Path::new(&path).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| (1, format!("cannot create checkpoint dir: {e}")))?;
             }
         }
+        save_gpu_checkpoint(&trainer, &path, a.checkpoint)
+            .map_err(|e| (1, format!("cannot write {path}: {e}")))?;
+        println!("saved model to {path}");
     }
-    0
+    Ok(())
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let a = match parse(args) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}\n{USAGE}");
-            return 2;
+    match run_inner(args) {
+        Ok(()) => 0,
+        Err((code, msg)) => {
+            eprintln!("{msg}");
+            if code == 2 {
+                eprintln!("{USAGE}");
+            }
+            code
         }
-    };
-    run_inner(a)
+    }
 }

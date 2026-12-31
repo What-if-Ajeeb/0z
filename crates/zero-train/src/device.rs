@@ -410,6 +410,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         grads: &mut [B::Buf],
         bp: &BlockIdx,
         t: usize,
+        loss_scale: f32,
     ) -> BResult<B::Buf> {
         let cfg = self.cfg;
         let be = self.be;
@@ -510,7 +511,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
             cfg.top_k,
             cfg.aux_load_balance,
             cfg.router_z_loss,
-            1.0,
+            loss_scale,
             &mut dlogits,
         );
         let dlogits_buf = be.upload(&dlogits)?;
@@ -546,6 +547,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         &self,
         x_in: &B::Buf,
         targets: &[u32],
+        mask: Option<&[f32]>,
         b: usize,
         l: usize,
         t: usize,
@@ -661,7 +663,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
                     false,
                 )?;
             }
-            let loss = be.cross_entropy_fwd(&logits, targets, t, vocab)?;
+            let loss = be.cross_entropy_fwd(&logits, targets, mask, t, vocab)?;
             Some(HeadCache { hf, logits, loss })
         } else {
             None
@@ -691,6 +693,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         l: usize,
         t: usize,
         head_grad: Option<&B::Buf>,
+        loss_scale: f32,
     ) -> BResult<B::Buf> {
         let cfg = self.cfg;
         let be = self.be;
@@ -712,7 +715,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         let mut dmoe = be.alloc_zeros(t * d)?;
         be.copy(&mut dmoe, &dx3)?;
         be.scale(&mut dmoe, res)?;
-        let dx_moe = self.moe_backward(&cache.moe, &dmoe, grads, bp, t)?;
+        let dx_moe = self.moe_backward(&cache.moe, &dmoe, grads, bp, t, loss_scale)?;
 
         // h2 = rmsnorm(x2, ffn_norm): its output gradient is `dx_moe` only
         // (the residual gradient `dx3` bypasses the norm).
@@ -811,10 +814,30 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         grads: &mut [B::Buf],
         checkpoint: bool,
     ) -> BResult<StepStats> {
+        self.forward_backward_masked(input, targets, None, 1.0, grads, checkpoint)
+    }
+
+    /// Masked forward + backward. `mask` weights the cross-entropy targets
+    /// (0 = prompt/context tokens) and `loss_scale` scales the whole sample
+    /// loss/gradient (used for token-weighted batch accumulation).
+    pub fn forward_backward_masked(
+        &self,
+        input: &[u32],
+        targets: &[u32],
+        mask: Option<&[f32]>,
+        loss_scale: f32,
+        grads: &mut [B::Buf],
+        checkpoint: bool,
+    ) -> BResult<StepStats> {
         let cfg = self.cfg;
         let be = self.be;
         if input.is_empty() || input.len() != targets.len() {
             return Err("forward_backward: input/targets must be non-empty and equal length".into());
+        }
+        if let Some(m) = mask {
+            if m.len() != targets.len() {
+                return Err("forward_backward: mask length mismatch".into());
+            }
         }
         if grads.len() != self.params.len() {
             return Err("forward_backward: grads/params length mismatch".into());
@@ -839,10 +862,10 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         for seg in 0..n_segments {
             let b = seg / loops;
             let l = seg % loops;
-            let cache = self.segment_forward(&x, targets, b, l, t)?;
-            total_loss += cache.moe.routing.loss;
+            let cache = self.segment_forward(&x, targets, mask, b, l, t)?;
+            total_loss += cache.moe.routing.loss * loss_scale;
             if let Some(h) = &cache.head {
-                total_loss += h.loss * cache.ce_weight;
+                total_loss += h.loss * cache.ce_weight * loss_scale;
             }
             let next_x = cache.x_out.clone();
             if checkpoint {
@@ -861,7 +884,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
             let l = seg % loops;
             let bp = self.block_idx(b);
             let cache = if checkpoint {
-                self.segment_forward(&saved_inputs[seg], targets, b, l, t)?
+                self.segment_forward(&saved_inputs[seg], targets, mask, b, l, t)?
             } else {
                 saved_caches[seg].take().expect("segment cache must exist")
             };
@@ -874,10 +897,11 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
                 be.cross_entropy_bwd(
                     &head.logits,
                     targets,
+                    mask,
                     &mut dlogits,
                     t,
                     vocab,
-                    cache.ce_weight,
+                    cache.ce_weight * loss_scale,
                 )?;
                 let mut dhf = be.alloc_zeros(t * d)?;
                 if cfg.tie_embeddings {
@@ -906,7 +930,16 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
                 head_grad = Some(dx_ce);
             }
 
-            dx_out = self.segment_backward(&cache, &dx_out, grads, &bp, l, t, head_grad.as_ref())?;
+            dx_out = self.segment_backward(
+                &cache,
+                &dx_out,
+                grads,
+                &bp,
+                l,
+                t,
+                head_grad.as_ref(),
+                loss_scale,
+            )?;
         }
 
         // Embedding lookup backward: scatter-add into embed gradient.
@@ -917,10 +950,25 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
 
     /// Forward-only loss (router aux losses + deep-supervision CE).
     pub fn eval_loss(&self, input: &[u32], targets: &[u32]) -> BResult<f32> {
+        self.eval_loss_masked(input, targets, None)
+    }
+
+    /// Masked forward-only loss (validation SFT loss).
+    pub fn eval_loss_masked(
+        &self,
+        input: &[u32],
+        targets: &[u32],
+        mask: Option<&[f32]>,
+    ) -> BResult<f32> {
         let cfg = self.cfg;
         let be = self.be;
         if input.is_empty() || input.len() != targets.len() {
             return Err("eval_loss: input/targets must be non-empty and equal length".into());
+        }
+        if let Some(m) = mask {
+            if m.len() != targets.len() {
+                return Err("eval_loss: mask length mismatch".into());
+            }
         }
         let t = input.len();
         let d = cfg.d_model;
@@ -932,7 +980,7 @@ impl<'a, B: TrainBackend> DeviceGraph<'a, B> {
         for seg in 0..n_segments {
             let b = seg / loops;
             let l = seg % loops;
-            let cache = self.segment_forward(&x, targets, b, l, t)?;
+            let cache = self.segment_forward(&x, targets, mask, b, l, t)?;
             total_loss += cache.moe.routing.loss;
             if let Some(h) = &cache.head {
                 total_loss += h.loss * cache.ce_weight;
@@ -1005,30 +1053,27 @@ impl<B: TrainBackend> DeviceTrainer<B> {
     }
 
     pub fn eval_loss(&self, input: &[u32], targets: &[u32]) -> BResult<f32> {
-        let graph = DeviceGraph {
-            be: &self.be,
-            cfg: &self.cfg,
-            layout: &self.layout,
-            params: &self.params,
-        };
-        graph.eval_loss(input, targets)
+        self.eval_loss_masked(input, targets, None)
     }
 
-    pub fn train_step(&mut self, input: &[u32], targets: &[u32]) -> BResult<StepStats> {
-        let mut grads = Vec::with_capacity(self.params.len());
-        for p in &self.params {
-            grads.push(self.be.alloc_zeros(self.be.len(p))?);
-        }
+    pub fn eval_loss_masked(
+        &self,
+        input: &[u32],
+        targets: &[u32],
+        mask: Option<&[f32]>,
+    ) -> BResult<f32> {
         let graph = DeviceGraph {
             be: &self.be,
             cfg: &self.cfg,
             layout: &self.layout,
             params: &self.params,
         };
-        let mut stats = graph.forward_backward(input, targets, &mut grads, self.checkpoint)?;
+        graph.eval_loss_masked(input, targets, mask)
+    }
 
+    fn apply_optimizer_step(&mut self, grads: &[B::Buf]) -> BResult<f32> {
         let mut sum_sq = 0.0f64;
-        for g in &grads {
+        for g in grads {
             sum_sq += self.be.sum_sq(g)?;
         }
         let grad_norm = sum_sq.sqrt() as f32;
@@ -1068,8 +1113,131 @@ impl<B: TrainBackend> DeviceTrainer<B> {
                 grad_scale,
             )?;
         }
-        stats.grad_norm = grad_norm;
+        Ok(grad_norm)
+    }
+
+    pub fn train_step(&mut self, input: &[u32], targets: &[u32]) -> BResult<StepStats> {
+        self.train_step_masked(input, targets, None)
+    }
+
+    pub fn train_step_masked(
+        &mut self,
+        input: &[u32],
+        targets: &[u32],
+        mask: Option<&[f32]>,
+    ) -> BResult<StepStats> {
+        let mut grads = Vec::with_capacity(self.params.len());
+        for p in &self.params {
+            grads.push(self.be.alloc_zeros(self.be.len(p))?);
+        }
+        let graph = DeviceGraph {
+            be: &self.be,
+            cfg: &self.cfg,
+            layout: &self.layout,
+            params: &self.params,
+        };
+        let mut stats = graph.forward_backward_masked(
+            input,
+            targets,
+            mask,
+            1.0,
+            &mut grads,
+            self.checkpoint,
+        )?;
+        stats.grad_norm = self.apply_optimizer_step(&grads)?;
         Ok(stats)
+    }
+
+    /// One optimizer step over micro-batches, weighted by active target tokens
+    /// (matching `Trainer::train_batch_masked` on CPU).
+    pub fn train_batch_masked(
+        &mut self,
+        batch: &[(&[u32], &[u32], Option<&[f32]>)],
+    ) -> BResult<StepStats> {
+        if batch.is_empty() {
+            return Err("train_batch_masked: empty batch".into());
+        }
+        if batch.len() == 1 {
+            let (input, targets, mask) = batch[0];
+            return self.train_step_masked(input, targets, mask);
+        }
+        let active: Vec<f64> = batch
+            .iter()
+            .map(|&(_, targets, mask)| match mask {
+                Some(m) => m.iter().map(|&x| x.max(0.0) as f64).sum(),
+                None => targets.len() as f64,
+            })
+            .collect();
+        let total_weight: f64 = active.iter().sum();
+        if total_weight <= 0.0 {
+            return Ok(StepStats { loss: 0.0, grad_norm: 0.0, tokens: 0 });
+        }
+        let mut grads = Vec::with_capacity(self.params.len());
+        for p in &self.params {
+            grads.push(self.be.alloc_zeros(self.be.len(p))?);
+        }
+        let mut total_loss = 0.0f32;
+        let mut total_tokens = 0usize;
+        for (idx, &(input, targets, mask)) in batch.iter().enumerate() {
+            if active[idx] <= 0.0 {
+                continue;
+            }
+            let scale = (active[idx] / total_weight) as f32;
+            let graph = DeviceGraph {
+                be: &self.be,
+                cfg: &self.cfg,
+                layout: &self.layout,
+                params: &self.params,
+            };
+            let stats = graph.forward_backward_masked(
+                input,
+                targets,
+                mask,
+                scale,
+                &mut grads,
+                self.checkpoint,
+            )?;
+            total_loss += stats.loss;
+            total_tokens += input.len();
+        }
+        let grad_norm = self.apply_optimizer_step(&grads)?;
+        Ok(StepStats { loss: total_loss, grad_norm, tokens: total_tokens })
+    }
+
+    /// Serialize AdamW moments + global step into the `.opt` sidecar format.
+    pub fn optimizer_state(&self) -> Result<Vec<u8>, String> {
+        let lens: Vec<usize> = self.params.iter().map(|p| self.be.len(p)).collect();
+        let (m_host, v_host) = if self.m.is_empty() {
+            (
+                lens.iter().map(|&n| vec![0.0f32; n]).collect::<Vec<_>>(),
+                lens.iter().map(|&n| vec![0.0f32; n]).collect::<Vec<_>>(),
+            )
+        } else {
+            let mut m = Vec::with_capacity(self.m.len());
+            let mut v = Vec::with_capacity(self.v.len());
+            for (mb, vb) in self.m.iter().zip(&self.v) {
+                m.push(self.be.download(mb).map_err(|e| e.to_string())?);
+                v.push(self.be.download(vb).map_err(|e| e.to_string())?);
+            }
+            (m, v)
+        };
+        Ok(crate::optim::encode_optimizer_state(self.steps, &m_host, &v_host))
+    }
+
+    /// Restore optimizer moments and global step from a `.opt` sidecar.
+    pub fn load_optimizer_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let lens: Vec<usize> = self.params.iter().map(|p| self.be.len(p)).collect();
+        let (step, m_host, v_host) = crate::optim::decode_optimizer_state(bytes, &lens)?;
+        self.m.clear();
+        self.v.clear();
+        for (mb, vb) in m_host.iter().zip(&v_host) {
+            let mbuf = self.be.upload(mb).map_err(|e| e.to_string())?;
+            let vbuf = self.be.upload(vb).map_err(|e| e.to_string())?;
+            self.m.push(mbuf);
+            self.v.push(vbuf);
+        }
+        self.steps = step;
+        Ok(())
     }
 
     /// Download all parameters in flattened order.

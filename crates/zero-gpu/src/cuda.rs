@@ -1066,6 +1066,61 @@ impl CudaDevice {
         args.launch(self, "cross_entropy_bwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
     }
 
+    /// Masked cross-entropy forward: writes `weights[row] * CE[row]` per row.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cross_entropy_masked_fwd_f32(
+        &self,
+        logits: &DeviceBuffer,
+        targets: &DeviceBuffer,
+        weights: &DeviceBuffer,
+        losses: &DeviceBuffer,
+        t: usize,
+        v: usize,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(logits, t * v * 4, "ce_masked_fwd logits")?;
+        Self::require_bytes(targets, t * 4, "ce_masked_fwd targets")?;
+        Self::require_bytes(weights, t * 4, "ce_masked_fwd weights")?;
+        Self::require_bytes(losses, t * 4, "ce_masked_fwd losses")?;
+        let mut args = KernelArgs::new();
+        args.ptr(logits)
+            .ptr(targets)
+            .ptr(weights)
+            .ptr(losses)
+            .i32(t as i32)
+            .i32(v as i32);
+        args.launch(self, "cross_entropy_masked_fwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+    }
+
+    /// Masked cross-entropy backward:
+    /// `dlogits[row] = grad_scale * inv_denom * weights[row] * (softmax - onehot)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cross_entropy_masked_bwd_f32(
+        &self,
+        logits: &DeviceBuffer,
+        targets: &DeviceBuffer,
+        weights: &DeviceBuffer,
+        dlogits: &DeviceBuffer,
+        t: usize,
+        v: usize,
+        grad_scale: f32,
+        inv_denom: f32,
+    ) -> Result<(), GpuError> {
+        Self::require_bytes(logits, t * v * 4, "ce_masked_bwd logits")?;
+        Self::require_bytes(targets, t * 4, "ce_masked_bwd targets")?;
+        Self::require_bytes(weights, t * 4, "ce_masked_bwd weights")?;
+        Self::require_bytes(dlogits, t * v * 4, "ce_masked_bwd dlogits")?;
+        let mut args = KernelArgs::new();
+        args.ptr(logits)
+            .ptr(targets)
+            .ptr(weights)
+            .ptr(dlogits)
+            .i32(t as i32)
+            .i32(v as i32)
+            .f32(grad_scale)
+            .f32(inv_denom);
+        args.launch(self, "cross_entropy_masked_bwd_f32", (t as u32, 1, 1), (256, 1, 1), 0)
+    }
+
     /// Elementwise AdamW update.
     #[allow(clippy::too_many_arguments)]
     pub fn adamw_step_f32(
