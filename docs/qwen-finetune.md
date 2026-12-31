@@ -45,8 +45,31 @@ Not committed to git (the merged model is ~2.9 GiB, above normal repo limits):
 - `/tmp/opencode/qwen-0z/lora/` — LoRA adapter (71 MiB)
   - SHA-256 `ee04a73b476b2fde7cabed577cef8b808b09d58f572d1844ff434c15f6ff07f4`
 - Colab copies live under `/content/qwen-0z/`.
+- Local CPU-ready quantized copy in this workspace:
+  `/tmp/opencode/qwen-0z/qwen-0z-q4_k_m.gguf` (941 MiB, Q4_K_M)
+  - SHA-256 `53ae0420dcc8b0eb001c829d24e652286d3b78222b023fb53d922f10b923ad45`
+  - matches the Colab GGUF bit-for-bit after transfer
 
-To use the merged model locally (Python with `transformers` + `torch`):
+## Local CPU verification (downloaded model)
+
+Local box has 5.4 GiB RAM (Android/Termux proot, aarch64, no CUDA). Loading
+the 2.9 GiB fp16 `merged/` via `transformers` was OOM-killed at ~75% weight
+loading, so the model was converted on Colab to GGUF Q4_K_M and run locally
+with `llama.cpp` CPU (`-t 6`, greedy decoding, `-no-cnv` with the Qwen2.5 chat
+template). Results match the T4 fp16 run:
+
+| Local GGUF Q4_K_M check | Result |
+|---|---:|
+| Held-out multiply exact 0z format | **16/16** |
+| Coding pattern checks | **6/6** |
+| SWE pattern checks | **5/5** |
+| General (Paris, 12*12=144, 0z identity) | **3/3** |
+
+Per-prompt wall time (including ~2 s model load per process) was ~4 s for
+multiplication and ~5–10 s for code; full local eval took 151.7 s. Raw output:
+`experiments/qwen-0z-results/eval_local_q4.json`.
+
+To use the merged model locally with a GPU (Python with `transformers` + `torch`):
 
 ```python
 from transformers import AutoTokenizer, AutoModelForCausalLM

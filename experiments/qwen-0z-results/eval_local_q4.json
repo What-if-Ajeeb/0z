@@ -1,0 +1,218 @@
+{
+  "tag": "local-q4_k_m-cpu",
+  "model": "/tmp/opencode/qwen-0z/qwen-0z-q4_k_m.gguf",
+  "threads": "6",
+  "multiply_exact": 16,
+  "multiply_total": 16,
+  "coding": 6,
+  "coding_total": 6,
+  "swe": 5,
+  "swe_total": 5,
+  "general": 3,
+  "general_total": 3,
+  "total_sec": 151.7,
+  "multiply_details": [
+    {
+      "prompt": "What is 1 * 9?",
+      "got": "1 * 9 = 9.",
+      "want": "1 * 9 = 9.",
+      "ok": true,
+      "sec": 3.9
+    },
+    {
+      "prompt": "What is 6 * 9?",
+      "got": "6 * 9 = 54.",
+      "want": "6 * 9 = 54.",
+      "ok": true,
+      "sec": 3.96
+    },
+    {
+      "prompt": "What is 7 * 2?",
+      "got": "7 * 2 = 14.",
+      "want": "7 * 2 = 14.",
+      "ok": true,
+      "sec": 3.86
+    },
+    {
+      "prompt": "What is 2 * 3?",
+      "got": "2 * 3 = 6.",
+      "want": "2 * 3 = 6.",
+      "ok": true,
+      "sec": 3.73
+    },
+    {
+      "prompt": "What is 1 * 5?",
+      "got": "1 * 5 = 5.",
+      "want": "1 * 5 = 5.",
+      "ok": true,
+      "sec": 3.96
+    },
+    {
+      "prompt": "What is 4 * 1?",
+      "got": "4 * 1 = 4.",
+      "want": "4 * 1 = 4.",
+      "ok": true,
+      "sec": 3.88
+    },
+    {
+      "prompt": "What is 8 * 2?",
+      "got": "8 * 2 = 16.",
+      "want": "8 * 2 = 16.",
+      "ok": true,
+      "sec": 4.27
+    },
+    {
+      "prompt": "What is 1 * 8?",
+      "got": "1 * 8 = 8.",
+      "want": "1 * 8 = 8.",
+      "ok": true,
+      "sec": 3.87
+    },
+    {
+      "prompt": "What is 6 * 2?",
+      "got": "6 * 2 = 12.",
+      "want": "6 * 2 = 12.",
+      "ok": true,
+      "sec": 3.95
+    },
+    {
+      "prompt": "What is 2 * 4?",
+      "got": "2 * 4 = 8.",
+      "want": "2 * 4 = 8.",
+      "ok": true,
+      "sec": 3.87
+    },
+    {
+      "prompt": "What is 8 * 6?",
+      "got": "8 * 6 = 48.",
+      "want": "8 * 6 = 48.",
+      "ok": true,
+      "sec": 4.1
+    },
+    {
+      "prompt": "What is 2 * 1?",
+      "got": "2 * 1 = 2.",
+      "want": "2 * 1 = 2.",
+      "ok": true,
+      "sec": 3.94
+    },
+    {
+      "prompt": "What is 1 * 7?",
+      "got": "1 * 7 = 7.",
+      "want": "1 * 7 = 7.",
+      "ok": true,
+      "sec": 3.85
+    },
+    {
+      "prompt": "What is 6 * 6?",
+      "got": "6 * 6 = 36.",
+      "want": "6 * 6 = 36.",
+      "ok": true,
+      "sec": 4.0
+    },
+    {
+      "prompt": "What is 3 * 2?",
+      "got": "3 * 2 = 6.",
+      "want": "3 * 2 = 6.",
+      "ok": true,
+      "sec": 3.86
+    },
+    {
+      "prompt": "What is 5 * 6?",
+      "got": "5 * 6 = 30.",
+      "want": "5 * 6 = 30.",
+      "ok": true,
+      "sec": 4.09
+    }
+  ],
+  "coding_details": [
+    {
+      "label": "rust add",
+      "got": "```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```",
+      "ok": true,
+      "sec": 7.14
+    },
+    {
+      "label": "python add",
+      "got": "```python\ndef add(a, b):\n    return a + b\n```",
+      "ok": true,
+      "sec": 5.01
+    },
+    {
+      "label": "python even",
+      "got": "```python\ndef is_even(n):\n    return n % 2 == 0\n```",
+      "ok": true,
+      "sec": 5.61
+    },
+    {
+      "label": "js add",
+      "got": "```javascript\nfunction add(a, b) {\n  return a + b;\n}\n```",
+      "ok": true,
+      "sec": 5.1
+    },
+    {
+      "label": "rust factorial",
+      "got": "```rust\nfn factorial(n: u64) -> u64 {\n    (1..=n).product()\n}\n```",
+      "ok": true,
+      "sec": 6.32
+    },
+    {
+      "label": "python reverse",
+      "got": "```python\ndef reverse(s):\n    return s[::-1]\n```",
+      "ok": true,
+      "sec": 4.92
+    }
+  ],
+  "swe_details": [
+    {
+      "label": "swe rust add",
+      "got": "```rust\nfn add(a: i32, b: i32) -> i32 { a + b }\n```",
+      "ok": true,
+      "sec": 7.6
+    },
+    {
+      "label": "swe rust sum_to",
+      "got": "```rust\nfn sum_to(n: u32) -> u32 { (1..=n).sum() }\n```",
+      "ok": true,
+      "sec": 7.54
+    },
+    {
+      "label": "swe python even",
+      "got": "```python\ndef is_even(n):\n    return n % 2 == 0\n```",
+      "ok": true,
+      "sec": 6.69
+    },
+    {
+      "label": "swe js max",
+      "got": "```javascript\nfunction max(a, b) {\n  return a > b ? a : b;\n}\n```",
+      "ok": true,
+      "sec": 7.44
+    },
+    {
+      "label": "swe python div",
+      "got": "```python\ndef div(a, b):\n    if b == 0:\n        return None\n    else:\n        return a / b\n```",
+      "ok": true,
+      "sec": 9.51
+    }
+  ],
+  "general_details": [
+    {
+      "label": "capital",
+      "got": "The capital of France is Paris.",
+      "ok": true,
+      "sec": 4.5
+    },
+    {
+      "label": "math 12x12",
+      "got": "12 * 12 = 144.",
+      "ok": true,
+      "sec": 5.58
+    },
+    {
+      "label": "identity",
+      "got": "Hello! I am 0z, a synthetic intelligence built from scratch in Rust.",
+      "ok": true,
+      "sec": 5.55
+    }
+  ]
+}

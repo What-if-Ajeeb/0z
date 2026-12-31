@@ -21,3 +21,11 @@ Base vs tuned:
 - SWE pattern checks: 4/5 -> 5/5
 - general (Paris, 12*12=144, identity): 2/3 -> 3/3
 - merged reload recheck: 16/16 exact, identity and 12*12=144 pass.
+
+Local CPU test (downloaded model, aarch64, 5.4 GiB RAM):
+- fp16 `merged/` loaded via `transformers` was OOM-killed locally at ~75%,
+  so the model was converted to GGUF Q4_K_M (941 MiB) on Colab and transferred.
+- GGUF SHA-256: `53ae0420dcc8b0eb001c829d24e652286d3b78222b023fb53d922f10b923ad45`
+- `llama.cpp` CPU (`-t 6`, greedy): multiply exact 16/16, coding 6/6,
+  SWE 5/5, general 3/3; full eval 151.7 s
+- Raw local output: `eval_local_q4.json`
