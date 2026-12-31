@@ -1,0 +1,23 @@
+[model]
+vocab_size = 1024
+d_model = 96
+n_q_heads = 6
+n_kv_heads = 2
+head_dim = 16
+unique_blocks = 2
+loops = 2
+expert_dim = 48
+shared_experts = 1
+routed_experts = 4
+top_k = 2
+context_len = 256
+tie_embeddings = true
+rms_norm_eps = 1e-5
+rope_theta = 10000
+
+[training]
+aux_load_balance = 1e-2
+router_z_loss = 1e-3
+deep_supervision = true
+residual_scale = 0.70710677
+init_std = 0.02
