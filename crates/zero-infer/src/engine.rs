@@ -81,11 +81,17 @@ impl<C: KvStore> Engine<C> {
     }
 
     /// Run all prompt tokens and return logits for the last prompt token.
+    /// Earlier prompt tokens update the KV cache without running the LM head.
     pub fn prefill(&mut self, prompt: &[u32]) -> Result<Vec<f32>, ModelError> {
         let mut logits = Vec::new();
-        for &tok in prompt {
+        for (i, &tok) in prompt.iter().enumerate() {
             let pos = self.cache.cached_len();
-            logits = self.model.forward_token(tok, &mut self.cache, pos)?;
+            if i + 1 == prompt.len() {
+                logits = self.model.forward_token(tok, &mut self.cache, pos)?;
+            } else {
+                self.model
+                    .forward_token_no_logits(tok, &mut self.cache, pos)?;
+            }
             self.cache.set_cached_len(pos + 1);
         }
         Ok(logits)

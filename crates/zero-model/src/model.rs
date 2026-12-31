@@ -13,8 +13,10 @@ pub struct Model {
 }
 
 /// Top-k indices by logit (descending). Ties break toward the lower expert id.
-fn top_k_indices(logits: &[f32], k: usize) -> Vec<usize> {
-    let mut idx: Vec<usize> = (0..logits.len()).collect();
+/// Reuses `idx` storage to avoid per-pass allocations.
+fn top_k_indices_into(logits: &[f32], k: usize, idx: &mut Vec<usize>) {
+    idx.clear();
+    idx.extend(0..logits.len());
     idx.sort_by(|&a, &b| {
         logits[b]
             .partial_cmp(&logits[a])
@@ -22,17 +24,23 @@ fn top_k_indices(logits: &[f32], k: usize) -> Vec<usize> {
             .then_with(|| a.cmp(&b))
     });
     idx.truncate(k.min(logits.len()));
-    idx
 }
 
-fn expert_forward(x: &[f32], e: &ExpertWeights, d: usize, ff: usize, out: &mut [f32]) {
-    let mut gate = vec![0.0f32; ff];
-    let mut up = vec![0.0f32; ff];
-    let mut h = vec![0.0f32; ff];
-    matmul(x, &e.gate, d, ff, &mut gate);
-    matmul(x, &e.up, d, ff, &mut up);
-    swiglu(&gate, &up, &mut h);
-    matmul(&h, &e.down, ff, d, out);
+#[allow(clippy::too_many_arguments)]
+fn expert_forward(
+    x: &[f32],
+    e: &ExpertWeights,
+    d: usize,
+    ff: usize,
+    out: &mut [f32],
+    gate: &mut [f32],
+    up: &mut [f32],
+    h: &mut [f32],
+) {
+    matmul(x, &e.gate, d, ff, gate);
+    matmul(x, &e.up, d, ff, up);
+    swiglu(gate, up, h);
+    matmul(h, &e.down, ff, d, out);
 }
 
 /// Causal single-query attention over any `KvStore` (contiguous or paged).
@@ -46,10 +54,12 @@ fn attention_last_store<K: KvStore>(
     head_dim: usize,
     seq_len: usize,
     out: &mut [f32],
+    scores: &mut [f32],
 ) {
+    debug_assert!(scores.len() >= seq_len);
+    let scores = &mut scores[..seq_len];
     let group = n_q_heads / n_kv_heads;
     let scale = 1.0 / (head_dim as f32).sqrt();
-    let mut scores = vec![0.0f32; seq_len];
     for h in 0..n_q_heads {
         let kv_h = h / group;
         let qh = &q[h * head_dim..(h + 1) * head_dim];
@@ -58,7 +68,7 @@ fn attention_last_store<K: KvStore>(
             let kh = &k[kv_h * head_dim..(kv_h + 1) * head_dim];
             *score = dot(qh, kh) * scale;
         }
-        softmax(&mut scores);
+        softmax(scores);
         let oh = &mut out[h * head_dim..(h + 1) * head_dim];
         oh.fill(0.0);
         for (t, &p) in scores.iter().enumerate() {
@@ -76,12 +86,9 @@ impl Model {
         Model { cfg, weights }
     }
 
-    /// Run one token through the model at absolute position `pos`.
-    ///
-    /// Updates the KV cache (for every unique block) and returns next-token
-    /// logits of length `vocab_size`. Works with any [`KvStore`] implementation
-    /// (contiguous [`crate::KvCache`] or [`crate::PagedKvCache`]).
-    pub fn forward_token<K: KvStore>(
+    /// Run the transformer blocks for one token and return the final hidden
+    /// state, updating the KV cache for every loop pass.
+    fn forward_hidden<K: KvStore>(
         &self,
         token: u32,
         cache: &mut K,
@@ -120,6 +127,14 @@ impl Model {
         let mut proj = vec![0.0f32; d];
         let mut moe_out = vec![0.0f32; d];
         let mut expert_out = vec![0.0f32; d];
+        // Reused scratch buffers across all loop passes and experts.
+        let mut gate = vec![0.0f32; ff];
+        let mut up = vec![0.0f32; ff];
+        let mut expert_h = vec![0.0f32; ff];
+        let mut router_logits = vec![0.0f32; c.routed_experts];
+        let mut selected = Vec::with_capacity(c.routed_experts);
+        let mut sel_logits = Vec::with_capacity(c.top_k);
+        let mut attn_scores = vec![0.0f32; pos + 1];
 
         for u in 0..c.unique_blocks {
             let b: &BlockWeights = &self.weights.blocks[u];
@@ -149,35 +164,61 @@ impl Model {
                     c.head_dim,
                     pos + 1,
                     &mut attn,
+                    &mut attn_scores,
                 );
                 matmul(&attn, &b.wo, q_dim, d, &mut proj);
                 add_scaled(&mut x, &proj, res);
 
                 // --- MoE FFN ---
                 rmsnorm(&x, &b.ffn_norm, eps, &mut h);
-                let mut logits = vec![0.0f32; c.routed_experts];
-                matmul(&h, &b.router, d, c.routed_experts, &mut logits);
-                let selected = top_k_indices(&logits, c.top_k);
-                let mut sel_logits: Vec<f32> = selected.iter().map(|&i| logits[i]).collect();
+                matmul(&h, &b.router, d, c.routed_experts, &mut router_logits);
+                top_k_indices_into(&router_logits, c.top_k, &mut selected);
+                sel_logits.clear();
+                sel_logits.extend(selected.iter().map(|&i| router_logits[i]));
                 zero_cpu::softmax(&mut sel_logits);
 
                 moe_out.fill(0.0);
                 // Shared experts always active.
                 for shared in &b.shared {
-                    expert_forward(&h, shared, d, ff, &mut expert_out);
+                    expert_forward(
+                        &h,
+                        shared,
+                        d,
+                        ff,
+                        &mut expert_out,
+                        &mut gate,
+                        &mut up,
+                        &mut expert_h,
+                    );
                     add_scaled(&mut moe_out, &expert_out, 1.0);
                 }
                 // Routed experts (top-k, weighted).
                 for (j, &e) in selected.iter().enumerate() {
-                    expert_forward(&h, &b.routed[e], d, ff, &mut expert_out);
+                    expert_forward(
+                        &h,
+                        &b.routed[e],
+                        d,
+                        ff,
+                        &mut expert_out,
+                        &mut gate,
+                        &mut up,
+                        &mut expert_h,
+                    );
                     add_scaled(&mut moe_out, &expert_out, sel_logits[j]);
                 }
                 add_scaled(&mut x, &moe_out, res);
             }
         }
 
-        // Final norm + LM head.
-        rmsnorm(&x, &self.weights.final_norm, eps, &mut h);
+        Ok(x)
+    }
+
+    fn project_logits(&self, x: &[f32]) -> Vec<f32> {
+        let c = &self.cfg;
+        let d = c.d_model;
+        let eps = c.rms_norm_eps as f32;
+        let mut h = vec![0.0f32; d];
+        rmsnorm(x, &self.weights.final_norm, eps, &mut h);
         let vocab = c.vocab_size as usize;
         let mut logits = vec![0.0f32; vocab];
         match &self.weights.head {
@@ -189,7 +230,35 @@ impl Model {
                 }
             }
         }
-        Ok(logits)
+        logits
+    }
+
+    /// Run one token through the model at absolute position `pos`.
+    ///
+    /// Updates the KV cache (for every unique block) and returns next-token
+    /// logits of length `vocab_size`. Works with any [`KvStore`] implementation
+    /// (contiguous [`crate::KvCache`] or [`crate::PagedKvCache`]).
+    pub fn forward_token<K: KvStore>(
+        &self,
+        token: u32,
+        cache: &mut K,
+        pos: usize,
+    ) -> Result<Vec<f32>, ModelError> {
+        let x = self.forward_hidden(token, cache, pos)?;
+        Ok(self.project_logits(&x))
+    }
+
+    /// Run one token through the transformer blocks and update the KV cache
+    /// without running the final norm / LM head. Used by prefill for prompt
+    /// tokens whose logits are discarded.
+    pub fn forward_token_no_logits<K: KvStore>(
+        &self,
+        token: u32,
+        cache: &mut K,
+        pos: usize,
+    ) -> Result<(), ModelError> {
+        self.forward_hidden(token, cache, pos)?;
+        Ok(())
     }
 
     /// Number of positions currently cached (convenience).

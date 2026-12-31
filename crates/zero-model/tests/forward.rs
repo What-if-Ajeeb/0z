@@ -84,6 +84,33 @@ fn weights_0z_roundtrip_preserves_logits() {
 }
 
 #[test]
+fn forward_token_logits_match_pre_scratch_reuse_golden() {
+    let (model, _) = tiny_model(11);
+    let mut cache = KvCache::with_capacity(&model.cfg, 16);
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut first: Vec<u32> = Vec::new();
+    for (pos, tok) in [5u32, 9, 11].iter().enumerate() {
+        let logits = model.forward_token(*tok, &mut cache, pos).unwrap();
+        if pos == 0 {
+            first = logits.iter().take(8).map(|x| x.to_bits()).collect();
+        }
+        for v in &logits {
+            hash ^= v.to_bits() as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    // Captured from the pre-scratch-reuse implementation for tiny_model(11).
+    assert_eq!(hash, 0xaab837f96598e641);
+    assert_eq!(
+        first,
+        vec![
+            1037408296, 1024092263, 1030833764, 992765000, 1018156862, 1059190741, 3176553351,
+            3158800836
+        ]
+    );
+}
+
+#[test]
 fn weight_count_matches_param_formula() {
     let cfg = load_tiny();
     let mut rng = Rng::new(5);
