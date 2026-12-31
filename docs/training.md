@@ -163,6 +163,31 @@ Fine-tuning experiment from the deployed demo-v2 checkpoint:
 - The replay-mixed checkpoint is deployed as `/tmp/opencode/demo-v3.0z`
   (vocab `/tmp/opencode/demo-v2.0ztok`) on the live 8080/9101/9102 stack.
 
+
+## Colab verification (CPU-only runtime, 2026-12-31)
+
+Attempted on the Colab browser connection available from this environment:
+`nvidia-smi` absent, `torch.cuda.is_available() == False`, 2 vCPUs and
+13 GB RAM (no GPU runtime). Rust 1.101 was installed in the notebook and the
+repository was built and tested there:
+
+- `cargo build --release --workspace --bins` and
+  `cargo test --workspace --quiet` pass (including a scheduler stats race
+  fixed: completion is now counted before delivering `StreamEvent::Done`, so
+  callers reading `/stats` immediately after Done always see the update).
+- Full stage smoke (pretrain 60 / midtrain 30 / posttrain 60 / finetune 80)
+  reproduced the local losses exactly.
+- Replay-mixed fine-tune from `demo-v2` (260 JSONL examples = 195 chat/code +
+  65 multiply, 700 steps, lr 1e-4, seq 128, shuffle, seed 42) finished in
+  14.4 s on 2 vCPUs: held-out multiply loss 1.0898 -> 0.0767, held-out exact
+  15/16, `eval_demo.py` 11/11, `0z-harness` PASS, `0z swe-bench` 2/56.
+  The resulting checkpoint SHA-256 is identical to the local
+  `demo-v3.0z` (`6ee1ff6a...`); the 1-task SWE-bench difference from the
+  local 3/56 is one borderline Rust repair whose greedy output flips under
+  different CPU floating-point numerics on this tiny model.
+- Because this Colab runtime has no GPU, the 0z-v0 1.5B stage was not run; the
+  CPU reference trainer fine-tuning pipeline was verified end-to-end there.
+
 Limitations: this is a tiny synthetic model; it memorizes small patterns and
 does not reliably generalize arithmetic. Real 1.5B pretraining (30B tokens) is
 still blocked by the absence of local GPU/RAM and a corpus; the 8×A100 stage

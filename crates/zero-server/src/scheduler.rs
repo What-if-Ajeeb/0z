@@ -429,10 +429,15 @@ fn scheduler_loop(
                 Ok(Tick::Continue) => next.push(seq),
                 Ok(Tick::Done) => {
                     let result = seq.finish();
-                    if seq.events.send(StreamEvent::Done(result)).is_ok() {
-                        bump(&stats, |s| s.completed += 1);
-                    } else {
-                        bump(&stats, |s| s.canceled += 1);
+                    // Count completion before delivering Done so callers that
+                    // read stats immediately after Done always observe it. If
+                    // the receiver hung up in between, reclassify as canceled.
+                    bump(&stats, |s| s.completed += 1);
+                    if seq.events.send(StreamEvent::Done(result)).is_err() {
+                        bump(&stats, |s| {
+                            s.completed = s.completed.saturating_sub(1);
+                            s.canceled += 1;
+                        });
                     }
                 }
                 Ok(Tick::Canceled) => {
