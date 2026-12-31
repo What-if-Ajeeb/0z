@@ -13,7 +13,7 @@ use zero_server::scheduler::{spawn_scheduler, SchedulerConfig};
 use zero_server::PrefixCache;
 use zero_tokenizer::{
     decode, encode, encode_chat_prompt_with_thinking, encode_prompt, BpeVocab, ChatMessage, EOS_ID,
-    THINK_OPEN,
+    THINK_CLOSE, THINK_OPEN,
 };
 
 fn tiny_model(seed: u64) -> Model {
@@ -685,6 +685,14 @@ fn http_chat_thinking_prefills_think_tag_and_validates_flag() {
         assert_eq!(
             msg.get("reasoning_content").unwrap().as_str(),
             Some(raw.trim())
+        );
+    }
+    if raw.contains(THINK_CLOSE) {
+        assert!(msg.get("reasoning_truncated").is_none());
+    } else {
+        assert_eq!(
+            msg.get("reasoning_truncated").and_then(|x| x.as_bool()),
+            Some(true)
         );
     }
 

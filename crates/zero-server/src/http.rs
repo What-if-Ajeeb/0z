@@ -693,11 +693,12 @@ fn parse_thinking_flag(v: &JsonValue) -> Result<bool, String> {
     Ok(enabled.unwrap_or(false))
 }
 
-fn split_chat_output(text: &str, thinking: bool) -> (String, Option<String>) {
+fn split_chat_output(text: &str, thinking: bool) -> (String, Option<String>, bool) {
     let parsed = split_reasoning(text, thinking);
     (
         parsed.content.to_string(),
         parsed.reasoning.map(ToOwned::to_owned),
+        parsed.truncated,
     )
 }
 
@@ -889,10 +890,10 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         Err(e) => return backend_error(e),
     };
     let raw_text = decode(&gen.tokens, &state.vocab);
-    let (text, reasoning_content) = if chat {
+    let (text, reasoning_content, reasoning_truncated) = if chat {
         split_chat_output(&raw_text, thinking)
     } else {
-        (raw_text, None)
+        (raw_text, None, false)
     };
     let finish = finish_reason(&gen.tokens, eos, max_tokens);
     let ids = JsonValue::Array(
@@ -920,6 +921,9 @@ fn completions(req: HttpRequest, state: &AppState, chat: bool) -> HttpResponse {
         ];
         if let Some(reasoning) = reasoning_content {
             message.push(("reasoning_content".into(), JsonValue::String(reasoning)));
+        }
+        if reasoning_truncated {
+            message.push(("reasoning_truncated".into(), JsonValue::Bool(true)));
         }
         JsonValue::Object(vec![
             ("id".into(), JsonValue::String("cmpl-0z".into())),
@@ -1235,6 +1239,15 @@ fn write_sse<W: Write>(w: &mut W, stream: SseStream, vocab: &BpeVocab) -> std::i
         let reason = finish_reason(&gen.tokens, eos, max_tokens);
         let mut final_chunk = make_chunk(None, None, None, Some(reason));
         if let JsonValue::Object(fields) = &mut final_chunk {
+            if reasoning.as_ref().is_some_and(|s| s.truncated()) {
+                if let Some((_, JsonValue::Array(choices))) =
+                    fields.iter_mut().find(|(k, _)| k == "choices")
+                {
+                    if let Some(JsonValue::Object(choice)) = choices.first_mut() {
+                        choice.push(("reasoning_truncated".into(), JsonValue::Bool(true)));
+                    }
+                }
+            }
             fields.push((
                 "usage".into(),
                 JsonValue::Object(vec![

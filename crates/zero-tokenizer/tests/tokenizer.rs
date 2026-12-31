@@ -320,6 +320,7 @@ fn reasoning_split_and_stream_parity() {
     let parsed = split_reasoning(&full, false);
     assert_eq!(parsed.reasoning, Some("step 1\nstep 2"));
     assert_eq!(parsed.content, "answer\n");
+    assert!(!parsed.truncated);
     let full_reasoning = parsed.reasoning.unwrap().to_string();
     let full_content = parsed.content.to_string();
 
@@ -328,6 +329,7 @@ fn reasoning_split_and_stream_parity() {
     let parsed = split_reasoning(prefilled, true);
     assert_eq!(parsed.reasoning, Some("still thinking"));
     assert_eq!(parsed.content, "");
+    assert!(parsed.truncated);
 
     // No tag, or literal tag not at the start, stays user-visible content.
     let plain = "2 + 2 = 4";
@@ -337,6 +339,7 @@ fn reasoning_split_and_stream_parity() {
     let parsed_literal = split_reasoning(&literal, false);
     assert!(parsed_literal.reasoning.is_none());
     assert_eq!(parsed_literal.content, literal);
+    assert!(!parsed_literal.truncated);
 
     let stream_all = |frags: &[&str], prefill: bool| -> (String, String) {
         let mut s = ReasoningStream::new(prefill);
@@ -362,13 +365,29 @@ fn reasoning_split_and_stream_parity() {
     assert_eq!(c, "answer\n");
     assert_eq!((r, c), (full_reasoning, full_content));
 
-    // Prefilled mode + unclosed block flush.
-    let (r, c) = stream_all(&["\nstep 1\n", "</thi", "nk>\n\nanswer"], true);
+    // Prefilled mode + closed vs unclosed block flush.
+    let stream_truncated = |frags: &[&str], prefill: bool| -> (String, String, bool) {
+        let mut s = ReasoningStream::new(prefill);
+        let mut reasoning = String::new();
+        let mut content = String::new();
+        for frag in frags {
+            let (r, c) = s.push(frag);
+            reasoning.push_str(&r);
+            content.push_str(&c);
+        }
+        let (r, c) = s.finish();
+        reasoning.push_str(&r);
+        content.push_str(&c);
+        (reasoning, content, s.truncated())
+    };
+    let (r, c, truncated) = stream_truncated(&["\nstep 1\n", "</thi", "nk>\n\nanswer"], true);
     assert_eq!(r, "step 1");
     assert_eq!(c, "answer");
-    let (r, c) = stream_all(&["still ", "thinking"], true);
+    assert!(!truncated);
+    let (r, c, truncated) = stream_truncated(&["still ", "thinking"], true);
     assert_eq!(r, "still thinking");
     assert_eq!(c, "");
+    assert!(truncated);
 
     // Plain content and literal tags pass through unchanged.
     let plain_frags = ["hello ", "<thi", "s is literal"];

@@ -35,6 +35,9 @@
     const shown = displayContent(msg.content);
     if (shown) return shown;
     if (msg.streaming) return "";
+    if (msg.reasoningTruncated) {
+      return "(reasoning truncated — model did not emit a closing \u003c/think> tag)";
+    }
     return "(empty response — model returned no visible text)";
   }
 
@@ -107,6 +110,7 @@
                   role: m.role,
                   content: m.content,
                   reasoning: typeof m.reasoning === "string" ? m.reasoning : "",
+                  reasoningTruncated: !!m.reasoningTruncated,
                   stopped: !!m.stopped,
                   error: !!m.error,
                 })),
@@ -137,6 +141,7 @@
           role: m.role,
           content: m.content,
           reasoning: m.reasoning || undefined,
+          reasoningTruncated: m.reasoningTruncated || undefined,
           stopped: m.stopped || undefined,
           error: m.error || undefined,
         })),
@@ -420,7 +425,9 @@
       if (msg.role === "assistant" && msg.reasoning) {
         const think = el("details", "msg-reasoning");
         think.open = !!msg.streaming;
-        think.appendChild(el("summary", null, "Thinking"));
+        think.appendChild(
+          el("summary", null, msg.reasoningTruncated ? "Thinking (truncated)" : "Thinking")
+        );
         think.appendChild(el("pre", null, msg.reasoning));
         wrap.appendChild(think);
       }
@@ -442,6 +449,9 @@
           }, 1400);
         });
         meta.appendChild(copyBtn);
+        if (msg.reasoningTruncated) {
+          meta.appendChild(el("span", "msg-action", "thinking truncated"));
+        }
         if (msg.stopped) meta.appendChild(el("span", "msg-action", "stopped"));
         const isLastAssistant =
           !state.streaming &&
@@ -544,7 +554,13 @@
       hint.textContent = "Enter to send · Shift+Enter newline · streaming on";
     }
 
-    const assistant = { role: "assistant", content: "", reasoning: "", streaming: true };
+    const assistant = {
+      role: "assistant",
+      content: "",
+      reasoning: "",
+      reasoningTruncated: false,
+      streaming: true,
+    };
     session.messages.push(assistant);
     saveSessions();
     renderSessionList();
@@ -621,13 +637,20 @@
             scrollMessages();
           }
         }
+        if (choice && choice.reasoning_truncated === true) {
+          assistant.reasoningTruncated = true;
+        }
         if (choice && choice.finish_reason) finishReason = choice.finish_reason;
         if (ev.usage) usage = ev.usage;
       });
       if (result.error) throw new Error(result.error);
       if (!result.done) throw new Error("stream ended without [DONE]");
       assistant.streaming = false;
-      if (!assistant.content) assistant.content = "(empty response)";
+      if (!assistant.content) {
+        assistant.content = assistant.reasoningTruncated
+          ? "(reasoning truncated — model did not emit a closing \u003c/think> tag)"
+          : "(empty response)";
+      }
     } catch (err) {
       assistant.streaming = false;
       if ((err && err.name === "AbortError") || state.stopRequested) {

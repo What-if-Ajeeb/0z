@@ -4,6 +4,7 @@ use std::io::{BufRead, Write};
 
 use zero_tokenizer::{
     decode, encode_chat_prompt_with_thinking, encode_prompt, split_reasoning, ChatMessage, EOS_ID,
+    THINK_CLOSE,
 };
 
 use super::common::{load_engine, parse_model_args};
@@ -77,6 +78,9 @@ pub fn run(args: &[String]) -> i32 {
                     let parsed = split_reasoning(&reply, prefill_open);
                     if let Some(reasoning) = parsed.reasoning {
                         println!("[thinking] {reasoning}");
+                    }
+                    if parsed.truncated {
+                        println!("[thinking truncated — closing {THINK_CLOSE} tag missing]");
                     }
                     println!("0z> {}", parsed.content);
                 } else {

@@ -18,6 +18,9 @@ pub struct ReasoningSplit<'a> {
     pub reasoning: Option<&'a str>,
     /// Dialog content visible to the user.
     pub content: &'a str,
+    /// True when a thinking block was opened but its closing tag was missing
+    /// (for example because `max_tokens` was reached mid-reasoning).
+    pub truncated: bool,
 }
 
 fn split_after_open(text: &str) -> ReasoningSplit<'_> {
@@ -26,12 +29,14 @@ fn split_after_open(text: &str) -> ReasoningSplit<'_> {
         ReasoningSplit {
             reasoning: (!reasoning.is_empty()).then_some(reasoning),
             content: after.trim_start(),
+            truncated: false,
         }
     } else {
         let reasoning = text.trim();
         ReasoningSplit {
             reasoning: (!reasoning.is_empty()).then_some(reasoning),
             content: "",
+            truncated: true,
         }
     }
 }
@@ -51,6 +56,7 @@ pub fn split_reasoning<'a>(text: &'a str, prefill_open: bool) -> ReasoningSplit<
         return ReasoningSplit {
             reasoning: None,
             content: text,
+            truncated: false,
         };
     };
     split_after_open(rest)
@@ -74,6 +80,7 @@ pub struct ReasoningStream {
     reasoning_started: bool,
     reasoning_pending_ws: String,
     content_started: bool,
+    truncated: bool,
 }
 
 impl ReasoningStream {
@@ -88,6 +95,7 @@ impl ReasoningStream {
             reasoning_started: false,
             reasoning_pending_ws: String::new(),
             content_started: false,
+            truncated: false,
         }
     }
 
@@ -103,6 +111,11 @@ impl ReasoningStream {
     /// Flush at end of stream; returns `(reasoning_delta, content_delta)`.
     pub fn finish(&mut self) -> (String, String) {
         self.process(true)
+    }
+
+    /// Whether the stream ended inside an unclosed thinking block.
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     fn process(&mut self, eof: bool) -> (String, String) {
@@ -163,6 +176,7 @@ impl ReasoningStream {
                         reasoning_out.push_str(&self.emit_reasoning(&chunk));
                     }
                     if eof {
+                        self.truncated = true;
                         let rest = std::mem::take(&mut self.buf);
                         if !rest.is_empty() {
                             reasoning_out.push_str(&self.emit_reasoning(&rest));

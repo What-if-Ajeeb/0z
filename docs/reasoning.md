@@ -29,7 +29,8 @@ Normal assistant replies remain `assistant: {content}`.
 - A leading `<think>` block is parsed only at the start (or immediately after
   the prefilled opening tag). Tags inside code answers are left as content. An
   unclosed block (for example when `max_tokens` is reached) returns its text as
-  `reasoning_content` with empty `content`.
+  `reasoning_content` with empty `content` and sets `reasoning_truncated: true`
+  in the API response.
 
 ## SFT data
 
@@ -56,13 +57,16 @@ return HTTP 400.
 - `thinking: true` prefills `assistant: <think>` in the prompt.
 - Non-streaming responses always return `message.content`. When reasoning is
   present, `message.reasoning_content` is also included; normal responses do not
-  gain an extra field.
+  gain an extra field. If a reasoning block never emitted its closing tag,
+  `message.reasoning_truncated: true` is added.
 - Streaming SSE delta chunks may contain `delta.reasoning_content` while the
   model is inside the block, then `delta.content` after the closing tag. Chunk
   boundaries and UTF-8 splits are handled by `ReasoningStream`. A final
-  `finish_reason`/`usage` chunk and `[DONE]` are unchanged.
+  `finish_reason`/`usage` chunk and `[DONE]` are unchanged, except that the
+  final choice carries `reasoning_truncated: true` when the block was left open.
 - The embedded **0z Web** chat has a **Think** checkbox that sends
   `thinking: true` and renders reasoning in a collapsible "Thinking" panel.
+  Truncated reasoning is labelled in the panel and message metadata.
 
 ## CLI
 
@@ -71,8 +75,9 @@ return HTTP 400.
 ```
 
 With `--thinking`, `0z chat` uses the shared chat template with the opening-tag
-prefill, prints the split reasoning as `[thinking] ...`, then prints `0z> ...`
-with only the final content. Without `--thinking`, the existing raw-prompt REPL
+prefill, prints the split reasoning as `[thinking] ...`, prints a
+`[thinking truncated ...]` warning if the closing tag is missing, then prints
+`0z> ...` with only the final content. Without `--thinking`, the existing raw-prompt REPL
 behavior is unchanged. `--thinking` is rejected by `0z generate` (raw
 completion has no chat role/template context).
 
