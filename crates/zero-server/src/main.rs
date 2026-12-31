@@ -21,7 +21,8 @@ usage: 0z-server (--random [--config FILE] | --model FILE.0z) [--vocab FILE]
                   [--max-new-limit N] [--max-body-bytes N] [--max-header-bytes N]
                   [--max-connections N] [--max-error-drain N]
                   [--request-timeout-secs N] [--write-timeout-secs N]
-                  [--model-id ID] [--default-max-tokens N]";
+                  [--model-id ID] [--default-max-tokens N]
+                  [--api-key KEY | --api-key-env ENV]";
 
 fn parse<T: std::str::FromStr>(flag: &str, args: &[String], i: &mut usize) -> Result<T, String> {
     let v = args
@@ -55,6 +56,8 @@ fn run() -> Result<(), String> {
     let mut write_timeout_secs = defaults.write_timeout.as_secs();
     let mut model_id = defaults.model_id;
     let mut default_max_tokens = defaults.default_max_tokens;
+    let mut api_key: Option<String> = None;
+    let mut api_key_env: Option<String> = None;
     let mut prefill_addr: Option<String> = None;
     let mut decode_addr: Option<String> = None;
 
@@ -107,6 +110,8 @@ fn run() -> Result<(), String> {
             "--default-max-tokens" => {
                 default_max_tokens = parse("--default-max-tokens", &args, &mut i)?
             }
+            "--api-key" => api_key = Some(parse("--api-key", &args, &mut i)?),
+            "--api-key-env" => api_key_env = Some(parse("--api-key-env", &args, &mut i)?),
             "--prefill-addr" => {
                 prefill_addr = Some(parse("--prefill-addr", &args, &mut i)?);
             }
@@ -134,6 +139,33 @@ fn run() -> Result<(), String> {
     if model_id.trim().is_empty() {
         return Err("--model-id must not be empty".into());
     }
+    if api_key.is_some() && api_key_env.is_some() {
+        return Err("use only one of --api-key or --api-key-env".into());
+    }
+    let resolved_api_key = match (api_key, api_key_env) {
+        (Some(k), None) => {
+            if k.is_empty() || k.chars().any(char::is_control) {
+                return Err("--api-key must be non-empty without control characters".into());
+            }
+            Some(k)
+        }
+        (None, Some(var)) => {
+            let var = var.trim();
+            if var.is_empty() || var.contains(['=', '\0', '\r', '\n']) {
+                return Err("--api-key-env must name a valid environment variable".into());
+            }
+            let value =
+                std::env::var(var).map_err(|_| format!("environment variable {var} is not set"))?;
+            if value.is_empty() || value.chars().any(char::is_control) {
+                return Err(format!(
+                    "environment variable {var} must be non-empty without control characters"
+                ));
+            }
+            Some(value)
+        }
+        (None, None) => None,
+        (Some(_), Some(_)) => unreachable!(),
+    };
     let server_cfg = || ServerConfig {
         max_body_bytes,
         max_header_bytes,
@@ -143,6 +175,7 @@ fn run() -> Result<(), String> {
         write_timeout: std::time::Duration::from_secs(write_timeout_secs),
         model_id: model_id.clone(),
         default_max_tokens,
+        api_key: resolved_api_key.clone(),
     };
     if prefill_addr.is_some() || decode_addr.is_some() {
         let (Some(prefill_addr), Some(decode_addr)) = (prefill_addr, decode_addr) else {

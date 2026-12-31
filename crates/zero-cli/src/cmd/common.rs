@@ -125,16 +125,8 @@ pub fn load_vocab(a: &ModelArgs) -> Result<BpeVocab, String> {
     }
 }
 
-/// Build the inference engine (random tiny weights or a real `.0z` model).
-pub fn load_engine(a: &ModelArgs) -> Result<(Engine, BpeVocab), String> {
-    let sampler = SamplerConfig {
-        temperature: a.temperature,
-        top_k: a.top_k,
-        top_p: a.top_p,
-        repetition_penalty: a.repetition_penalty,
-        seed: a.seed,
-    };
-
+/// Load a model (random tiny weights or a real `.0z` model) and tokenizer.
+pub fn load_model(a: &ModelArgs) -> Result<(Model, BpeVocab), String> {
     let model = if let Some(path) = &a.model {
         let file = ModelFile::open(path).map_err(|e| format!("model load failed: {e}"))?;
         let cfg = ModelConfig::from_toml_str(&file.config).map_err(|e| e.to_string())?;
@@ -160,6 +152,19 @@ pub fn load_engine(a: &ModelArgs) -> Result<(Engine, BpeVocab), String> {
             model.cfg.vocab_size
         ));
     }
+    Ok((model, vocab))
+}
+
+/// Build the inference engine (random tiny weights or a real `.0z` model).
+pub fn load_engine(a: &ModelArgs) -> Result<(Engine, BpeVocab), String> {
+    let sampler = SamplerConfig {
+        temperature: a.temperature,
+        top_k: a.top_k,
+        top_p: a.top_p,
+        repetition_penalty: a.repetition_penalty,
+        seed: a.seed,
+    };
+    let (model, vocab) = load_model(a)?;
     Ok((Engine::new(model, sampler), vocab))
 }
 

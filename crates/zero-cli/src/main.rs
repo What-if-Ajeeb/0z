@@ -18,6 +18,7 @@ COMMANDS:
     dataset             generate/tokenize/validate/inspect original datasets
     train               CPU training loop (--config, --data/--steps/--epochs, --save)
     train-gpu           CUDA training loop via zero-gpu kernels (--config, --device)
+    serve               serve this model over HTTP API + Web UI (optional API key)
     evaluate            eval loss/perplexity + generation quality on dataset splits
     bench               measure single-stream prefill/decode throughput (JSON report)
     swe-bench           executable SWE benchmark against a live HTTP server
@@ -48,6 +49,7 @@ fn main() -> ExitCode {
         "dataset" => cmd::dataset::run(rest),
         "train" => cmd::train::run(rest),
         "train-gpu" => cmd::train_gpu::run(rest),
+        "serve" => cmd::serve::run(rest),
         "evaluate" => cmd::evaluate::run(rest),
         "gpu" => cmd::gpu::run(rest),
         "bench" => cmd::bench::run(rest),

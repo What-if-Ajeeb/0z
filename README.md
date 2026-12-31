@@ -114,6 +114,21 @@ $BIN generate --model /tmp/tiny.0z --vocab /tmp/tiny.0ztok --prompt "hello" --ma
 $BIN chat --random --max-new 16
 $BIN chat --model /tmp/sft.0z --vocab /tmp/tiny.0ztok --thinking
 
+# expose the local model as an OpenAI-compatible HTTP API + Web UI
+# (optional Bearer auth for /v1/* and /stats; use --api-key-env, not --api-key,
+# on shared machines so the secret is not in process arguments)
+export ZERO_API_KEY=change-me
+$BIN serve --model /tmp/sft.0z --vocab /tmp/tiny.0ztok \
+           --addr 127.0.0.1:8080 --api-key-env ZERO_API_KEY
+curl -H "Authorization: Bearer $ZERO_API_KEY" http://127.0.0.1:8080/v1/models
+curl -H "Authorization: Bearer $ZERO_API_KEY" \
+     -H 'Content-Type: application/json' \
+     -d '{"model":"0z","messages":[{"role":"user","content":"hi"}],"max_tokens":16}' \
+     http://127.0.0.1:8080/v1/chat/completions
+# Users on other machines: bind --addr 0.0.0.0:8080 with --api-key-env.
+# The built-in server is plain HTTP (no TLS); put it behind a TLS reverse
+# proxy if exposing it beyond a trusted network.
+
 # CPU reference training (P2): synthetic pattern or .0zdata shard
 $BIN train --config configs/model/0z-tiny.toml --steps 20 --seq-len 8 \
            --lr 0.003 --save /tmp/tiny-trained.0z
@@ -139,9 +154,8 @@ $BIN tokenize --train 280 --save /tmp/tiny.0ztok "some corpus text ..."
 0z-data-tok --input clean.0zdocs --vocab /tmp/tiny.0ztok --out /tmp/shards
 0z-data-pack --out-dir /tmp/packed --tokens-per-shard 1000000 /tmp/shards/train-*.0zdata
 
-# 0z Web UI (embedded in 0z-server) + simulated-user HTTP harness (see docs/server.md)
-cargo build -p zero-server --bins
-# open http://localhost:8080/ in a browser (Chat / Harness / Status)
+# 0z Web UI (embedded in 0z-server / 0z serve) + simulated-user HTTP harness
+# (see docs/server.md); open http://localhost:8080/ in a browser
 target/debug/0z-harness --base http://127.0.0.1:8080 --users 4 --requests 4 \
   --prompt "0z is a" --max-tokens 12
 

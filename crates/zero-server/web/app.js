@@ -76,6 +76,7 @@
   const STORE_SESSIONS = "0z.sessions.v1";
   const STORE_THEME = "0z.theme.v1";
   const STORE_HARNESS = "0z.harness.settings.v1";
+  const STORE_API_KEY = "0z.api.key.v1";
 
   const state = {
     sessions: [],
@@ -165,8 +166,34 @@
 
   // ---------- HTTP helpers ----------
 
+  function getApiKey() {
+    try {
+      return localStorage.getItem(STORE_API_KEY) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function setApiKey(value) {
+    try {
+      if (value) localStorage.setItem(STORE_API_KEY, value);
+      else localStorage.removeItem(STORE_API_KEY);
+    } catch (_) {}
+  }
+
+  function fetchWithAuth(path, options) {
+    const opts = Object.assign({}, options || {});
+    const key = getApiKey();
+    if (key) {
+      const headers = Object.assign({}, opts.headers || {});
+      headers.Authorization = "Bearer " + key;
+      opts.headers = headers;
+    }
+    return fetch(path, opts);
+  }
+
   async function apiFetch(path, options) {
-    const res = await fetch(path, options || {});
+    const res = await fetchWithAuth(path, options || {});
     const text = await res.text();
     let json = null;
     if (text) {
@@ -581,7 +608,7 @@
     let finishReason = null;
     let usage = null;
     try {
-      const response = await fetch(
+      const response = await fetchWithAuth(
         "/v1/chat/completions",
         jsonOptions(
           "POST",
@@ -842,7 +869,7 @@
 
   async function webCompletionStream(m, h, user, promptIds) {
     const start = performance.now();
-    const res = await fetch(
+    const res = await fetchWithAuth(
       "/v1/completions",
       jsonOptions("POST", {
         prompt_ids: promptIds,
@@ -1302,6 +1329,14 @@
 
     $("#runHarnessBtn").addEventListener("click", runHarness);
     $("#refreshStatusBtn").addEventListener("click", refreshStatus);
+    const apiKeyInput = $("#apiKeyInput");
+    if (apiKeyInput) {
+      apiKeyInput.value = getApiKey();
+      apiKeyInput.addEventListener("input", () => {
+        setApiKey(apiKeyInput.value.trim());
+        refreshStatus();
+      });
+    }
   }
 
   function init() {

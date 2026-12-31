@@ -8,6 +8,7 @@ pub mod evaluate;
 pub mod generate;
 pub mod gpu;
 pub mod inspect;
+pub mod serve;
 pub mod swebench;
 pub mod swebench_tasks;
 pub mod tokenize;
