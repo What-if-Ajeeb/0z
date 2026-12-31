@@ -35,7 +35,7 @@
     const shown = displayContent(msg.content);
     if (shown) return shown;
     if (msg.streaming) return "";
-    return "(empty response — demo model returned no visible text)";
+    return "(empty response — model returned no visible text)";
   }
 
   function fmtMs(v) {
@@ -404,27 +404,9 @@
         null,
         "A from-scratch Synthetic Intelligence running on the 0z Rust serving stack. Responses stream token-by-token from the loaded model."
       );
-      const chips = el("div", "chip-row");
-      for (const text of [
-        "0z is a",
-        "Hello, I am",
-        "0z is a synthetic intelligence",
-        "আমি 0z",
-      ]) {
-        const chip = el("button", "chip", text);
-        chip.type = "button";
-        chip.addEventListener("click", () => {
-          const input = $("#chatInput");
-          input.value = text + " ";
-          autoGrowInput();
-          input.focus();
-        });
-        chips.appendChild(chip);
-      }
       empty.appendChild(logo);
       empty.appendChild(h2);
       empty.appendChild(p);
-      empty.appendChild(chips);
       box.appendChild(empty);
       return;
     }
@@ -484,8 +466,8 @@
     const budget = Math.max(1, ctx - Math.min(maxTokens, ctx - 1));
     let list = messages.map((m) => ({ role: m.role, content: m.content }));
     let promptTokens = null;
-    // Small demo models are trained single-turn: sending prior turns derails
-    // them. Keep only the latest user message for tiny contexts.
+    // Small-context models are single-turn in practice: keep only the latest
+    // user message to avoid overflowing or derailing them with prior turns.
     if (ctx <= 256) {
       const lastUser = [...list].reverse().find((m) => m.role === "user");
       list = lastUser ? [lastUser] : [];
@@ -554,7 +536,7 @@
     const hint = $("#composerHint");
     const smallCtx = state.model && state.model.context_len <= 256;
     if (smallCtx) {
-      hint.textContent = "Demo context: latest message only · streaming on";
+      hint.textContent = "Small context: latest message only · streaming on";
     } else if (prepared.trimmed > 0) {
       hint.textContent =
         "History trimmed for context window (" + prepared.budget + " tokens) · streaming on";
@@ -1183,6 +1165,14 @@
         : online
         ? "0z server online"
         : "backend offline";
+      const modelNote = $("#modelNote");
+      if (modelNote) {
+        modelNote.textContent = model
+          ? "model loaded · vocab " + model.vocab_size
+          : online
+          ? "server online"
+          : "backend offline";
+      }
 
       if (model) {
         $("#ctxPill").textContent = "ctx " + model.context_len;

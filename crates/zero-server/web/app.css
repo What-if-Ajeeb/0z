@@ -342,17 +342,6 @@ button { cursor: pointer; }
 }
 .empty-state h2 { margin: 0 0 8px; font-size: 24px; letter-spacing: -0.02em; }
 .empty-state p { margin: 0 auto 20px; color: var(--muted); max-width: 460px; }
-.chip-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.chip {
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--muted);
-  padding: 8px 13px;
-  border-radius: 999px;
-  font-size: 13px;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
-}
-.chip:hover { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
 
 .msg { display: flex; flex-direction: column; gap: 5px; max-width: 100%; }
 .msg.user { align-items: flex-end; }

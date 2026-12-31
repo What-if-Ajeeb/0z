@@ -590,6 +590,8 @@ fn web_ui_assets_are_served() {
     assert!(body.contains("<title>0z"));
     assert!(body.contains("/app.css"));
     assert!(body.contains("/app.js"));
+    assert!(body.contains("id=\"modelNote\""));
+    assert!(!body.contains("demo weights"));
 
     let (status, head, body) = raw_get(addr, "/app.css");
     assert_eq!(status, 200);

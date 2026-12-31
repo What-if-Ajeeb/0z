@@ -17,11 +17,5 @@ pub fn phase() -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn phase_is_p3() {
-        assert_eq!(phase(), "P3");
-    }
-}
+#[path = "tests.rs"]
+mod tests;
