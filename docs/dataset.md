@@ -79,3 +79,59 @@ Libraries:
 
 30B tokens ≈ 60 GB as `u16` in `.0zdata` shards; memmapped during training.
 Train server needs 200 GB–1 TB disk.
+
+## Original programmatic dataset CLI (`0z dataset`)
+
+For a genuine, fully original small dataset (no external corpus or model
+output), `0z dataset` provides a deterministic generator plus
+tokenizer/validation tooling. Generator v2.0.0 covers seven domains (`math`,
+`reasoning`, `python`, `rust`, `science`, `general`, `conversation`), 127
+parameterized task families, single- and multi-turn conversations, executable
+Python/Rust trace and debug tasks, math with computed answers, and
+summarization/planning/explanation/instruction-following prompts. A small
+subset of basic factual definitions is authored for this generator and marked
+per record as manually curated, not externally cross-checked; all computed
+answers are derived by the generator itself.
+
+```sh
+# Deterministic, programmatically verified tasks across all seven domains.
+0z dataset generate --out data/processed/0z-original-v2 --size 5000 --seed 4242
+
+# Train a BPE tokenizer from the generated train split (vocab must fit model).
+0z dataset train-tokenizer --data data/processed/0z-original-v2 --vocab-size 1024 \
+  --out data/tokenized/0z-original-v2.0ztok
+
+# Schema, provenance, empty/malformed, duplicate, cross-split leakage, checksum,
+# distribution and tokenizer/model compatibility + sequence-fit checks.
+0z dataset validate --dir data/processed/0z-original-v2 \
+  --vocab data/tokenized/0z-original-v2.0ztok --config configs/model/0z-chat.toml
+
+# Human-readable summary and sample records.
+0z dataset inspect --dir data/processed/0z-original-v2 \
+  --vocab data/tokenized/0z-original-v2.0ztok --config configs/model/0z-chat.toml
+```
+
+Records use OpenAI-style `messages` with alternating `user`/`assistant` turns
+(including multi-turn histories), optional `reasoning` on assistant messages,
+and explicit `id`, `domain`, `task_type`, `difficulty` and `provenance` fields
+(`source`, `generator`, `version`, `license`, `verification`). `metadata.json`
+records generator settings, seed, split fractions and per-split SHA-256
+checksums; `quality_report.json` records record/char/token counts,
+duplicate/leakage/empty/malformed counts, schema and provenance checks,
+multi-turn/reasoning structure counts, tokenizer compatibility, per-record
+sequence fit against the model context length (over-context records fail
+validation rather than being silently truncated), and domain/difficulty/task
+distributions. Existing outputs are never overwritten unless `--overwrite` is
+passed.
+
+Generated v2 dataset verification (seed 4242, 5,000 records):
+`valid=true`, train/val/test 3500/750/750, 0 duplicate/empty/malformed/leakage
+issues, 1,147,862 characters, 521,720 BPE tokens (260,964 supervised),
+25–232 tokens per record (mean 104.3) fitting the 256-token context, 231
+multi-turn records, 4,167 with reasoning, and 156 explicitly curated
+basic-fact records. External validation of the Python/Rust records executed or
+compiled 1,592 checks across 1,370 records (Python snippets via `python3 -I`,
+Rust via `rustc --edition=2021`); all 1,592 checks passed. Re-run with
+`python3 tools/validate_generated_code.py data/processed/0z-original-v2`; the
+resulting `code_validation.json` is written into the gitignored dataset
+directory.

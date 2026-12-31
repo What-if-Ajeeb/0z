@@ -16,9 +16,11 @@ use zero_tokenizer::BpeVocab;
 use zero_train::{AdamWConfig, DeviceTrainer, GpuBackend};
 
 use super::train::{
-    atomic_write, build_doc_samples, build_window_samples, final_save_path, load_jsonl_samples,
-    load_shard_tokens, parse, periodic_save_path, resolve_files, save_model, scheduled_lr,
-    synthetic_tokens, DataKind, Sample, SampleSource, SourceKind,
+    atomic_write, build_doc_samples, build_window_samples, check_checkpoint_overwrite,
+    check_device_memory, final_save_path, load_jsonl_samples, load_shard_tokens, parse,
+    periodic_save_path, resolve_files, save_model, scheduled_lr, steps_for_epochs,
+    synthetic_tokens, write_checkpoint_sidecars, DataKind, DeviceKind, Sample, SampleSource,
+    SourceKind,
 };
 
 const USAGE: &str = "\
@@ -37,18 +39,31 @@ fn save_gpu_checkpoint(
     trainer: &DeviceTrainer<GpuBackend>,
     path: &str,
     with_opt: bool,
+    overwrite: bool,
+    vocab: Option<&BpeVocab>,
 ) -> Result<(), String> {
+    check_checkpoint_overwrite(path, with_opt, vocab.is_some(), overwrite)?;
     let host = trainer.weights_to_host().map_err(|e| e.to_string())?;
     save_model(&host, &trainer.cfg, path)?;
     if with_opt {
         let opt_path = format!("{path}.opt");
         atomic_write(&opt_path, &trainer.optimizer_state()?)?;
     }
+    write_checkpoint_sidecars(&trainer.cfg, path, vocab)?;
     Ok(())
 }
 
 fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     let a = parse(args).map_err(|e| (2, e))?;
+    if a.device_explicit && a.device_kind == DeviceKind::Cpu {
+        return Err((
+            2,
+            "--device cpu selects CPU; use `0z train` for CPU training".into(),
+        ));
+    }
+    if a.epochs.is_some() && a.data.is_empty() {
+        return Err((2, "--epochs requires explicit --data".into()));
+    }
     let Some(config_path) = &a.config else {
         return Err((
             2,
@@ -180,6 +195,30 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
 
     let mut rng = Rng::new(a.seed);
     let mut source = SampleSource::new(kind, a.shuffle, &mut rng).map_err(|e| (1, e))?;
+    let batch_total = a
+        .batch_size
+        .checked_mul(a.grad_accum)
+        .ok_or((2, "--batch-size * --grad-accum overflow".to_string()))?;
+    let data_len = source.len();
+    let steps = match a.epochs {
+        Some(epochs) => {
+            let total = steps_for_epochs(epochs, data_len, batch_total).map_err(|e| (2, e))?;
+            println!(
+                "epochs={epochs} data_samples={data_len} effective_batch={batch_total} derived_steps={total}"
+            );
+            total
+        }
+        None => a.steps,
+    };
+    let train_seq_len = if data_kind == DataKind::Shards && !by_doc && !a.data.is_empty() {
+        a.seq_len
+    } else {
+        max_len
+    };
+    if let Some(path) = final_save_path(&a) {
+        check_checkpoint_overwrite(&path, a.checkpoint, vocab.is_some(), a.overwrite)
+            .map_err(|e| (1, e))?;
+    }
 
     let mut val_samples: Vec<Sample> = Vec::new();
     if !a.val_data.is_empty() {
@@ -219,6 +258,26 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         be.device().info().name,
         if a.checkpoint { "on" } else { "off" }
     );
+    match be.device().memory_info() {
+        Ok((free, total)) => {
+            check_device_memory(
+                &cfg,
+                batch_total,
+                train_seq_len,
+                free,
+                &be.device().info().name,
+            )
+            .map_err(|e| (1, e))?;
+            println!(
+                "device memory: free={:.1} MiB total={:.1} MiB",
+                free as f64 / (1024.0 * 1024.0),
+                total as f64 / (1024.0 * 1024.0)
+            );
+        }
+        Err(e) => {
+            return Err((1, format!("cannot query CUDA memory: {e}")));
+        }
+    }
 
     let weights = if let Some(path) = &a.resume {
         let bytes =
@@ -265,12 +324,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     }
 
     let global_start = trainer.steps;
-    let schedule_total = a.total_steps.unwrap_or(global_start + a.steps);
-    let batch_total = a
-        .batch_size
-        .checked_mul(a.grad_accum)
-        .ok_or((2, "--batch-size * --grad-accum overflow".to_string()))?;
-    let data_len = source.len();
+    let schedule_total = a.total_steps.unwrap_or(global_start + steps);
     let uses_windows = data_kind == DataKind::Shards && !by_doc && !a.data.is_empty();
     println!(
         "stage={} data={} samples={} val_samples={} seq_len={} batch_size={} grad_accum={} effective_batch={} shuffle={} mask_prompt={} global_start={} schedule_total={}",
@@ -325,7 +379,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     let mut last_loss = 0.0f32;
     let mut last_norm = 0.0f32;
 
-    for step in 1..=a.steps {
+    for step in 1..=steps {
         let global_step = global_start + step;
         let lr = scheduled_lr(global_step, schedule_total, a.lr, a.lr_min, a.warmup);
         trainer.opt_cfg.lr = lr;
@@ -349,7 +403,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         }
         last_loss = stats.loss;
         last_norm = stats.grad_norm;
-        if step == 1 || step == a.steps || step % a.log_every == 0 {
+        if step == 1 || step == steps || step % a.log_every == 0 {
             let eval_note = if a.eval_every > 0 && step % a.eval_every == 0 {
                 match eval_val(&trainer, 64) {
                     Some(v) => format!(" val_loss={v:.4}"),
@@ -360,12 +414,12 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
             };
             println!(
                 "step {step}/{} loss={:.4} grad_norm={:.3} tokens={}{}",
-                a.steps, stats.loss, stats.grad_norm, stats.tokens, eval_note
+                steps, stats.loss, stats.grad_norm, stats.tokens, eval_note
             );
         }
-        if a.save_every > 0 && step % a.save_every == 0 && step != a.steps {
+        if a.save_every > 0 && step % a.save_every == 0 && step != steps {
             if let Some(path) = periodic_save_path(&a, global_step) {
-                save_gpu_checkpoint(&trainer, &path, a.checkpoint)
+                save_gpu_checkpoint(&trainer, &path, a.checkpoint, a.overwrite, vocab.as_ref())
                     .map_err(|e| (1, format!("checkpoint save failed: {e}")))?;
                 println!("saved checkpoint to {path} at step {global_step}");
             }
@@ -375,8 +429,8 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     println!(
         "done: stage={} steps={} global_step={} tokens_seen={} first_loss={:.4} last_loss={:.4} grad_norm={:.3} data_samples={} epochs={}",
         a.stage,
-        a.steps,
-        global_start + a.steps,
+        steps,
+        global_start + steps,
         tokens_seen,
         first_loss.unwrap_or(0.0),
         last_loss,
@@ -399,7 +453,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
                     .map_err(|e| (1, format!("cannot create checkpoint dir: {e}")))?;
             }
         }
-        save_gpu_checkpoint(&trainer, &path, a.checkpoint)
+        save_gpu_checkpoint(&trainer, &path, a.checkpoint, a.overwrite, vocab.as_ref())
             .map_err(|e| (1, format!("cannot write {path}: {e}")))?;
         println!("saved model to {path}");
     }

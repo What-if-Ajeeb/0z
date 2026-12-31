@@ -71,6 +71,58 @@ impl JsonValue {
         out
     }
 
+    /// Serialize on a single line (suitable for JSONL records and canonical
+    /// hashing). Object key order is preserved.
+    pub fn to_json_compact(&self) -> String {
+        let mut out = String::new();
+        self.write_compact(&mut out, 0);
+        out
+    }
+
+    fn write_compact(&self, out: &mut String, depth: usize) {
+        if depth > MAX_DEPTH {
+            out.push_str("null");
+            return;
+        }
+        match self {
+            JsonValue::Null => out.push_str("null"),
+            JsonValue::Bool(true) => out.push_str("true"),
+            JsonValue::Bool(false) => out.push_str("false"),
+            JsonValue::Number(v) => {
+                if !v.is_finite() {
+                    out.push_str("null");
+                } else if *v == v.trunc() && v.abs() < 1e15 {
+                    out.push_str(&format!("{}", *v as i64));
+                } else {
+                    out.push_str(&format!("{v}"));
+                }
+            }
+            JsonValue::String(s) => write_json_string(out, s),
+            JsonValue::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    item.write_compact(out, depth + 1);
+                }
+                out.push(']');
+            }
+            JsonValue::Object(fields) => {
+                out.push('{');
+                for (i, (k, v)) in fields.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_json_string(out, k);
+                    out.push(':');
+                    v.write_compact(out, depth + 1);
+                }
+                out.push('}');
+            }
+        }
+    }
+
     fn write_to(&self, out: &mut String, indent: usize, depth: usize) {
         if depth > MAX_DEPTH {
             out.push_str("null");

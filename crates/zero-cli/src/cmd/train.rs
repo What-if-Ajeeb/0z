@@ -26,15 +26,22 @@ use super::train_recipe::{parse_recipe, Stage, TrainRecipe};
 
 const USAGE: &str = "\
 usage: 0z train --config FILE [--data FILE.0zdata|DIR|FILE.jsonl]... [--steps N]
-                [--seq-len N] [--stride N] [--batch-size N] [--grad-accum N]
+                [--epochs N] [--seq-len N] [--stride N] [--batch-size N] [--grad-accum N]
                 [--lr F] [--lr-min F] [--warmup N] [--total-steps N]
                 [--weight-decay F] [--beta1 F] [--beta2 F] [--eps F]
-                [--grad-clip F] [--seed N]
+                [--grad-clip F] [--seed N] [--device cpu]
                 [--stage pretrain|midtrain|posttrain|finetune]
                 [--train-config FILE] [--resume FILE.0z] [--save FILE.0z]
                 [--checkpoint-dir DIR] [--save-every N] [--log-every N]
                 [--by-doc] [--shuffle] [--vocab FILE.0ztok] [--mask-prompt]
-                [--val-data FILE.0zdata|DIR|FILE.jsonl]... [--eval-every N]";
+                [--val-data FILE.0zdata|DIR|FILE.jsonl]... [--eval-every N]
+                [--overwrite]";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeviceKind {
+    Cpu,
+    Cuda,
+}
 
 pub(crate) struct Args {
     pub(crate) stage: Stage,
@@ -44,6 +51,7 @@ pub(crate) struct Args {
     pub(crate) val_data: Vec<String>,
     pub(crate) eval_every: u64,
     pub(crate) steps: u64,
+    pub(crate) epochs: Option<u64>,
     pub(crate) total_steps: Option<u64>,
     pub(crate) seq_len: usize,
     pub(crate) seq_len_explicit: bool,
@@ -70,7 +78,10 @@ pub(crate) struct Args {
     pub(crate) resume: Option<String>,
     pub(crate) log_every: u64,
     pub(crate) device: usize,
+    pub(crate) device_kind: DeviceKind,
+    pub(crate) device_explicit: bool,
     pub(crate) checkpoint: bool,
+    pub(crate) overwrite: bool,
 }
 
 impl Default for Args {
@@ -83,6 +94,7 @@ impl Default for Args {
             val_data: Vec::new(),
             eval_every: 0,
             steps: 10,
+            epochs: None,
             total_steps: None,
             seq_len: 16,
             seq_len_explicit: false,
@@ -109,9 +121,52 @@ impl Default for Args {
             resume: None,
             log_every: 1,
             device: 0,
+            device_kind: DeviceKind::Cpu,
+            device_explicit: false,
             checkpoint: true,
+            overwrite: false,
         }
     }
+}
+
+pub(crate) fn steps_for_epochs(
+    epochs: u64,
+    data_len: usize,
+    batch_total: usize,
+) -> Result<u64, String> {
+    if epochs == 0 {
+        return Err("--epochs must be > 0".into());
+    }
+    if batch_total == 0 {
+        return Err("effective batch size must be > 0".into());
+    }
+    let batches_per_epoch = data_len.div_ceil(batch_total).max(1) as u64;
+    epochs
+        .checked_mul(batches_per_epoch)
+        .filter(|s| *s > 0)
+        .ok_or_else(|| "epoch-derived step count overflow".into())
+}
+
+pub(crate) fn parse_device_value(raw: &str) -> Result<(DeviceKind, usize), String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower == "cpu" {
+        return Ok((DeviceKind::Cpu, 0));
+    }
+    if lower == "cuda" {
+        return Ok((DeviceKind::Cuda, 0));
+    }
+    if let Some(rest) = lower.strip_prefix("cuda:") {
+        let ord = rest
+            .parse::<usize>()
+            .map_err(|_| format!("invalid CUDA device ordinal in `{raw}`"))?;
+        return Ok((DeviceKind::Cuda, ord));
+    }
+    if let Ok(ord) = lower.parse::<usize>() {
+        return Ok((DeviceKind::Cuda, ord));
+    }
+    Err(format!(
+        "invalid device `{raw}` (expected cpu, cuda, cuda:N, or N)"
+    ))
 }
 
 fn value<'a>(args: &'a [String], i: &mut usize, flag: &str) -> Result<&'a String, String> {
@@ -180,6 +235,9 @@ fn apply_recipe(a: &mut Args, r: &TrainRecipe) -> Result<(), String> {
     if let Some(v) = r.max_steps {
         a.steps = v;
     }
+    if let Some(v) = r.epochs {
+        a.epochs = Some(v);
+    }
     if let Some(v) = r.total_steps {
         a.total_steps = Some(v);
     }
@@ -216,8 +274,11 @@ fn apply_recipe(a: &mut Args, r: &TrainRecipe) -> Result<(), String> {
     if let Some(v) = &r.resume {
         a.resume = Some(v.clone());
     }
-    if r.device.as_deref() == Some("cpu") {
-        a.device = 0;
+    if let Some(dev) = r.device.as_deref() {
+        let (kind, ord) = parse_device_value(dev)?;
+        a.device_kind = kind;
+        a.device = ord;
+        a.device_explicit = true;
     }
     Ok(())
 }
@@ -280,6 +341,13 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
                 a.steps = value(args, &mut i, flag)?
                     .parse()
                     .map_err(|_| format!("invalid value for {flag}"))?;
+            }
+            "--epochs" => {
+                a.epochs = Some(
+                    value(args, &mut i, flag)?
+                        .parse()
+                        .map_err(|_| format!("invalid value for {flag}"))?,
+                );
             }
             "--total-steps" => {
                 a.total_steps = Some(
@@ -386,12 +454,18 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
                     .map_err(|_| format!("invalid value for {flag}"))?;
             }
             "--device" => {
-                a.device = value(args, &mut i, flag)?
-                    .parse()
-                    .map_err(|_| format!("invalid value for {flag}"))?;
+                let raw = value(args, &mut i, flag)?;
+                let (kind, ord) = parse_device_value(raw)?;
+                a.device_kind = kind;
+                a.device = ord;
+                a.device_explicit = true;
             }
             "--no-checkpoint" => {
                 a.checkpoint = false;
+                i += 1;
+            }
+            "--overwrite" => {
+                a.overwrite = true;
                 i += 1;
             }
             other => return Err(format!("unknown argument: {other}")),
@@ -399,6 +473,11 @@ pub(crate) fn parse(args: &[String]) -> Result<Args, String> {
     }
     if a.steps == 0 {
         return Err("--steps must be > 0".into());
+    }
+    if let Some(epochs) = a.epochs {
+        if epochs == 0 {
+            return Err("--epochs must be > 0".into());
+        }
     }
     if a.seq_len == 0 {
         return Err("--seq-len must be > 0".into());
@@ -836,7 +915,7 @@ fn assistant_message(content: &str, reasoning: Option<String>) -> ChatMessage {
     }
 }
 
-fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
+pub(crate) fn parse_chat_example(v: &JsonValue) -> Result<Vec<ChatMessage>, String> {
     if let Some(msgs) = v.get("messages") {
         let arr = msgs.as_array().ok_or("`messages` must be an array")?;
         if arr.is_empty() {
@@ -996,22 +1075,176 @@ pub(crate) fn save_model(weights: &Weights, cfg: &ModelConfig, path: &str) -> Re
     atomic_write(path, &bytes)
 }
 
-fn save_checkpoint(trainer: &Trainer, path: &str, with_opt: bool) -> Result<(), String> {
+pub(crate) fn checkpoint_targets(path: &str, with_opt: bool, has_vocab: bool) -> Vec<String> {
+    let mut targets = vec![path.to_string()];
+    if with_opt {
+        targets.push(format!("{path}.opt"));
+    }
+    targets.push(format!("{path}.config.toml"));
+    if has_vocab {
+        targets.push(format!("{path}.0ztok"));
+    }
+    targets
+}
+
+pub(crate) fn check_checkpoint_overwrite(
+    path: &str,
+    with_opt: bool,
+    has_vocab: bool,
+    overwrite: bool,
+) -> Result<(), String> {
+    if overwrite {
+        return Ok(());
+    }
+    for target in checkpoint_targets(path, with_opt, has_vocab) {
+        if Path::new(&target).exists() {
+            return Err(format!(
+                "refusing to overwrite existing checkpoint file {target} (pass --overwrite)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn write_checkpoint_sidecars(
+    cfg: &ModelConfig,
+    path: &str,
+    vocab: Option<&BpeVocab>,
+) -> Result<(), String> {
+    let cfg_path = format!("{path}.config.toml");
+    atomic_write(&cfg_path, cfg.to_toml().as_bytes())?;
+    if let Some(v) = vocab {
+        let vp = format!("{path}.0ztok");
+        if let Some(parent) = Path::new(&vp).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("cannot create checkpoint dir: {e}"))?;
+            }
+        }
+        v.save(&vp)
+            .map_err(|e| format!("cannot save tokenizer sidecar {vp}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn save_checkpoint(
+    trainer: &Trainer,
+    path: &str,
+    with_opt: bool,
+    overwrite: bool,
+    vocab: Option<&BpeVocab>,
+) -> Result<(), String> {
+    check_checkpoint_overwrite(path, with_opt, vocab.is_some(), overwrite)?;
     save_model(&trainer.weights, &trainer.cfg, path)?;
     if with_opt {
         let opt_path = format!("{path}.opt");
         atomic_write(&opt_path, &trainer.optimizer_state())?;
     }
+    write_checkpoint_sidecars(&trainer.cfg, path, vocab)?;
     Ok(())
 }
 
-pub(crate) fn periodic_save_path(a: &Args, global_step: u64) -> Option<String> {
-    if let Some(path) = &a.save {
-        return Some(path.clone());
+pub(crate) fn available_ram_bytes() -> Option<u64> {
+    let src = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in src.lines() {
+        if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb.saturating_mul(1024));
+        }
     }
-    a.checkpoint_dir
+    None
+}
+
+fn estimate_training_memory_bytes(cfg: &ModelConfig, batch_samples: usize, seq_len: usize) -> u64 {
+    let params = cfg.param_count().total;
+    // weights + grads + Adam m/v + flattened/temporary copies (conservative).
+    let param_bytes = params.saturating_mul(4).saturating_mul(5);
+    let d = cfg.d_model as u64;
+    let ff = cfg.expert_dim as u64;
+    let per_token = d
+        .saturating_mul(16)
+        .saturating_add(ff.saturating_mul(12))
+        .saturating_mul(4);
+    let activation = per_token
+        .saturating_mul(batch_samples as u64)
+        .saturating_mul(seq_len.max(1) as u64)
+        .saturating_mul(4);
+    param_bytes.saturating_add(activation)
+}
+
+pub(crate) fn check_cpu_memory(
+    cfg: &ModelConfig,
+    batch_samples: usize,
+    seq_len: usize,
+) -> Result<(), String> {
+    let estimate = estimate_training_memory_bytes(cfg, batch_samples, seq_len);
+    if let Some(avail) = available_ram_bytes() {
+        let budget = avail.saturating_mul(80) / 100;
+        if estimate > budget {
+            return Err(format!(
+                "estimated CPU training memory {:.1} MiB exceeds 80% of available RAM {:.1} MiB; reduce --batch-size/--grad-accum/--seq-len or use a smaller model",
+                estimate as f64 / (1024.0 * 1024.0),
+                avail as f64 / (1024.0 * 1024.0)
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn estimate_device_memory_bytes(
+    cfg: &ModelConfig,
+    batch_samples: usize,
+    seq_len: usize,
+) -> u64 {
+    let params = cfg.param_count().total;
+    let param_bytes = params.saturating_mul(4).saturating_mul(5);
+    let d = cfg.d_model as u64;
+    let ff = cfg.expert_dim as u64;
+    let per_token = d
+        .saturating_mul(20)
+        .saturating_add(ff.saturating_mul(16))
+        .saturating_mul(4);
+    let activation = per_token
+        .saturating_mul(batch_samples as u64)
+        .saturating_mul(seq_len.max(1) as u64)
+        .saturating_mul(4);
+    param_bytes.saturating_add(activation)
+}
+
+pub(crate) fn check_device_memory(
+    cfg: &ModelConfig,
+    batch_samples: usize,
+    seq_len: usize,
+    free_bytes: usize,
+    device_name: &str,
+) -> Result<(), String> {
+    let estimate = estimate_device_memory_bytes(cfg, batch_samples, seq_len);
+    let budget = (free_bytes as u64).saturating_mul(85) / 100;
+    if estimate > budget {
+        return Err(format!(
+            "estimated CUDA memory {:.1} MiB exceeds 85% of free VRAM {:.1} MiB on {device_name}; reduce --batch-size/--grad-accum/--seq-len or use a smaller model",
+            estimate as f64 / (1024.0 * 1024.0),
+            free_bytes as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    Ok(())
+}
+
+fn with_step_suffix(path: &str, global_step: u64) -> String {
+    if let Some(stem) = path.strip_suffix(".0z") {
+        format!("{stem}.step{global_step:07}.0z")
+    } else {
+        format!("{path}.step{global_step:07}.0z")
+    }
+}
+
+pub(crate) fn periodic_save_path(a: &Args, global_step: u64) -> Option<String> {
+    if let Some(dir) = &a.checkpoint_dir {
+        return Some(format!("{dir}/{}-step{global_step:07}.0z", a.run_name));
+    }
+    a.save
         .as_ref()
-        .map(|dir| format!("{dir}/{}-step{global_step:07}.0z", a.run_name))
+        .map(|path| with_step_suffix(path, global_step))
 }
 
 pub(crate) fn final_save_path(a: &Args) -> Option<String> {
@@ -1038,6 +1271,15 @@ pub fn run(args: &[String]) -> i32 {
 
 fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     let a = parse(args).map_err(|e| (2, e))?;
+    if a.device_kind == DeviceKind::Cuda {
+        return Err((
+            2,
+            "--device cuda/N selects CUDA; use `0z train-gpu` (built with CUDA support) for GPU training".into(),
+        ));
+    }
+    if a.epochs.is_some() && a.data.is_empty() {
+        return Err((2, "--epochs requires explicit --data".into()));
+    }
     let Some(config_path) = &a.config else {
         return Err((
             2,
@@ -1174,6 +1416,31 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
 
     let mut rng = Rng::new(a.seed);
     let mut source = SampleSource::new(kind, a.shuffle, &mut rng).map_err(|e| (1, e))?;
+    let batch_total = a
+        .batch_size
+        .checked_mul(a.grad_accum)
+        .ok_or((2, "--batch-size * --grad-accum overflow".to_string()))?;
+    let data_len = source.len();
+    let steps = match a.epochs {
+        Some(epochs) => {
+            let total = steps_for_epochs(epochs, data_len, batch_total).map_err(|e| (2, e))?;
+            println!(
+                "epochs={epochs} data_samples={data_len} effective_batch={batch_total} derived_steps={total}"
+            );
+            total
+        }
+        None => a.steps,
+    };
+    let train_seq_len = if data_kind == DataKind::Shards && !by_doc && !a.data.is_empty() {
+        a.seq_len
+    } else {
+        max_len
+    };
+    check_cpu_memory(&cfg, batch_total, train_seq_len).map_err(|e| (1, e))?;
+    if let Some(path) = final_save_path(&a) {
+        check_checkpoint_overwrite(&path, a.checkpoint, vocab.is_some(), a.overwrite)
+            .map_err(|e| (1, e))?;
+    }
 
     // Validation set.
     let mut val_samples: Vec<Sample> = Vec::new();
@@ -1250,12 +1517,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     }
 
     let global_start = trainer.steps;
-    let schedule_total = a.total_steps.unwrap_or(global_start + a.steps);
-    let batch_total = a
-        .batch_size
-        .checked_mul(a.grad_accum)
-        .ok_or((2, "--batch-size * --grad-accum overflow".to_string()))?;
-    let data_len = source.len();
+    let schedule_total = a.total_steps.unwrap_or(global_start + steps);
     println!(
         "stage={} data={} samples={} val_samples={} seq_len={} batch_size={} grad_accum={} effective_batch={} shuffle={} mask_prompt={} global_start={} schedule_total={}",
         a.stage,
@@ -1302,7 +1564,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     let mut last_loss = 0.0f32;
     let mut last_norm = 0.0f32;
 
-    for step in 1..=a.steps {
+    for step in 1..=steps {
         let global_step = global_start + step;
         let lr = scheduled_lr(global_step, schedule_total, a.lr, a.lr_min, a.warmup);
         trainer.opt.cfg.lr = lr;
@@ -1324,7 +1586,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         }
         last_loss = stats.loss;
         last_norm = stats.grad_norm;
-        if step == 1 || step == a.steps || step % a.log_every == 0 {
+        if step == 1 || step == steps || step % a.log_every == 0 {
             let eval_note = if a.eval_every > 0 && step % a.eval_every == 0 {
                 match eval_val(&trainer, 64) {
                     Some(v) => format!(" val_loss={v:.4}"),
@@ -1335,12 +1597,12 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
             };
             println!(
                 "step {step}/{} loss={:.4} grad_norm={:.3} tokens={}{}",
-                a.steps, stats.loss, stats.grad_norm, stats.tokens, eval_note
+                steps, stats.loss, stats.grad_norm, stats.tokens, eval_note
             );
         }
-        if a.save_every > 0 && step % a.save_every == 0 && step != a.steps {
+        if a.save_every > 0 && step % a.save_every == 0 && step != steps {
             if let Some(path) = periodic_save_path(&a, global_step) {
-                save_checkpoint(&trainer, &path, a.checkpoint)
+                save_checkpoint(&trainer, &path, a.checkpoint, a.overwrite, vocab.as_ref())
                     .map_err(|e| (1, format!("checkpoint save failed: {e}")))?;
                 println!("saved checkpoint to {path} at step {global_step}");
             }
@@ -1350,8 +1612,8 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     println!(
         "done: stage={} steps={} global_step={} tokens_seen={} first_loss={:.4} last_loss={:.4} grad_norm={:.3} data_samples={} epochs={}",
         a.stage,
-        a.steps,
-        global_start + a.steps,
+        steps,
+        global_start + steps,
         tokens_seen,
         first_loss.unwrap_or(0.0),
         last_loss,
@@ -1368,7 +1630,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
     }
 
     if let Some(path) = final_save_path(&a) {
-        save_checkpoint(&trainer, &path, a.checkpoint)
+        save_checkpoint(&trainer, &path, a.checkpoint, a.overwrite, vocab.as_ref())
             .map_err(|e| (1, format!("cannot write {path}: {e}")))?;
         println!("saved model to {path}");
     }

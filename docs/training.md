@@ -250,3 +250,109 @@ Still honest about scale: this run fine-tunes the tiny `0z-chat` demo model
 1.5B fp32 weights + grads + AdamW moments exceed 15 GiB, the requester has no
 30B-token corpus yet, and mixed-precision/bf16 GPU training is not implemented.
 The 8×A100 recipes remain deployment targets.
+
+## Dataset → train → evaluate workflow (added)
+
+```sh
+# Generate/validate/tokenize (see docs/dataset.md), then create an initial
+# random checkpoint (dataset/tokenizer files and checkpoints are gitignored).
+0z convert --random --config configs/model/0z-tiny.toml \
+  --out checkpoints/exp/initial.0z --seed 42
+
+# SFT from JSONL with epoch-derived steps; saves .0z + .opt + config + tokenizer.
+0z train --config configs/model/0z-tiny.toml --stage posttrain \
+  --resume checkpoints/exp/initial.0z \
+  --data data/processed/ds/train.jsonl --val-data data/processed/ds/val.jsonl \
+  --vocab data/tokenized/ds.0ztok --seq-len 128 --batch-size 4 \
+  --epochs 3 --total-steps 750 --warmup 50 --lr 5e-4 --lr-min 5e-5 \
+  --shuffle --seed 42 --eval-every 125 \
+  --checkpoint-dir checkpoints/exp --run-name sft1 \
+  --save checkpoints/exp/stage1.0z --device cpu
+
+# Resume weights + AdamW state and continue the same schedule.
+0z train --config configs/model/0z-tiny.toml --stage posttrain \
+  --resume checkpoints/exp/stage1.0z \
+  --data data/processed/ds/train.jsonl --val-data data/processed/ds/val.jsonl \
+  --vocab data/tokenized/ds.0ztok --seq-len 128 --batch-size 4 \
+  --epochs 3 --total-steps 750 --warmup 50 --lr 5e-4 --lr-min 5e-5 \
+  --shuffle --seed 42 --eval-every 125 \
+  --checkpoint-dir checkpoints/exp --run-name sft2 \
+  --save checkpoints/exp/trained.0z --device cpu
+
+# Token-weighted masked loss/perplexity on splits + deterministic generation
+# diagnostics (repetition, malformed delimiters, truncation, exact/substring).
+0z evaluate --model checkpoints/exp/trained.0z \
+  --vocab data/tokenized/ds.0ztok --data data/processed/ds --split all \
+  --seq-len 128 --gen-split test --gen-samples 30 --max-new 64 \
+  --temperature 0 --seed 42 --report checkpoints/exp/eval_trained.json
+```
+
+New training controls/safeguards: `--epochs` (requires explicit `--data`),
+`--device cpu` for `train` and CUDA ordinals for `train-gpu` (CUDA selected
+with `cuda`/`cuda:N`/legacy `N`), `--overwrite` opt-in for existing checkpoint
+files, sidecar `.config.toml` + `.0ztok` next to every checkpoint, unique
+periodic checkpoint paths, and preflight RAM (CPU) / free-VRAM (CUDA) checks
+before weight allocation.
+
+Local genuine tiny experiment (2026-12-31, CPU, 119,296-param `0z-tiny`,
+600-record original dataset, 750 updates in two resumed stages):
+train/val/test loss 6.2514/6.2525/6.2586 -> 2.7396/2.8123/2.8442
+(perplexity 518.75/519.32/522.48 -> 15.48/16.65/17.19). Deterministic
+generation on 30 test prompts still showed 86.7% repetition and 0% exact
+match (10% answer substring), so format/domain loss improved while
+open-ended reasoning quality remains weak at this scale.
+
+## Original v2 dataset SFT experiment (2026-12-31, CPU)
+
+Dataset/artifacts are gitignored; the v1 experiment above was left untouched.
+
+- Dataset: `data/processed/0z-original-v2` (seed 4242, 5,000 records;
+  train/val/test 3,500/750/750; 7 domains, 127 task families, 231 multi-turn
+  records, 4,167 with reasoning traces, 156 explicitly curated basic-fact
+  records). 1,147,862 characters; 521,720 BPE tokens (260,964 supervised);
+  25–232 tokens per record (mean 104.3) fitting the 256-token context.
+- Quality checks: `valid=true`, 0 duplicates/empty/malformed/leakage,
+  checksums match metadata, tokenizer 1024/1024 vocab compatible, 0
+  over-context records. External validation compiled/ran 1,370 Python/Rust
+  records with 1,592 checks (Python 791, Rust 801) and all 1,592 passed.
+- Tokenizer: `data/tokenized/0z-original-v2.0ztok` (1,024 vocab, trained on the
+  train split).
+- Model: existing `configs/model/0z-chat.toml` (1024 vocab, d_model 96,
+  context 256, 2 unique blocks × 2 loops): 286,464 total parameters (231,168
+  active per pass), 1,145,856 bytes of f32 tensor data (~1.1 MiB); no model
+  size increase. Resource estimate for batch 4 × seq 256: ~5.5 MiB
+  weights/grads/AdamW parameter state plus ~33 MiB conservative activation
+  estimate (~38.5 MiB total), well below host memory.
+- Hardware: 8 CPU cores, 5.4 GiB total RAM (~1.3 GiB available), no NVIDIA
+  GPU/CUDA toolkit (CPU-only run).
+- Initial checkpoint: `checkpoints/0z-original-v2/initial.0z` (random seed 42).
+- Training: two resumed CPU SFT stages, 875 optimizer updates each, global
+  step 0 → 1750; batch size 4 (grad_accum 1), seq_len 256, AdamW, cosine LR
+  5e-4 → 5e-5 with 100 warmup steps, weight decay 0.1, masked assistant loss,
+  shuffle seed 42 then 43; 362,925 input tokens seen per stage (725,850 total).
+  Stage 1 took ~7.0 min and stage 2 (resuming weights + `.opt` at step 875)
+  ~6.5 min: ~13.5 min wall clock total. Stage 1 held-out val loss 7.0039 →
+  2.9995; stage 2 final held-out val loss 2.4423.
+- Evaluation (`0z evaluate --split all --seq-len 256`, token-weighted masked
+  loss/perplexity): initial train/val/test loss 7.0060/7.0044/7.0073
+  (perplexity 1103.27/1101.52/1104.72); trained
+  2.4650/2.5584/2.4535 (perplexity 11.76/12.92/11.63).
+- Generation (70 test prompts, greedy, max_new 64, 0 prompt truncations):
+  initial empty 82.9%, repetition 100%, malformed 82.9%, truncation 100%,
+  exact/substring match 0%/0%; trained empty 12.9%, repetition 80.0%,
+  malformed 15.7%, truncation 24.3%, exact/substring match 0%/0%,
+  distinct-1/distinct-2 0.515/0.625. Tuned sampling
+  (`--temperature 0.7 --top-k 40 --top-p 0.9 --repetition-penalty 1.15`)
+  lowered repetition to 7.1% but malformed rose to 24.3% and exact/substring
+  remained 0%/0%. Greedy max_new 128 also remained 0%/0%. Manual chat spot
+  checks still gave wrong/repetitive answers.
+- Honest limitations: loss and perplexity improved strongly, but the 286k-
+  parameter model trained on two epochs of programmatically generated tasks
+  still fails held-out answer accuracy and often repeats or produces
+  malformed/truncated text. The 5,000-record corpus is template/family
+  generated rather than natural web text; curated facts are manually authored
+  and not externally cross-checked; exact/substring matching is a simple
+  diagnostic, not a semantic judge. CUDA/GPU training was not available here,
+  and the 1.5B target was not attempted (no GPU and only 5.4 GiB host RAM).
+  Remaining generation quality is limited by model scale, data diversity and
+  training budget, not hidden with decoding post-processing.

@@ -15,8 +15,10 @@ COMMANDS:
     generate            raw completion (--random or --model)
     tokenize            BPE tokenize text (--train / --vocab)
     convert             create a .0z file from random weights
-    train               CPU training loop (--config, --data/--steps, --save)
+    dataset             generate/tokenize/validate/inspect original datasets
+    train               CPU training loop (--config, --data/--steps/--epochs, --save)
     train-gpu           CUDA training loop via zero-gpu kernels (--config, --device)
+    evaluate            eval loss/perplexity + generation quality on dataset splits
     bench               measure single-stream prefill/decode throughput (JSON report)
     swe-bench           executable SWE benchmark against a live HTTP server
     econ                cluster economics + P:D split from a bench report
@@ -43,8 +45,10 @@ fn main() -> ExitCode {
         "generate" => cmd::generate::run(rest),
         "tokenize" => cmd::tokenize::run(rest),
         "convert" => cmd::convert::run(rest),
+        "dataset" => cmd::dataset::run(rest),
         "train" => cmd::train::run(rest),
         "train-gpu" => cmd::train_gpu::run(rest),
+        "evaluate" => cmd::evaluate::run(rest),
         "gpu" => cmd::gpu::run(rest),
         "bench" => cmd::bench::run(rest),
         "swe-bench" => cmd::swebench::run(rest),
