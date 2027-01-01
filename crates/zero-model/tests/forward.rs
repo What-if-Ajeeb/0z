@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use zero_core::{ModelConfig, Rng};
 use zero_format::{ModelFile, ModelWriter};
-use zero_model::{KvCache, Model, ModelError, Weights};
+use zero_model::{KvCache, KvError, KvStore, Model, ModelError, Weights};
 
 fn load_tiny() -> ModelConfig {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
@@ -145,5 +145,141 @@ fn try_to_model_writer_reports_missing_untied_head() {
     assert!(matches!(
         weights.try_to_model_writer(&untied, &untied.to_toml()),
         Err(ModelError::MissingTensor(_))
+    ));
+}
+
+struct FailingStoreCache {
+    inner: KvCache,
+    fail_at_call: usize,
+    store_calls: usize,
+    fail_key_layer: Option<usize>,
+    fail_value_layer: Option<usize>,
+}
+
+impl FailingStoreCache {
+    fn new(inner: KvCache, fail_at_call: usize) -> Self {
+        Self {
+            inner,
+            fail_at_call,
+            store_calls: 0,
+            fail_key_layer: None,
+            fail_value_layer: None,
+        }
+    }
+
+    fn with_key_read_failure(inner: KvCache, layer: usize) -> Self {
+        Self {
+            inner,
+            fail_at_call: usize::MAX,
+            store_calls: 0,
+            fail_key_layer: Some(layer),
+            fail_value_layer: None,
+        }
+    }
+
+    fn with_value_read_failure(inner: KvCache, layer: usize) -> Self {
+        Self {
+            inner,
+            fail_at_call: usize::MAX,
+            store_calls: 0,
+            fail_key_layer: None,
+            fail_value_layer: Some(layer),
+        }
+    }
+}
+
+impl KvStore for FailingStoreCache {
+    fn max_seq(&self) -> usize {
+        self.inner.max_seq()
+    }
+
+    fn cached_len(&self) -> usize {
+        self.inner.cached_len()
+    }
+
+    fn written_len(&self) -> usize {
+        self.inner.written_len()
+    }
+
+    fn try_set_cached_len(&mut self, len: usize) -> Result<(), KvError> {
+        self.inner.try_set_cached_len(len)
+    }
+
+    fn kv_dim(&self) -> usize {
+        self.inner.kv_dim()
+    }
+
+    fn try_store(&mut self, layer: usize, pos: usize, k: &[f32], v: &[f32]) -> Result<(), KvError> {
+        let call = self.store_calls;
+        self.store_calls += 1;
+        if call == self.fail_at_call {
+            return Err(KvError::AllocationFailed);
+        }
+        self.inner.try_store(layer, pos, k, v)
+    }
+
+    fn try_key_at(&self, layer: usize, pos: usize) -> Result<&[f32], KvError> {
+        if self.fail_key_layer == Some(layer) {
+            return Err(KvError::Unwritten { layer, pos });
+        }
+        KvStore::try_key_at(&self.inner, layer, pos)
+    }
+
+    fn try_value_at(&self, layer: usize, pos: usize) -> Result<&[f32], KvError> {
+        if self.fail_value_layer == Some(layer) {
+            return Err(KvError::Unwritten { layer, pos });
+        }
+        KvStore::try_value_at(&self.inner, layer, pos)
+    }
+
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+}
+
+#[test]
+fn forward_token_propagates_kv_store_failure() {
+    let (model, _) = tiny_model(31);
+    let inner = KvCache::with_capacity(&model.cfg, 16);
+    let mut cache = FailingStoreCache::new(inner, 0);
+    let err = model.forward_token(3, &mut cache, 0).unwrap_err();
+    assert!(matches!(err, ModelError::Kv(KvError::AllocationFailed)));
+    assert!(err.to_string().contains("allocation"));
+    assert_eq!(cache.written_len(), 0);
+    assert_eq!(cache.cached_len(), 0);
+}
+
+#[test]
+fn forward_token_no_logits_propagates_kv_store_failure() {
+    let (model, _) = tiny_model(32);
+    let inner = KvCache::with_capacity(&model.cfg, 16);
+    let mut cache = FailingStoreCache::new(inner, 0);
+    let err = model.forward_token_no_logits(3, &mut cache, 0).unwrap_err();
+    assert!(matches!(err, ModelError::Kv(KvError::AllocationFailed)));
+    assert_eq!(cache.written_len(), 0);
+    assert_eq!(cache.cached_len(), 0);
+}
+
+#[test]
+fn forward_token_propagates_kv_key_read_failure() {
+    let (model, _) = tiny_model(33);
+    let inner = KvCache::with_capacity(&model.cfg, 16);
+    let mut cache = FailingStoreCache::with_key_read_failure(inner, 0);
+    let err = model.forward_token(3, &mut cache, 0).unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+}
+
+#[test]
+fn forward_token_no_logits_propagates_kv_value_read_failure() {
+    let (model, _) = tiny_model(34);
+    let inner = KvCache::with_capacity(&model.cfg, 16);
+    let mut cache = FailingStoreCache::with_value_read_failure(inner, 0);
+    let err = model.forward_token_no_logits(3, &mut cache, 0).unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::Unwritten { layer: 0, pos: 0 })
     ));
 }

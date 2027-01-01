@@ -30,7 +30,11 @@ fn paged_forward_matches_contiguous_logits() {
             let l2 = model.forward_token(tok, &mut paged, pos).unwrap();
             assert_eq!(l1, l2, "logits mismatch block_size={block_size} pos={pos}");
         }
-        assert_eq!(paged.len, 0, "model forward expects caller to advance len");
+        assert_eq!(
+            paged.cached_len(),
+            0,
+            "model forward expects caller to advance len"
+        );
         assert_eq!(
             paged.num_logical_blocks(),
             tokens.len().div_ceil(block_size)
@@ -57,7 +61,7 @@ fn paged_export_import_roundtrip_matches_continuous_decode() {
     let mut prefill_cache = PagedKvCache::with_capacity(&model.cfg, 32, 3);
     for (i, &tok) in prompt.iter().enumerate() {
         let _ = model.forward_token(tok, &mut prefill_cache, i).unwrap();
-        prefill_cache.set_cached_len(i + 1);
+        prefill_cache.try_set_cached_len(i + 1).unwrap();
     }
     let exported = prefill_cache.export_blocks(prompt.len()).unwrap();
     assert_eq!(exported.len(), 3); // 7 tokens, block_size 3 -> 3 blocks
@@ -74,11 +78,11 @@ fn paged_export_import_roundtrip_matches_continuous_decode() {
     // Decode worker imports the blocks and continues.
     let mut decode_cache = PagedKvCache::with_capacity(&model.cfg, 32, 3);
     decode_cache.import_blocks(&received).unwrap();
-    assert_eq!(decode_cache.len, prompt.len());
+    assert_eq!(decode_cache.cached_len(), prompt.len());
     for (i, &tok) in next_tokens.iter().enumerate() {
         let p = prompt.len() + i;
         let _ = model.forward_token(tok, &mut decode_cache, p).unwrap();
-        decode_cache.set_cached_len(p + 1);
+        decode_cache.try_set_cached_len(p + 1).unwrap();
     }
     let got_logits = model.forward_token(11, &mut decode_cache, pos).unwrap();
     assert_eq!(got_logits, ref_logits);
@@ -181,9 +185,9 @@ fn paged_cache_reset_import_errors_and_capacity() {
     let kv_dim = cache.kv_dim();
     let k = vec![1.0f32; kv_dim];
     for pos in 0..8 {
-        cache.store(0, pos, &k, &k);
+        cache.try_store(0, pos, &k, &k).unwrap();
     }
-    assert_eq!(cache.key_at(0, 7), &k[..]);
+    assert_eq!(cache.try_key_at(0, 7).unwrap(), &k[..]);
     // 9th token would need a 3rd block beyond max_seq=8.
     assert_eq!(cache.num_logical_blocks(), 2);
     assert!(cache.export_blocks(8).unwrap()[1].filled == 4);
@@ -228,4 +232,80 @@ fn paged_cache_reset_import_errors_and_capacity() {
         cache.export_blocks(9),
         Err(KvError::CapacityExceeded { .. })
     ));
+}
+
+fn assert_fallible_read_contract<C: KvStore>(cache: &mut C, kv_layers: usize) {
+    let kv_dim = cache.kv_dim();
+    let k = vec![1.25f32; kv_dim];
+    let v = vec![-2.5f32; kv_dim];
+    cache.try_store(0, 0, &k, &v).unwrap();
+
+    // Valid reads preserve slice width and contents.
+    assert_eq!(cache.try_key_at(0, 0).unwrap(), &k[..]);
+    assert_eq!(cache.try_value_at(0, 0).unwrap(), &v[..]);
+    assert_eq!(cache.try_key_at(0, 0).unwrap().len(), kv_dim);
+    assert_eq!(cache.try_value_at(0, 0).unwrap().len(), kv_dim);
+
+    // Invalid layer returns Err (B10).
+    assert!(matches!(
+        cache.try_key_at(kv_layers, 0),
+        Err(KvError::ShapeMismatch(_))
+    ));
+    assert!(matches!(
+        cache.try_value_at(kv_layers, 0),
+        Err(KvError::ShapeMismatch(_))
+    ));
+
+    // Position beyond max_seq capacity returns Err (B10).
+    let max_seq = cache.max_seq();
+    assert!(matches!(
+        cache.try_key_at(0, max_seq),
+        Err(KvError::CapacityExceeded { requested, max })
+            if requested == max_seq.saturating_add(1) && max == max_seq
+    ));
+    assert!(matches!(
+        cache.try_value_at(0, max_seq),
+        Err(KvError::CapacityExceeded { requested, max })
+            if requested == max_seq.saturating_add(1) && max == max_seq
+    ));
+
+    // Valid position inside capacity but not yet written returns Unwritten (B10).
+    assert!(matches!(
+        cache.try_key_at(0, 1),
+        Err(KvError::Unwritten { layer: 0, pos: 1 })
+    ));
+    assert!(matches!(
+        cache.try_value_at(0, 1),
+        Err(KvError::Unwritten { layer: 0, pos: 1 })
+    ));
+
+    // Read after reset: old token data must be logically inaccessible (B10).
+    cache.reset();
+    assert_eq!(cache.written_len(), 0);
+    assert_eq!(cache.cached_len(), 0);
+    assert!(matches!(
+        cache.try_key_at(0, 0),
+        Err(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+    assert!(matches!(
+        cache.try_value_at(0, 0),
+        Err(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+
+    // Cache remains usable after reset.
+    cache.try_store(0, 0, &k, &v).unwrap();
+    assert_eq!(cache.try_key_at(0, 0).unwrap(), &k[..]);
+    assert_eq!(cache.try_value_at(0, 0).unwrap(), &v[..]);
+}
+
+#[test]
+fn fallible_reads_reject_invalid_access_for_both_caches() {
+    let cfg = load_tiny();
+    let kv_layers = cfg.effective_depth();
+
+    let mut flat = KvCache::with_capacity(&cfg, 4);
+    assert_fallible_read_contract(&mut flat, kv_layers);
+
+    let mut paged = PagedKvCache::with_capacity(&cfg, 4, 2);
+    assert_fallible_read_contract(&mut paged, kv_layers);
 }

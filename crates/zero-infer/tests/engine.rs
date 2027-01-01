@@ -1,15 +1,20 @@
+use std::cell::Cell;
 use std::path::PathBuf;
 
 use zero_core::{ModelConfig, Rng};
 use zero_infer::{sample, Engine, SamplerConfig};
-use zero_model::{KvStore, Model, Weights};
+use zero_model::{KvCache, KvError, KvStore, Model, ModelError, Weights};
 
-fn tiny_engine(sampler: SamplerConfig) -> Engine {
+fn tiny_model() -> Model {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
     let cfg = ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap();
     let mut rng = Rng::new(11);
     let weights = Weights::random(&cfg, &mut rng);
-    Engine::new(Model::new(cfg, weights), sampler)
+    Model::new(cfg, weights)
+}
+
+fn tiny_engine(sampler: SamplerConfig) -> Engine {
+    Engine::new(tiny_model(), sampler)
 }
 
 fn greedy() -> SamplerConfig {
@@ -203,4 +208,224 @@ fn sampler_overrides_merge_with_base_config() {
     assert!(ov == ov);
     assert!(!ov.is_empty());
     assert!(SamplerOverrides::default().is_empty());
+}
+
+enum FailMode {
+    Store(usize),
+    SetLen(usize),
+    KeyRead(usize),
+    ValueRead(usize),
+}
+
+struct FailingKvStore {
+    inner: KvCache,
+    fail: FailMode,
+    store_calls: usize,
+    set_len_calls: usize,
+    key_read_calls: Cell<usize>,
+    value_read_calls: Cell<usize>,
+}
+
+impl FailingKvStore {
+    fn new(inner: KvCache, fail: FailMode) -> Self {
+        Self {
+            inner,
+            fail,
+            store_calls: 0,
+            set_len_calls: 0,
+            key_read_calls: Cell::new(0),
+            value_read_calls: Cell::new(0),
+        }
+    }
+}
+
+impl KvStore for FailingKvStore {
+    fn max_seq(&self) -> usize {
+        self.inner.max_seq()
+    }
+
+    fn cached_len(&self) -> usize {
+        self.inner.cached_len()
+    }
+
+    fn written_len(&self) -> usize {
+        self.inner.written_len()
+    }
+
+    fn try_set_cached_len(&mut self, len: usize) -> Result<(), KvError> {
+        let call = self.set_len_calls;
+        self.set_len_calls += 1;
+        if matches!(self.fail, FailMode::SetLen(i) if i == call) {
+            return Err(KvError::CapacityExceeded {
+                requested: len,
+                max: self.inner.max_seq(),
+            });
+        }
+        self.inner.try_set_cached_len(len)
+    }
+
+    fn kv_dim(&self) -> usize {
+        self.inner.kv_dim()
+    }
+
+    fn try_store(&mut self, layer: usize, pos: usize, k: &[f32], v: &[f32]) -> Result<(), KvError> {
+        let call = self.store_calls;
+        self.store_calls += 1;
+        if matches!(self.fail, FailMode::Store(i) if i == call) {
+            return Err(KvError::AllocationFailed);
+        }
+        self.inner.try_store(layer, pos, k, v)
+    }
+
+    fn try_key_at(&self, layer: usize, pos: usize) -> Result<&[f32], KvError> {
+        let call = self.key_read_calls.get();
+        self.key_read_calls.set(call + 1);
+        if matches!(self.fail, FailMode::KeyRead(i) if i == call) {
+            return Err(KvError::Unwritten { layer, pos });
+        }
+        KvStore::try_key_at(&self.inner, layer, pos)
+    }
+
+    fn try_value_at(&self, layer: usize, pos: usize) -> Result<&[f32], KvError> {
+        let call = self.value_read_calls.get();
+        self.value_read_calls.set(call + 1);
+        if matches!(self.fail, FailMode::ValueRead(i) if i == call) {
+            return Err(KvError::Unwritten { layer, pos });
+        }
+        KvStore::try_value_at(&self.inner, layer, pos)
+    }
+
+    fn reset(&mut self) {
+        self.inner.reset();
+    }
+}
+
+#[test]
+fn engine_generation_propagates_store_failure_before_callback() {
+    let model = tiny_model();
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    let store = FailingKvStore::new(cache, FailMode::Store(0));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[1, 2], 4, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(err, ModelError::Kv(KvError::AllocationFailed)));
+    assert!(
+        streamed.is_empty(),
+        "no token may be emitted after prefill failure"
+    );
+}
+
+#[test]
+fn engine_generation_stops_callbacks_after_step_store_failure() {
+    let model = tiny_model();
+    let depth = model.cfg.effective_depth();
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    // Prefill of one prompt token performs `depth` successful stores; the
+    // next store is the first decode step after token 0 is emitted.
+    let store = FailingKvStore::new(cache, FailMode::Store(depth));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[4], 3, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(err, ModelError::Kv(KvError::AllocationFailed)));
+    assert_eq!(
+        streamed.len(),
+        1,
+        "only the token produced before the failed step may be emitted"
+    );
+}
+
+#[test]
+fn engine_generation_propagates_set_cached_len_failure() {
+    // Failure during prefill: no callback.
+    let model = tiny_model();
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    let store = FailingKvStore::new(cache, FailMode::SetLen(0));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[1], 3, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::CapacityExceeded { .. })
+    ));
+    assert!(streamed.is_empty());
+
+    // Failure during the decode step's cached-length advance: token 0 was
+    // emitted, token 1 must not be emitted.
+    let model = tiny_model();
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    let store = FailingKvStore::new(cache, FailMode::SetLen(1));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[4], 3, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::CapacityExceeded { .. })
+    ));
+    assert_eq!(streamed.len(), 1);
+}
+
+#[test]
+fn engine_generation_propagates_key_read_failure_before_callback() {
+    let model = tiny_model();
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    let store = FailingKvStore::new(cache, FailMode::KeyRead(0));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[1], 3, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+    assert!(streamed.is_empty());
+}
+
+#[test]
+fn engine_generation_propagates_value_read_failure_before_callback() {
+    let model = tiny_model();
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    let store = FailingKvStore::new(cache, FailMode::ValueRead(0));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[1], 3, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+    assert!(streamed.is_empty());
+}
+
+#[test]
+fn engine_generation_stops_callbacks_after_step_key_read_failure() {
+    let model = tiny_model();
+    let reads_per_token = model.cfg.effective_depth() * model.cfg.n_q_heads;
+    let cache = KvCache::with_capacity(&model.cfg, 16);
+    // Prefill of one prompt token reads `reads_per_token` keys; the next key
+    // read is the first decode step after token 0 was emitted.
+    let store = FailingKvStore::new(cache, FailMode::KeyRead(reads_per_token));
+    let mut engine = Engine::with_cache(model, greedy(), store);
+    let mut streamed = Vec::new();
+    let err = engine
+        .generate(&[4], 3, None, |tok| streamed.push(tok))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        ModelError::Kv(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+    assert_eq!(
+        streamed.len(),
+        1,
+        "only the token produced before the failed step may be emitted"
+    );
 }
