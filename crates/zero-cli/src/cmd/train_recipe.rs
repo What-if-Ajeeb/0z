@@ -78,6 +78,7 @@ pub struct TrainRecipe {
     pub min_lr: Option<f32>,
     pub warmup_steps: Option<u64>,
     pub max_steps: Option<u64>,
+    pub epochs: Option<u64>,
     pub total_steps: Option<u64>,
     pub weight_decay: Option<f32>,
     pub beta1: Option<f32>,
@@ -262,6 +263,9 @@ pub fn parse_recipe(src: &str) -> Result<TrainRecipe, String> {
             ("optim", "min_lr") => r.min_lr = Some(parse_num(val, key).map_err(err)?),
             ("optim", "warmup_steps") => r.warmup_steps = Some(parse_num(val, key).map_err(err)?),
             ("optim", "max_steps") => r.max_steps = Some(parse_num(val, key).map_err(err)?),
+            ("optim", "epochs") | ("data", "epochs") | ("run", "epochs") => {
+                r.epochs = Some(parse_num(val, key).map_err(err)?)
+            }
             ("optim", "total_steps") => r.total_steps = Some(parse_num(val, key).map_err(err)?),
             ("optim", "weight_decay") => r.weight_decay = Some(parse_num(val, key).map_err(err)?),
             ("optim", "beta1") => r.beta1 = Some(parse_num(val, key).map_err(err)?),

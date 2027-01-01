@@ -17,3 +17,4 @@ zero-infer = { workspace = true }
 zero-train = { workspace = true }
 zero-gpu = { workspace = true }
 zero-econ = { workspace = true }
+zero-server = { workspace = true }

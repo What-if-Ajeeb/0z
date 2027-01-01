@@ -52,6 +52,8 @@ pub struct ServerConfig {
     pub write_timeout: Duration,
     pub model_id: String,
     pub default_max_tokens: usize,
+    /// Optional bearer token required for `/v1/*` and `/stats` requests.
+    pub api_key: Option<String>,
 }
 
 impl Default for ServerConfig {
@@ -65,6 +67,7 @@ impl Default for ServerConfig {
             write_timeout: Duration::from_secs(30),
             model_id: "0z".into(),
             default_max_tokens: 16,
+            api_key: None,
         }
     }
 }
@@ -163,6 +166,7 @@ impl HttpResponse {
             200 => "OK",
             400 => "Bad Request",
             404 => "Not Found",
+            401 => "Unauthorized",
             405 => "Method Not Allowed",
             408 => "Request Timeout",
             411 => "Length Required",
@@ -273,6 +277,7 @@ struct AppState {
     write_timeout: Duration,
     model_id: String,
     default_max_tokens: usize,
+    api_key: Option<String>,
 }
 
 pub struct ServerHandle {
@@ -398,6 +403,7 @@ impl Server {
             write_timeout: server_cfg.write_timeout,
             model_id: server_cfg.model_id,
             default_max_tokens: server_cfg.default_max_tokens,
+            api_key: server_cfg.api_key,
         });
         let stop_thread = Arc::clone(&stop);
         thread::Builder::new()
@@ -738,7 +744,52 @@ const WEB_INDEX_HTML: &str = include_str!("../web/index.html");
 const WEB_APP_CSS: &str = include_str!("../web/app.css");
 const WEB_APP_JS: &str = include_str!("../web/app.js");
 
+fn requires_api_key(path: &str) -> bool {
+    path == "/stats" || path == "/v1" || path.starts_with("/v1/")
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= *x ^ *y;
+    }
+    diff == 0
+}
+
+fn bearer_token(req: &HttpRequest) -> Option<&str> {
+    let header = req.header("authorization")?.trim();
+    let (scheme, token) = header.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let token = token.trim();
+    (!token.is_empty()).then_some(token)
+}
+
+fn auth_error_if_needed(req: &HttpRequest, expected: Option<&str>) -> Option<HttpResponse> {
+    if !requires_api_key(&req.path) {
+        return None;
+    }
+    let expected = expected?;
+    let ok =
+        bearer_token(req).is_some_and(|got| constant_time_eq(got.as_bytes(), expected.as_bytes()));
+    if ok {
+        None
+    } else {
+        let mut resp = HttpResponse::error(401, "missing or invalid API key");
+        resp.headers
+            .push(("WWW-Authenticate".into(), "Bearer".into()));
+        Some(resp)
+    }
+}
+
 fn route(req: HttpRequest, state: &AppState) -> HttpResponse {
+    if let Some(resp) = auth_error_if_needed(&req, state.api_key.as_deref()) {
+        return resp;
+    }
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/") | ("GET", "/index.html") => HttpResponse::new(
             200,

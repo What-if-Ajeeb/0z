@@ -240,3 +240,38 @@ fn configured_header_and_drain_limits_are_enforced() {
     let oversized = b"POST / HTTP/1.1\r\nContent-Length: 2048\r\n\r\n";
     assert_eq!(req_status_with_limit(oversized, 1024, 8), 413);
 }
+
+#[test]
+fn api_key_auth_protects_v1_and_stats_only() {
+    let make = |path: &str, auth: Option<&str>| HttpRequest {
+        method: "GET".into(),
+        path: path.into(),
+        headers: auth
+            .map(|v| vec![("authorization".to_string(), v.to_string())])
+            .unwrap_or_default(),
+        body: Vec::new(),
+    };
+    assert!(auth_error_if_needed(&make("/health", None), Some("k")).is_none());
+    assert!(auth_error_if_needed(&make("/", None), Some("k")).is_none());
+    assert_eq!(
+        auth_error_if_needed(&make("/v1/models", None), Some("k"))
+            .unwrap()
+            .status,
+        401
+    );
+    assert_eq!(
+        auth_error_if_needed(&make("/stats", None), Some("k"))
+            .unwrap()
+            .status,
+        401
+    );
+    assert_eq!(
+        auth_error_if_needed(&make("/v1/models", Some("Bearer wrong")), Some("k"))
+            .unwrap()
+            .status,
+        401
+    );
+    assert!(auth_error_if_needed(&make("/v1/models", Some("Bearer k")), Some("k")).is_none());
+    assert!(auth_error_if_needed(&make("/v1/models", Some("bearer k")), Some("k")).is_none());
+    assert!(auth_error_if_needed(&make("/v1/models", None), None).is_none());
+}

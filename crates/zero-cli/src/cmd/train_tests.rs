@@ -256,3 +256,131 @@ fn parse_chat_example_shapes() {
         Some("1+2=3")
     );
 }
+
+#[test]
+fn parse_epochs_device_and_overwrite_flags() {
+    let a = parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--epochs".into(),
+        "3".into(),
+        "--device".into(),
+        "cpu".into(),
+        "--overwrite".into(),
+    ])
+    .unwrap();
+    assert_eq!(a.epochs, Some(3));
+    assert_eq!(a.device_kind, DeviceKind::Cpu);
+    assert!(a.device_explicit);
+    assert!(a.overwrite);
+
+    let g = parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--device".into(),
+        "cuda:1".into(),
+    ])
+    .unwrap();
+    assert_eq!(g.device_kind, DeviceKind::Cuda);
+    assert_eq!(g.device, 1);
+    let legacy = parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--device".into(),
+        "0".into(),
+    ])
+    .unwrap();
+    assert_eq!(legacy.device_kind, DeviceKind::Cuda);
+    assert_eq!(legacy.device, 0);
+    assert!(parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--device".into(),
+        "tpu".into()
+    ])
+    .is_err());
+    assert!(parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--epochs".into(),
+        "0".into()
+    ])
+    .is_err());
+}
+
+#[test]
+fn epoch_step_count_rounds_up_per_epoch() {
+    assert_eq!(steps_for_epochs(2, 199, 2).unwrap(), 200);
+    assert_eq!(steps_for_epochs(1, 5, 2).unwrap(), 3);
+    assert_eq!(steps_for_epochs(3, 1, 8).unwrap(), 3);
+    assert!(steps_for_epochs(0, 10, 2).is_err());
+    assert!(steps_for_epochs(u64::MAX, 10, 1).is_err());
+}
+
+#[test]
+fn checkpoint_overwrite_guard_and_sidecars() {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("0z-ckpt-{}-{stamp}", std::process::id()));
+    let model = dir.join("model.0z");
+    let model_s = model.to_string_lossy().to_string();
+    assert!(check_checkpoint_overwrite(&model_s, true, true, false).is_ok());
+    atomic_write(&model_s, b"existing").unwrap();
+    assert!(check_checkpoint_overwrite(&model_s, true, true, false).is_err());
+    assert!(check_checkpoint_overwrite(&model_s, true, true, true).is_ok());
+
+    let cfg =
+        ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-tiny.toml")).unwrap();
+    let vocab = BpeVocab::base();
+    write_checkpoint_sidecars(&cfg, &model_s, Some(&vocab)).unwrap();
+    for target in checkpoint_targets(&model_s, true, true) {
+        if target.ends_with(".config.toml") || target.ends_with(".0ztok") {
+            assert!(Path::new(&target).exists(), "missing sidecar {target}");
+        }
+    }
+    let loaded = BpeVocab::load(format!("{model_s}.0ztok")).unwrap();
+    assert_eq!(loaded.len(), vocab.len());
+
+    assert!(check_device_memory(&cfg, 2, 128, 1, "mock-gpu").is_err());
+    assert!(check_device_memory(&cfg, 2, 128, 1 << 40, "mock-gpu").is_ok());
+    let estimate = estimate_training_memory_bytes(&cfg, 2, 128);
+    assert!(estimate > cfg.param_count().total * 4);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn periodic_checkpoint_paths_are_unique_and_preserve_final_path() {
+    let a = parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--save".into(),
+        "run/final.0z".into(),
+        "--save-every".into(),
+        "10".into(),
+    ])
+    .unwrap();
+    assert_eq!(
+        periodic_save_path(&a, 20).as_deref(),
+        Some("run/final.step0000020.0z")
+    );
+    assert_eq!(final_save_path(&a).as_deref(), Some("run/final.0z"));
+
+    let b = parse(&[
+        "--config".into(),
+        "x.toml".into(),
+        "--checkpoint-dir".into(),
+        "ckpt".into(),
+        "--run-name".into(),
+        "run".into(),
+        "--save-every".into(),
+        "10".into(),
+    ])
+    .unwrap();
+    assert_eq!(
+        periodic_save_path(&b, 20).as_deref(),
+        Some("ckpt/run-step0000020.0z")
+    );
+    assert_eq!(final_save_path(&b).as_deref(), Some("ckpt/run-final.0z"));
+}

@@ -91,7 +91,16 @@ in-repo).
   + `--vocab`, exposes `--addr`, sampler flags and scheduler flags. With
   `--prefill-addr A[,B...] --decode-addr C[,D...] --config FILE` it runs as a
   disaggregated router talking to pools of `0z-prefill` / `0z-decode` worker
-  services.
+  services. `0z serve` in the main CLI starts the same local HTTP server plus
+  Web UI and supports the same model/sampler/scheduler/limit flags.
+- **Authentication (optional)** — `--api-key-env ENV` (preferred) or
+  `--api-key KEY` on `0z serve` / `0z-server` requires
+  `Authorization: Bearer <key>` for `/v1/*` and `/stats`; `/health`, `/` and
+  static UI assets remain public. Missing/wrong keys return HTTP 401 with a
+  JSON error and `WWW-Authenticate: Bearer`. If binding a non-loopback address
+  without a key, `0z serve` prints a warning. The Web UI Status view has an
+  API-key field stored in browser `localStorage`; it is sent as a Bearer token
+  by the UI's fetch calls.
 - **`0z-harness` binary** (`src/bin/harness.rs`) — pure-std simulated-user
   harness for the HTTP API. Spawns `--users N` concurrent users; each runs
   `/health`, `/v1/models`, `/v1/tokenize`+`/v1/detokenize` round-trip,
@@ -156,8 +165,10 @@ The server has no CORS headers; the UI calls same-origin endpoints only.
 - Forward passes are sequential per token across sequences; a true batched
   kernel path (GPU) and KV copy-on-write sharing for prefix blocks are next.
 - Remote router mode has no health checks/failover, no connection pooling,
-  no router-side prefix cache, and no auth/rate limiting. Cancellation of a
-  remote decode is best-effort via connection close.
+  no router-side prefix cache, and no rate limiting. Optional Bearer auth is
+  enforced by the HTTP layer for local and remote modes (single static key,
+  no users/scopes/rotation). Cancellation of a remote decode is best-effort
+  via connection close.
 - Remote router mode supports replica pools for prefill and decode with
   least-inflight selection (no health checks/drain, no router-side prefix
   cache, no persistent connection pooling). Local scheduler remains the

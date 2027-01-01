@@ -12,6 +12,7 @@ dependencies = [
  "zero-gpu",
  "zero-infer",
  "zero-model",
+ "zero-server",
  "zero-tokenizer",
  "zero-train",
 ]
