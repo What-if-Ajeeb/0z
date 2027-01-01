@@ -242,6 +242,23 @@ fn bump<F: FnOnce(&mut SchedulerStats)>(stats: &Arc<Mutex<SchedulerStats>>, f: F
         .unwrap_or_else(|poisoned| poisoned.into_inner()));
 }
 
+/// Rewind a fully prefix-cached sequence by one token and re-run that final
+/// prompt token to obtain next-token logits. Both the cached-length update and
+/// the model step errors are propagated to the caller.
+fn rewind_full_prefix_hit<C: KvStore>(
+    engine: &mut Engine<C>,
+    prompt: &[u32],
+    prefix_cache_hit_tokens: usize,
+) -> Result<Vec<f32>, String> {
+    engine
+        .cache
+        .try_set_cached_len(prefix_cache_hit_tokens - 1)
+        .map_err(|e| e.to_string())?;
+    engine
+        .step(prompt[prefix_cache_hit_tokens - 1])
+        .map_err(|e| e.to_string())
+}
+
 fn admit(
     job: Job,
     model: &Arc<Model>,
@@ -322,10 +339,7 @@ fn admit(
             // Full prompt is cached: re-run the final token at its position to
             // obtain next-token logits (KV at that position is rewritten
             // identically).
-            engine.cache.set_cached_len(prefix_cache_hit_tokens - 1);
-            engine
-                .step(prompt[prefix_cache_hit_tokens - 1])
-                .map_err(|e| e.to_string())?
+            rewind_full_prefix_hit(&mut engine, &prompt, prefix_cache_hit_tokens)?
         }
     } else {
         engine.reset();
@@ -489,5 +503,87 @@ fn scheduler_loop(
         let _ = seq
             .events
             .send(StreamEvent::Error("scheduler shut down".into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zero_core::{ModelConfig, Rng};
+    use zero_model::{KvCache, KvError, KvStore, Weights};
+
+    struct FailSetLenCache {
+        inner: KvCache,
+    }
+
+    impl FailSetLenCache {
+        fn new(inner: KvCache) -> Self {
+            Self { inner }
+        }
+    }
+
+    impl KvStore for FailSetLenCache {
+        fn max_seq(&self) -> usize {
+            self.inner.max_seq()
+        }
+
+        fn cached_len(&self) -> usize {
+            self.inner.cached_len()
+        }
+
+        fn written_len(&self) -> usize {
+            self.inner.written_len()
+        }
+
+        fn try_set_cached_len(&mut self, len: usize) -> Result<(), KvError> {
+            Err(KvError::OutOfOrder {
+                pos: len,
+                written_len: self.inner.written_len(),
+            })
+        }
+
+        fn kv_dim(&self) -> usize {
+            self.inner.kv_dim()
+        }
+
+        fn try_store(
+            &mut self,
+            layer: usize,
+            pos: usize,
+            k: &[f32],
+            v: &[f32],
+        ) -> Result<(), KvError> {
+            self.inner.try_store(layer, pos, k, v)
+        }
+
+        fn try_key_at(&self, layer: usize, pos: usize) -> Result<&[f32], KvError> {
+            KvStore::try_key_at(&self.inner, layer, pos)
+        }
+
+        fn try_value_at(&self, layer: usize, pos: usize) -> Result<&[f32], KvError> {
+            KvStore::try_value_at(&self.inner, layer, pos)
+        }
+
+        fn reset(&mut self) {
+            self.inner.reset();
+        }
+    }
+
+    #[test]
+    fn full_prefix_hit_cached_len_error_propagates() {
+        let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml"))
+            .unwrap();
+        let mut rng = Rng::new(97);
+        let weights = Weights::random(&cfg, &mut rng);
+        let model = Model::new(cfg, weights);
+        let cache = FailSetLenCache::new(KvCache::new(&model.cfg));
+        let mut engine = Engine::with_cache(model, SamplerConfig::default(), cache);
+        let prompt = [1u32, 2, 3, 4];
+
+        let err = rewind_full_prefix_hit(&mut engine, &prompt, prompt.len()).unwrap_err();
+        assert!(err.contains("out of order"), "unexpected error: {err}");
+        // The failed cached-length update prevented any step/store work.
+        assert_eq!(engine.cache.cached_len(), 0);
+        assert_eq!(engine.cache.written_len(), 0);
     }
 }

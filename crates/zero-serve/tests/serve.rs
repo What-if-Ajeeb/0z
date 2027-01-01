@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use zero_core::{ModelConfig, Rng};
 use zero_infer::{Engine, SamplerConfig};
-use zero_model::{KvBlock, Model, Weights};
+use zero_model::{KvBlock, KvError, Model, Weights};
 use zero_serve::{
     DecodeRequest, DecodeWorker, InProcessTransport, KvHandle, KvTransport, PrefillWorker,
     ServeError, TransportError,
@@ -209,6 +209,68 @@ fn decode_worker_rejects_out_of_vocab_first_token_and_eos_without_consuming_kv()
     // The KV transfer was not consumed by the rejected requests.
     let res = dec.decode(&base_req, |_| {}).unwrap();
     let expected = Engine::new(tiny_model(35), greedy(35))
+        .generate(&prompt, 4, None, |_| {})
+        .unwrap();
+    assert_eq!(res.tokens, expected);
+}
+
+#[test]
+fn decode_worker_propagates_import_kv_error_atomically() {
+    let (pre_t, dec_t) = InProcessTransport::pair();
+    // Prefill at block_size 8, decode with cache block_size 4. The transfer
+    // handle and blocks are internally consistent (validate_transfer passes),
+    // but import_blocks rejects the cache/block block_size mismatch.
+    let mut pre8 = PrefillWorker::new(tiny_model(43), greedy(43), 8, pre_t.clone());
+    let mut dec = DecodeWorker::new(tiny_model(43), greedy(43), 4, dec_t);
+    let prompt = [1u32, 2, 3, 4, 5];
+    let pr = pre8.prefill_and_handoff(901, &prompt).unwrap();
+    let mut streamed = Vec::new();
+    let err = dec
+        .decode(
+            &DecodeRequest {
+                handle: pr.handle,
+                first_token: pr.first_token,
+                max_new: 4,
+                eos: None,
+                context_tail: pr.context_tail,
+            },
+            |tok| streamed.push(tok),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, ServeError::Kv(KvError::ShapeMismatch(_))),
+        "unexpected error: {err:?}"
+    );
+    assert!(
+        streamed.is_empty(),
+        "no token may be emitted after import error"
+    );
+    // Failed import leaves the cache empty (commit is atomic and no pages are
+    // mapped or partially readable).
+    assert_eq!(dec.engine.cache.cached_len(), 0);
+    assert_eq!(dec.engine.cache.written_len(), 0);
+    assert_eq!(dec.engine.cache.backing_pages(), 0);
+    assert!(matches!(
+        dec.engine.cache.try_key_at(0, 0),
+        Err(KvError::Unwritten { layer: 0, pos: 0 })
+    ));
+
+    // The same decode worker remains usable for a correctly sized transfer.
+    let mut pre4 = PrefillWorker::new(tiny_model(43), greedy(43), 4, pre_t);
+    let pr = pre4.prefill_and_handoff(902, &prompt).unwrap();
+    let res = dec
+        .decode(
+            &DecodeRequest {
+                handle: pr.handle,
+                first_token: pr.first_token,
+                max_new: 4,
+                eos: None,
+                context_tail: pr.context_tail,
+            },
+            |_| {},
+        )
+        .unwrap();
+    let expected = Engine::new(tiny_model(43), greedy(43))
         .generate(&prompt, 4, None, |_| {})
         .unwrap();
     assert_eq!(res.tokens, expected);

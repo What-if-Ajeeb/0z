@@ -92,7 +92,7 @@ impl<C: KvStore> Engine<C> {
                 self.model
                     .forward_token_no_logits(tok, &mut self.cache, pos)?;
             }
-            self.cache.set_cached_len(pos + 1);
+            self.cache.try_set_cached_len(pos + 1)?;
         }
         Ok(logits)
     }
@@ -101,7 +101,7 @@ impl<C: KvStore> Engine<C> {
     pub fn step(&mut self, token: u32) -> Result<Vec<f32>, ModelError> {
         let pos = self.cache.cached_len();
         let logits = self.model.forward_token(token, &mut self.cache, pos)?;
-        self.cache.set_cached_len(pos + 1);
+        self.cache.try_set_cached_len(pos + 1)?;
         Ok(logits)
     }
 

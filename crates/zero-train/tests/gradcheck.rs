@@ -199,7 +199,7 @@ fn training_ce_matches_inference_forward() {
         let mut ce = 0.0f32;
         for (pos, (&tok, &tgt)) in input.iter().zip(&targets).enumerate() {
             let logits = model.forward_token(tok, &mut cache, pos).unwrap();
-            cache.len += 1;
+            cache.try_set_cached_len(pos + 1).unwrap();
             let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let sum: f32 = logits.iter().map(|x| (x - max).exp()).sum();
             ce -= ((logits[tgt as usize] - max) - sum.ln()) / input.len() as f32;

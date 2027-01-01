@@ -5,19 +5,45 @@ disaggregated prefill/decode serving.
 
 ## API
 
-- `KvStore` trait (`max_seq`, `cached_len`, `set_cached_len`, `kv_dim`, `store`,
-  `key_at`, `value_at`, `reset`) — implemented by contiguous `KvCache` and
-  `PagedKvCache`.
+- `KvStore` trait (`max_seq`, `cached_len`, `written_len`, `kv_dim`,
+  `try_set_cached_len`, `try_store`, `try_key_at`, `try_value_at`, `reset`) —
+  implemented by contiguous `KvCache` and `PagedKvCache`.
+  - All cache mutation and reads are fallible and return `KvError`
+    (`ShapeMismatch`, `CapacityExceeded`, `OutOfOrder`, `Unwritten`, `Corrupt`,
+    `AllocationFailed`, and serialization/IO variants).
+  - `try_store(layer, pos, k, v)` validates layer, vector width, position
+    order and capacity before mutating; appends advance `written_len`, while
+    overwrites preserve it. Invalid calls leave the cache unchanged.
+  - `try_set_cached_len(len)` enforces
+    `cached_len <= written_len <= max_seq` and never mutates on error.
+  - `try_key_at` / `try_value_at` return `Unwritten` for gaps/reset pages,
+    `ShapeMismatch` for invalid layers, `CapacityExceeded` past `max_seq`, and
+    `Corrupt` for broken page mappings instead of panicking.
 - `Model::forward_token<K: KvStore>` is generic; `Engine<C: KvStore = KvCache>`
   keeps existing `Engine::new` behaviour and adds
-  `Engine::new_paged(model, sampler, block_size)`.
+  `Engine::new_paged(model, sampler, block_size)`. Store/read/cached-length
+  failures propagate as `ModelError::Kv(KvError)`.
 - `PagedKvCache::with_capacity(cfg, max_seq, block_size)`:
-  - pre-allocated page pool, lazy logical block table (`block_table()`),
-    and a free list; `reset()` releases pages back to the pool and zeroes them.
-  - `export_blocks(num_tokens) -> Vec<KvBlock>` snapshots positions
-    `0..num_tokens`; the trailing partial page gets `filled` and zeroed tail.
-  - `import_blocks(&[KvBlock])` validates dims/fill ordering, resets, installs
-    pages and sets `len` to the total filled tokens (prefill -> decode handoff).
+  - starts with no physical page buffers; pages and the logical block table
+    (`block_table()`) are allocated lazily on first use, with a free list for
+    released pages. `reset()` un-maps and zeroes pages for reuse.
+  - Ownership counters: `backing_pages()`, `mapped_pages()`, `free_pages()`
+    satisfy `backing == mapped + free`; mapped IDs and free IDs are unique and
+    disjoint, and `cached_len <= written_len <= max_seq`.
+  - `try_store` is atomic on validation or allocation failure: the committed
+    block table, page counters and written position do not change.
+  - `export_blocks(num_tokens) -> Result<Vec<KvBlock>, KvError>` snapshots
+    positions `0..num_tokens`; the trailing partial page gets `filled` and a
+    zeroed tail.
+  - `import_blocks(&[KvBlock]) -> Result<(), KvError>` validates shapes/fill
+    ordering/capacity, stages all pages, then swaps them in atomically. Any
+    validation or allocation failure leaves the previously committed cache
+    intact and no staged K/V data readable.
+  - Repeated store/import allocation failures do not leak backing pages or
+    duplicate page IDs; a later retry reuses the same ownership slots.
+- In unit tests only, allocator failures can be injected through a
+  thread-local, one-shot `#[cfg(test)]` hook reset by an RAII guard; no
+  production failpoint flag or environment hook exists.
 - Paged vs contiguous parity is tested for forward logits, greedy generation
   and export/import continuation on the tiny config.
 
@@ -37,11 +63,12 @@ payload:        keys [f32; kv_layers * block_size * kv_dim]
                 then values (same count), little-endian f32
 ```
 
-- `KvBlock::to_bytes` / `from_bytes` (checksum + truncation + shape checks,
-  rejects trailing bytes).
-- `encode_kv_batch` / `decode_kv_batch`: envelope `0ZKVBAT` v1:
+- `KvBlock::try_to_bytes` (fallible validation/serialization) and `from_bytes`
+  (checksum + truncation + shape checks, rejects trailing bytes);
+  `to_bytes` is the panic-on-invalid convenience wrapper.
+- `try_encode_kv_batch` / `decode_kv_batch`: envelope `0ZKVBAT` v1:
   `magic(8) version(u32) count(u32)` + complete KV block records; validates
-  consistent block dims.
+  consistent block dims. `encode_kv_batch` is the panic-on-invalid wrapper.
 - KV bytes per token for the target model (U=6, loops=2, 4 KV heads,
   head_dim 128, f32): `2 * (6 * 2) * 4 * 128 * 4 = 49,152` bytes/token
   (~25.2 MiB for a 512-token prompt). Looped blocks keep a distinct KV layer

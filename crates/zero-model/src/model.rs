@@ -55,7 +55,7 @@ fn attention_last_store<K: KvStore>(
     seq_len: usize,
     out: &mut [f32],
     scores: &mut [f32],
-) {
+) -> Result<(), ModelError> {
     debug_assert!(scores.len() >= seq_len);
     let scores = &mut scores[..seq_len];
     let group = n_q_heads / n_kv_heads;
@@ -64,7 +64,7 @@ fn attention_last_store<K: KvStore>(
         let kv_h = h / group;
         let qh = &q[h * head_dim..(h + 1) * head_dim];
         for (t, score) in scores.iter_mut().enumerate() {
-            let k = cache.key_at(layer, t);
+            let k = cache.try_key_at(layer, t)?;
             let kh = &k[kv_h * head_dim..(kv_h + 1) * head_dim];
             *score = dot(qh, kh) * scale;
         }
@@ -72,13 +72,14 @@ fn attention_last_store<K: KvStore>(
         let oh = &mut out[h * head_dim..(h + 1) * head_dim];
         oh.fill(0.0);
         for (t, &p) in scores.iter().enumerate() {
-            let v = cache.value_at(layer, t);
+            let v = cache.try_value_at(layer, t)?;
             let vh = &v[kv_h * head_dim..(kv_h + 1) * head_dim];
             for d in 0..head_dim {
                 oh[d] += p * vh[d];
             }
         }
     }
+    Ok(())
 }
 
 impl Model {
@@ -153,7 +154,7 @@ impl Model {
                 matmul(&h, &b.wv, d, kv_dim, &mut v);
                 rope(&mut q, c.n_q_heads, c.head_dim, pos, c.rope_theta);
                 rope(&mut k, c.n_kv_heads, c.head_dim, pos, c.rope_theta);
-                cache.store(layer, pos, &k, &v);
+                cache.try_store(layer, pos, &k, &v)?;
 
                 attention_last_store(
                     &q,
@@ -165,7 +166,7 @@ impl Model {
                     pos + 1,
                     &mut attn,
                     &mut attn_scores,
-                );
+                )?;
                 matmul(&attn, &b.wo, q_dim, d, &mut proj);
                 add_scaled(&mut x, &proj, res);
 

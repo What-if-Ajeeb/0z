@@ -37,6 +37,7 @@ pub enum ModelError {
         token: u32,
         vocab_size: u32,
     },
+    Kv(KvError),
 }
 
 impl std::fmt::Display for ModelError {
@@ -61,6 +62,7 @@ impl std::fmt::Display for ModelError {
             ModelError::InvalidToken { token, vocab_size } => {
                 write!(f, "token {token} >= vocab_size {vocab_size}")
             }
+            ModelError::Kv(e) => write!(f, "KV error: {e}"),
         }
     }
 }
@@ -76,5 +78,11 @@ impl From<FormatError> for ModelError {
 impl From<ConfigError> for ModelError {
     fn from(e: ConfigError) -> Self {
         ModelError::Config(e)
+    }
+}
+
+impl From<KvError> for ModelError {
+    fn from(e: KvError) -> Self {
+        ModelError::Kv(e)
     }
 }
