@@ -11,7 +11,7 @@ use zero_serve::{
 };
 
 fn tiny_model(seed: u64) -> Arc<Model> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     let cfg = ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap();
     let mut rng = Rng::new(seed);
     let weights = Weights::random(&cfg, &mut rng);
@@ -113,8 +113,8 @@ fn remote_services_handle_concurrent_requests_and_context_limit() {
         assert_eq!(tokens, expected);
     }
 
-    // Context limit (tiny config: 128) matches single engine.
-    let prompt: Vec<u32> = (0..124).map(|i| (i % 512) as u32).collect();
+    // Context limit (demo config: 256) matches single engine.
+    let prompt: Vec<u32> = (0..252).map(|i| (i % 512) as u32).collect();
     let got = run_remote(&pre, &dec, 50, &prompt, 20, None).unwrap();
     let mut engine = Engine::new((*tiny_model(61)).clone(), greedy(61));
     let expected = engine.generate(&prompt, 20, None, |_| {}).unwrap();

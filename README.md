@@ -57,7 +57,7 @@ crates/
   recipes, multi-shard loading, shuffled windows, masked chat JSONL loader,
   batch/grad accumulation, shared serving/SFT chat template, optional
   `<think>...</think>` reasoning traces, checkpoint/AdamW resume and held-out
-  eval — see `docs/training.md` and `docs/reasoning.md`
+  eval — see `docs/training.md`, `docs/evaluation.md`, and `docs/reasoning.md`
 - **P4 prep** (done): `zero-data` pipeline (fetch/extract/clean/lang-ID/dedup/
   tokenize/pack) with CLI tools `0z-data-*`; `zero-econ` benchmark +
   cluster-economics calculator (`0z bench`, `0z econ`, see `docs/economics.md`);

@@ -13,14 +13,16 @@ use zero_core::{ModelConfig, Rng};
 use zero_format::ModelFile;
 use zero_model::Weights;
 use zero_tokenizer::BpeVocab;
-use zero_train::{AdamWConfig, DeviceTrainer, GpuBackend};
+use zero_train::{
+    supervised_token_weight, AdamWConfig, DeviceTrainer, GpuBackend, LossAccumulator,
+};
 
 use super::train::{
     atomic_write, build_doc_samples, build_window_samples, check_checkpoint_overwrite,
-    check_device_memory, final_save_path, load_jsonl_samples, load_shard_tokens, parse,
-    periodic_save_path, resolve_files, save_model, scheduled_lr, steps_for_epochs,
-    synthetic_tokens, write_checkpoint_sidecars, DataKind, DeviceKind, Sample, SampleSource,
-    SourceKind,
+    check_device_memory, final_save_path, format_val_metrics, load_jsonl_samples,
+    load_shard_tokens, parse, periodic_save_path, resolve_files, save_model, scheduled_lr,
+    steps_for_epochs, synthetic_tokens, write_checkpoint_sidecars, DataKind, DeviceKind, Sample,
+    SampleSource, SourceKind,
 };
 
 const USAGE: &str = "\
@@ -342,34 +344,31 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         schedule_total
     );
 
-    let eval_val = |trainer: &DeviceTrainer<GpuBackend>, max_samples: usize| -> Option<f32> {
-        if val_samples.is_empty() {
-            return None;
-        }
-        let mut sum = 0.0f32;
-        let mut n = 0usize;
-        for s in val_samples.iter().take(max_samples) {
-            match trainer.eval_loss_masked(&s.input, &s.targets, s.mask.as_deref()) {
-                Ok(v) => {
-                    sum += v;
-                    n += 1;
+    let eval_val =
+        |trainer: &DeviceTrainer<GpuBackend>, max_samples: usize| -> Option<LossAccumulator> {
+            let mut acc = LossAccumulator::new();
+            for s in val_samples.iter().take(max_samples) {
+                let active = supervised_token_weight(s.mask.as_deref(), s.targets.len());
+                if active <= 0.0 {
+                    continue;
                 }
-                Err(e) => {
-                    eprintln!("val eval failed: {e}");
-                    return None;
+                match trainer.eval_loss_masked(&s.input, &s.targets, s.mask.as_deref()) {
+                    Ok(v) => {
+                        acc.add_weighted(v, active);
+                    }
+                    Err(e) => {
+                        eprintln!("val eval failed: {e}");
+                        return None;
+                    }
                 }
             }
-        }
-        if n == 0 {
-            None
-        } else {
-            Some(sum / n as f32)
-        }
-    };
+            acc.token_weighted_loss().map(|_| acc)
+        };
 
-    if let Some(vloss) = eval_val(&trainer, usize::MAX) {
+    if let Some(v) = eval_val(&trainer, usize::MAX) {
         println!(
-            "initial val_loss={vloss:.4} val_samples={}",
+            "initial {} val_samples={}",
+            format_val_metrics(&v),
             val_samples.len()
         );
     }
@@ -406,7 +405,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         if step == 1 || step == steps || step % a.log_every == 0 {
             let eval_note = if a.eval_every > 0 && step % a.eval_every == 0 {
                 match eval_val(&trainer, 64) {
-                    Some(v) => format!(" val_loss={v:.4}"),
+                    Some(v) => format!(" {}", format_val_metrics(&v)),
                     None => String::new(),
                 }
             } else {
@@ -439,9 +438,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         source.epochs
     );
 
-    if let Some(vloss) = eval_val(&trainer, usize::MAX) {
+    if let Some(v) = eval_val(&trainer, usize::MAX) {
         println!(
-            "final val_loss={vloss:.4} val_samples={}",
+            "final {} val_samples={}",
+            format_val_metrics(&v),
             val_samples.len()
         );
     }

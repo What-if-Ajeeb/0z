@@ -13,7 +13,7 @@ use zero_server::DisaggRouter;
 use zero_tokenizer::BpeVocab;
 
 fn tiny_cfg() -> ModelConfig {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
@@ -35,10 +35,10 @@ fn greedy(seed: u64) -> SamplerConfig {
 }
 
 fn tiny_model_with_context(seed: u64, context_len: usize) -> Arc<Model> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     let src = std::fs::read_to_string(p)
         .unwrap()
-        .replace("context_len = 128", &format!("context_len = {context_len}"));
+        .replace("context_len = 256", &format!("context_len = {context_len}"));
     let cfg = ModelConfig::from_toml_str(&src).unwrap();
     let mut rng = Rng::new(seed);
     let weights = Weights::random(&cfg, &mut rng);

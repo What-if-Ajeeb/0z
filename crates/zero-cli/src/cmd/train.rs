@@ -20,7 +20,7 @@ use zero_econ::json::{parse_json, JsonValue};
 use zero_format::ModelFile;
 use zero_model::Weights;
 use zero_tokenizer::{encode_chat_sft, BpeVocab, ChatMessage, EOS_ID};
-use zero_train::{AdamWConfig, TokenData, Trainer};
+use zero_train::{supervised_token_weight, AdamWConfig, LossAccumulator, TokenData, Trainer};
 
 use super::train_recipe::{parse_recipe, Stage, TrainRecipe};
 
@@ -1534,27 +1534,24 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         schedule_total
     );
 
-    let eval_val = |trainer: &Trainer, max_samples: usize| -> Option<f32> {
-        if val_samples.is_empty() {
-            return None;
-        }
-        let mut sum = 0.0f32;
-        let mut n = 0usize;
+    let eval_val = |trainer: &Trainer, max_samples: usize| -> Option<LossAccumulator> {
+        let mut acc = LossAccumulator::new();
         for s in val_samples.iter().take(max_samples) {
-            sum += trainer.eval_loss_masked(&s.input, &s.targets, s.mask.as_deref());
-            n += 1;
+            let active = supervised_token_weight(s.mask.as_deref(), s.targets.len());
+            if active <= 0.0 {
+                continue;
+            }
+            let loss = trainer.eval_loss_masked(&s.input, &s.targets, s.mask.as_deref());
+            acc.add_weighted(loss, active);
         }
-        if n == 0 {
-            None
-        } else {
-            Some(sum / n as f32)
-        }
+        acc.token_weighted_loss().map(|_| acc)
     };
 
     // Report held-out loss before training so fine-tuning progress is visible.
-    if let Some(vloss) = eval_val(&trainer, usize::MAX) {
+    if let Some(v) = eval_val(&trainer, usize::MAX) {
         println!(
-            "initial val_loss={vloss:.4} val_samples={}",
+            "initial {} val_samples={}",
+            format_val_metrics(&v),
             val_samples.len()
         );
     }
@@ -1589,7 +1586,7 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         if step == 1 || step == steps || step % a.log_every == 0 {
             let eval_note = if a.eval_every > 0 && step % a.eval_every == 0 {
                 match eval_val(&trainer, 64) {
-                    Some(v) => format!(" val_loss={v:.4}"),
+                    Some(v) => format!(" {}", format_val_metrics(&v)),
                     None => String::new(),
                 }
             } else {
@@ -1622,9 +1619,10 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
         source.epochs
     );
 
-    if let Some(vloss) = eval_val(&trainer, usize::MAX) {
+    if let Some(v) = eval_val(&trainer, usize::MAX) {
         println!(
-            "final val_loss={vloss:.4} val_samples={}",
+            "final {} val_samples={}",
+            format_val_metrics(&v),
             val_samples.len()
         );
     }
@@ -1639,6 +1637,18 @@ fn run_inner(args: &[String]) -> Result<(), (i32, String)> {
 
 fn kind_uses_windows(a: &Args, data_kind: DataKind, by_doc: bool) -> bool {
     data_kind == DataKind::Shards && !by_doc && !a.data.is_empty()
+}
+
+/// Format canonical token-weighted validation loss and the separately labelled
+/// diagnostic sample-averaged loss.
+pub(crate) fn format_val_metrics(acc: &LossAccumulator) -> String {
+    let token = acc.token_weighted_loss().unwrap_or(f64::NAN);
+    let sample = acc.sample_averaged_loss().unwrap_or(f64::NAN);
+    format!(
+        "val_loss={token:.4} val_sample_loss={sample:.4} val_supervised_tokens={} val_samples_evaluated={}",
+        acc.supervised_tokens() as usize,
+        acc.samples_evaluated()
+    )
 }
 
 #[cfg(test)]

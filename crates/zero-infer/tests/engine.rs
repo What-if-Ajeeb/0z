@@ -6,7 +6,7 @@ use zero_infer::{sample, Engine, SamplerConfig};
 use zero_model::{KvCache, KvError, KvStore, Model, ModelError, Weights};
 
 fn tiny_model() -> Model {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     let cfg = ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap();
     let mut rng = Rng::new(11);
     let weights = Weights::random(&cfg, &mut rng);

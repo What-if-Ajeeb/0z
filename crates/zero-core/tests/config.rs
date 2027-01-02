@@ -30,6 +30,16 @@ fn parses_0z_v0_1_5b() {
     assert!(c.tie_embeddings);
 
     let p = c.param_count();
+    assert_eq!(
+        p.total,
+        p.embedding + p.attention + p.experts + p.router + p.norms + p.loop_embedding + p.head
+    );
+    assert_eq!(
+        p.norms,
+        (2 * c.d_model * c.unique_blocks + c.d_model) as u64
+    );
+    assert_eq!(p.loop_embedding, (c.d_model * c.loops) as u64);
+    assert_eq!(p.head, 0, "0z-v0 ties embeddings");
     // Documented: ~1.41B total, ~274M active per pass.
     assert!(
         (1.38e9..1.46e9).contains(&(p.total as f64)),
@@ -51,8 +61,15 @@ fn parses_0z_v0_1_5b() {
 #[test]
 fn parses_tiny_and_3b() {
     let tiny = load("0z-tiny.toml");
-    assert_eq!(tiny.effective_depth(), 4);
-    assert!(tiny.param_count().total < 1_000_000);
+    assert_eq!(tiny.effective_depth(), 8);
+    let tiny_params = tiny.param_count();
+    assert_eq!(tiny_params.total, 100_290_816);
+    assert!((100_000_000..=101_000_000).contains(&tiny_params.total));
+    assert_eq!(tiny_params.active_per_pass, 62_542_080);
+
+    let fixture = load("0z-demo.toml");
+    assert_eq!(fixture.effective_depth(), 4);
+    assert!(fixture.param_count().total < 1_000_000);
 
     let big = load("0z-v0-3b.toml");
     assert!(big.param_count().total > 2_000_000_000);

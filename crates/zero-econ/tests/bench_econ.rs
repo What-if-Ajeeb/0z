@@ -7,7 +7,7 @@ use zero_infer::{Engine, SamplerConfig};
 use zero_model::{Model, Weights};
 
 fn tiny_engine() -> Engine {
-    let src = include_str!("../../../configs/model/0z-tiny.toml");
+    let src = include_str!("../../../configs/model/0z-demo.toml");
     let cfg = ModelConfig::from_toml_str(src).unwrap();
     let mut rng = Rng::new(7);
     let weights = Weights::random(&cfg, &mut rng);
@@ -63,6 +63,6 @@ fn bench_rejects_overflow_and_zero() {
     let mut engine = tiny_engine();
     assert!(BenchReport::run(&mut engine, 0, 4).is_err());
     assert!(BenchReport::run(&mut engine, 8, 0).is_err());
-    // context_len is 128 for the tiny config.
-    assert!(BenchReport::run(&mut engine, 100, 100).is_err());
+    // context_len is 256 for the demo config.
+    assert!(BenchReport::run(&mut engine, 200, 100).is_err());
 }

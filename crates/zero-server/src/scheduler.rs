@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn full_prefix_hit_cached_len_error_propagates() {
-        let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml"))
+        let cfg = ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml"))
             .unwrap();
         let mut rng = Rng::new(97);
         let weights = Weights::random(&cfg, &mut rng);

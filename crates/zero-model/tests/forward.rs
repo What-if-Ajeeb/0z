@@ -5,7 +5,7 @@ use zero_format::{ModelFile, ModelWriter};
 use zero_model::{KvCache, KvError, KvStore, Model, ModelError, Weights};
 
 fn load_tiny() -> ModelConfig {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
@@ -99,13 +99,13 @@ fn forward_token_logits_match_pre_scratch_reuse_golden() {
             hash = hash.wrapping_mul(0x100000001b3);
         }
     }
-    // Captured from the pre-scratch-reuse implementation for tiny_model(11).
-    assert_eq!(hash, 0xaab837f96598e641);
+    // Captured from the pre-scratch-reuse implementation for demo_model(11).
+    assert_eq!(hash, 0x5ac2d019e82fa3b8);
     assert_eq!(
         first,
         vec![
-            1037408296, 1024092263, 1030833764, 992765000, 1018156862, 1059190741, 3176553351,
-            3158800836
+            3191791026, 1038054193, 3186620735, 1038525566, 1000619300, 1067641636, 3188184575,
+            3175859996
         ]
     );
 }
@@ -116,10 +116,27 @@ fn weight_count_matches_param_formula() {
     let mut rng = Rng::new(5);
     let weights = Weights::random(&cfg, &mut rng);
     let p = cfg.param_count();
-    // param_count covers embed + attn + experts + router; weights also hold
-    // norms (2 per block + final) and loop embeddings.
-    let extra = cfg.d_model * (2 * cfg.unique_blocks + 1 + cfg.loops);
-    assert_eq!(weights.numel() as u64, p.total + extra as u64);
+    // param_count includes embed + attn + experts + router + norms +
+    // loop embeddings; the actual stored tensor element count must match.
+    assert_eq!(weights.numel() as u64, p.total);
+    assert_eq!(
+        p.norms + p.loop_embedding,
+        cfg.d_model as u64 * (2 * cfg.unique_blocks as u64 + 1 + cfg.loops as u64)
+    );
+    assert_eq!(p.head, 0, "tiny config ties embeddings");
+
+    // Untied LM heads are separate stored tensors and must also be counted.
+    let mut untied = cfg.clone();
+    untied.tie_embeddings = false;
+    let mut rng = Rng::new(6);
+    let untied_weights = Weights::random(&untied, &mut rng);
+    let untied_p = untied.param_count();
+    assert_eq!(untied_weights.numel() as u64, untied_p.total);
+    assert_eq!(
+        untied_p.total - p.total,
+        cfg.vocab_size as u64 * cfg.d_model as u64
+    );
+    assert_eq!(untied_p.head, cfg.vocab_size as u64 * cfg.d_model as u64);
 }
 
 #[test]

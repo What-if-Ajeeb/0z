@@ -4,7 +4,7 @@ use super::*;
 fn layout_matches_flatten_weights_for_tied_and_untied() {
     for tie in [true, false] {
         let mut cfg =
-            ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml"))
+            ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml"))
                 .unwrap();
         cfg.tie_embeddings = tie;
         let layout = ParamLayout::for_config(&cfg);

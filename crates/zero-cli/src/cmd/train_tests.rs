@@ -211,7 +211,7 @@ fn resolve_files_splits_train_val_dirs_and_handles_jsonl() {
 
     let vocab = BpeVocab::base();
     let cfg =
-        ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-tiny.toml")).unwrap();
+        ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-demo.toml")).unwrap();
     let (vf, _) = resolve_files(&[jdir.to_string_lossy().to_string()], "val").unwrap();
     let vs = load_jsonl_samples(&vf, &vocab, &cfg, 64).unwrap();
     assert!(!vs.is_empty());
@@ -332,7 +332,7 @@ fn checkpoint_overwrite_guard_and_sidecars() {
     assert!(check_checkpoint_overwrite(&model_s, true, true, true).is_ok());
 
     let cfg =
-        ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-tiny.toml")).unwrap();
+        ModelConfig::from_toml_str(include_str!("../../../../configs/model/0z-demo.toml")).unwrap();
     let vocab = BpeVocab::base();
     write_checkpoint_sidecars(&cfg, &model_s, Some(&vocab)).unwrap();
     for target in checkpoint_targets(&model_s, true, true) {

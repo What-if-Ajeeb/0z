@@ -1743,8 +1743,8 @@ mod tests {
         ])
         .unwrap();
         let ok_cfg = dir.join("ok.toml");
-        let tiny_src = include_str!("../../../../configs/model/0z-tiny.toml")
-            .replace("context_len = 128", "context_len = 2048");
+        let tiny_src = include_str!("../../../../configs/model/0z-demo.toml")
+            .replace("context_len = 256", "context_len = 2048");
         std::fs::write(&ok_cfg, &tiny_src).unwrap();
         let summary = validate_dataset(
             &data,

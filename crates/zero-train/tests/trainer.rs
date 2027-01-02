@@ -59,7 +59,7 @@ fn batch_masked_step_matches_single_step_and_restores_global_step() {
     use zero_train::{flatten_weights, Trainer};
 
     let cfg =
-        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml")).unwrap();
     let mut rng = Rng::new(11);
     let w = Weights::random(&cfg, &mut rng);
     let opt_cfg = AdamWConfig {
@@ -107,7 +107,7 @@ fn batch_masked_step_matches_single_step_and_restores_global_step() {
     // schedules continue instead of rewinding.
     let state = single.optimizer_state();
     let fresh_cfg =
-        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml")).unwrap();
     let mut fresh = Trainer::new(fresh_cfg, single.weights.clone(), AdamWConfig::default());
     fresh.load_optimizer_state(&state).unwrap();
     assert_eq!(fresh.steps, 1);

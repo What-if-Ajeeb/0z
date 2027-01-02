@@ -1054,7 +1054,7 @@ mod tests {
     use std::collections::HashSet;
     use zero_core::ModelConfig;
 
-    const TINY: &str = include_str!("../../../configs/model/0z-tiny.toml");
+    const TINY: &str = include_str!("../../../configs/model/0z-demo.toml");
 
     thread_local! {
         static FAIL_AFTER_ALLOCS: Cell<Option<usize>> = const { Cell::new(None) };

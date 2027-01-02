@@ -52,12 +52,25 @@ pub struct ModelConfig {
 }
 
 /// Parameter accounting for a config.
+///
+/// All stored model tensors are trainable parameters; the model has no
+/// persistent non-trainable buffers. `total` includes embedding, attention,
+/// experts, router, normalization weights, loop embeddings, and an untied LM
+/// head when `tie_embeddings = false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParamCount {
+    /// Input embedding table (counted once even when tied to the LM head).
     pub embedding: u64,
     pub attention: u64,
     pub experts: u64,
     pub router: u64,
+    /// RMSNorm weights: attention + FFN norm per unique block, plus final norm.
+    pub norms: u64,
+    /// Per-loop index embeddings (`loop_embed.weight`).
+    pub loop_embedding: u64,
+    /// Separate LM-head matrix when embeddings are untied; 0 when tied.
+    pub head: u64,
+    /// Total stored trainable parameters.
     pub total: u64,
     /// Params touched per token per loop pass (embedding counted once).
     pub active_per_pass: u64,
@@ -250,40 +263,60 @@ impl ModelConfig {
     fn param_count_checked(&self) -> Option<ParamCount> {
         let d = self.d_model as u64;
         let ff = self.expert_dim as u64;
+        let vocab = self.vocab_size as u64;
+        let blocks = self.unique_blocks as u64;
+        let loops = self.loops as u64;
         let kv = (self.n_kv_heads as u64).checked_mul(self.head_dim as u64)?;
-        let embedding = (self.vocab_size as u64).checked_mul(d)?;
+        let q = (self.n_q_heads as u64).checked_mul(self.head_dim as u64)?;
+        let embedding = vocab.checked_mul(d)?;
         let attn_per_block = d
-            .checked_mul(d)?
+            .checked_mul(q)?
             .checked_add(d.checked_mul(kv)?)?
             .checked_add(d.checked_mul(kv)?)?
-            .checked_add(d.checked_mul(d)?)?;
-        let attention = attn_per_block.checked_mul(self.unique_blocks as u64)?;
+            .checked_add(q.checked_mul(d)?)?;
+        let attention = attn_per_block.checked_mul(blocks)?;
         let expert_params = 3u64.checked_mul(d)?.checked_mul(ff)?;
         let n_experts = (self.shared_experts as u64).checked_add(self.routed_experts as u64)?;
-        let experts = expert_params
-            .checked_mul(n_experts)?
-            .checked_mul(self.unique_blocks as u64)?;
+        let experts = expert_params.checked_mul(n_experts)?.checked_mul(blocks)?;
         let router = d
             .checked_mul(self.routed_experts as u64)?
-            .checked_mul(self.unique_blocks as u64)?;
+            .checked_mul(blocks)?;
+        // Per unique block: attn_norm + ffn_norm (2*d), plus final_norm (d).
+        let norm_per_block = d.checked_mul(2)?;
+        let norms = norm_per_block.checked_mul(blocks)?.checked_add(d)?;
+        let loop_embedding = d.checked_mul(loops)?;
+        let head = if self.tie_embeddings {
+            0
+        } else {
+            d.checked_mul(vocab)?
+        };
         let total = embedding
             .checked_add(attention)?
             .checked_add(experts)?
-            .checked_add(router)?;
+            .checked_add(router)?
+            .checked_add(norms)?
+            .checked_add(loop_embedding)?
+            .checked_add(head)?;
         let active_experts = (self.shared_experts as u64).checked_add(self.top_k as u64)?;
         let active = embedding
             .checked_add(attention)?
             .checked_add(
                 expert_params
                     .checked_mul(active_experts)?
-                    .checked_mul(self.unique_blocks as u64)?,
+                    .checked_mul(blocks)?,
             )?
-            .checked_add(router)?;
+            .checked_add(router)?
+            .checked_add(norms)?
+            .checked_add(loop_embedding)?
+            .checked_add(head)?;
         Some(ParamCount {
             embedding,
             attention,
             experts,
             router,
+            norms,
+            loop_embedding,
+            head,
             total,
             active_per_pass: active,
         })
@@ -294,31 +327,50 @@ impl ModelConfig {
     }
 
     /// Exact parameter accounting from the dimension formulas.
+    ///
+    /// Includes every stored tensor: embedding, attention projections, expert
+    /// projections, router, normalization weights, loop embeddings, and the
+    /// optional untied LM head. The model has no persistent non-trainable
+    /// buffers.
     pub fn param_count(&self) -> ParamCount {
         let d = self.d_model as u64;
         let ff = self.expert_dim as u64;
+        let vocab = u64::from(self.vocab_size);
+        let blocks = self.unique_blocks as u64;
+        let loops = self.loops as u64;
         let kv = (self.n_kv_heads * self.head_dim) as u64;
+        let q = (self.n_q_heads * self.head_dim) as u64;
 
-        let embedding = self.vocab_size as u64 * d;
+        let embedding = vocab * d;
         // Per unique block: Q + K + V + O projections.
-        let attn_per_block = d * d + d * kv + d * kv + d * d;
-        let attention = attn_per_block * self.unique_blocks as u64;
+        let attn_per_block = d * q + d * kv + d * kv + q * d;
+        let attention = attn_per_block * blocks;
         // Each expert: gate, up, down.
         let expert_params = 3 * d * ff;
         let n_experts = (self.shared_experts + self.routed_experts) as u64;
-        let experts = expert_params * n_experts * self.unique_blocks as u64;
-        let router = d * self.routed_experts as u64 * self.unique_blocks as u64;
+        let experts = expert_params * n_experts * blocks;
+        let router = d * self.routed_experts as u64 * blocks;
+        // Per unique block: attn_norm + ffn_norm (2*d), plus final_norm (d).
+        let norms = (2 * d) * blocks + d;
+        let loop_embedding = d * loops;
+        let head = if self.tie_embeddings { 0 } else { d * vocab };
 
-        let total = embedding + attention + experts + router;
+        let total = embedding + attention + experts + router + norms + loop_embedding + head;
         let active = embedding
-            + attn_per_block * self.unique_blocks as u64
-            + expert_params * (self.shared_experts + self.top_k) as u64 * self.unique_blocks as u64
-            + router;
+            + attn_per_block * blocks
+            + expert_params * (self.shared_experts + self.top_k) as u64 * blocks
+            + router
+            + norms
+            + loop_embedding
+            + head;
         ParamCount {
             embedding,
             attention,
             experts,
             router,
+            norms,
+            loop_embedding,
+            head,
             total,
             active_per_pass: active,
         }

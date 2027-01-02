@@ -11,7 +11,7 @@ use zero_train::optim::AdamWConfig;
 use zero_train::{StepStats, Trainer};
 
 fn tiny_cfg() -> ModelConfig {
-    ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap()
+    ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml")).unwrap()
 }
 
 fn batch(cfg: &ModelConfig, t: usize, seed: u64) -> (Vec<u32>, Vec<u32>) {
