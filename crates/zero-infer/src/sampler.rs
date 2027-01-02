@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use zero_core::Rng;
 use zero_cpu::softmax;
 
@@ -75,28 +73,92 @@ impl SamplerOverrides {
     }
 }
 
-/// Sample one token id from `logits`.
+/// Reusable allocation-free scratch for [`sample_with_scratch`].
+#[derive(Debug, Clone)]
+pub struct SampleScratch {
+    scores: Vec<f32>,
+    idx: Vec<usize>,
+    keep: Vec<bool>,
+    seen: Vec<u32>,
+    stamp: u32,
+}
+
+impl SampleScratch {
+    pub fn new(vocab: usize) -> Self {
+        SampleScratch {
+            scores: Vec::with_capacity(vocab),
+            idx: Vec::with_capacity(vocab),
+            keep: Vec::with_capacity(vocab),
+            seen: vec![0; vocab],
+            stamp: 0,
+        }
+    }
+
+    fn prepare(&mut self, len: usize) {
+        self.scores.clear();
+        if self.scores.capacity() < len {
+            self.scores.reserve(len - self.scores.capacity());
+        }
+        self.idx.clear();
+        if self.idx.capacity() < len {
+            self.idx.reserve(len - self.idx.capacity());
+        }
+        if self.keep.len() < len {
+            self.keep.resize(len, false);
+        }
+        if self.seen.len() < len {
+            self.seen.resize(len, 0);
+        }
+    }
+}
+
+/// Sample one token id from `logits` using reusable `scratch`.
 ///
-/// `recent` contains recently seen token ids (prompt + generated) for the
-/// repetition penalty. Each unique token id is penalized once per call even if
-/// it appears multiple times in `recent`.
-pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng) -> u32 {
+/// Semantics are identical to [`sample`], including RNG consumption and
+/// tie-breaking, but steady-state calls allocate no memory.
+pub fn sample_with_scratch(
+    logits: &[f32],
+    recent: &[u32],
+    cfg: &SamplerConfig,
+    rng: &mut Rng,
+    scratch: &mut SampleScratch,
+) -> u32 {
     assert!(!logits.is_empty());
-    let mut scores = logits.to_vec();
+
+    // Fast greedy path: no temperature scaling, no penalties, no copy.
+    if cfg.temperature <= 0.0 && cfg.repetition_penalty == 1.0 {
+        let mut best = 0usize;
+        for i in 1..logits.len() {
+            if logits[i] > logits[best] {
+                best = i;
+            }
+        }
+        return best as u32;
+    }
+
+    let len = logits.len();
+    scratch.prepare(len);
+    scratch.scores.extend_from_slice(logits);
 
     // Repetition penalty (Keskar et al.): divide positive logits, multiply negative ones.
     if cfg.repetition_penalty != 1.0 {
-        let mut seen = HashSet::with_capacity(recent.len().min(logits.len()));
+        scratch.stamp = scratch.stamp.wrapping_add(1);
+        if scratch.stamp == 0 {
+            scratch.seen.fill(0);
+            scratch.stamp = 1;
+        }
+        let stamp = scratch.stamp;
         for &t in recent {
-            if !seen.insert(t) {
+            let ti = t as usize;
+            if ti >= len || scratch.seen[ti] == stamp {
                 continue;
             }
-            if let Some(v) = scores.get_mut(t as usize) {
-                if *v > 0.0 {
-                    *v /= cfg.repetition_penalty;
-                } else {
-                    *v *= cfg.repetition_penalty;
-                }
+            scratch.seen[ti] = stamp;
+            let v = &mut scratch.scores[ti];
+            if *v > 0.0 {
+                *v /= cfg.repetition_penalty;
+            } else {
+                *v *= cfg.repetition_penalty;
             }
         }
     }
@@ -104,8 +166,8 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
     // Greedy when temperature <= 0.
     if cfg.temperature <= 0.0 {
         let mut best = 0usize;
-        for i in 1..scores.len() {
-            if scores[i] > scores[best] {
+        for i in 1..scratch.scores.len() {
+            if scratch.scores[i] > scratch.scores[best] {
                 best = i;
             }
         }
@@ -113,26 +175,28 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
     }
 
     let inv_t = 1.0 / cfg.temperature;
-    for v in scores.iter_mut() {
+    for v in scratch.scores.iter_mut() {
         *v *= inv_t;
     }
-    softmax(&mut scores);
+    softmax(&mut scratch.scores);
 
+    let mut sorted = false;
     // Top-k: keep k largest probabilities.
-    if cfg.top_k > 0 && cfg.top_k < scores.len() {
-        let mut idx: Vec<usize> = (0..scores.len()).collect();
-        idx.sort_by(|&a, &b| {
-            scores[b]
-                .partial_cmp(&scores[a])
+    if cfg.top_k > 0 && cfg.top_k < len {
+        scratch.idx.extend(0..len);
+        scratch.idx.sort_by(|&a, &b| {
+            scratch.scores[b]
+                .partial_cmp(&scratch.scores[a])
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| a.cmp(&b))
         });
-        let mut keep = vec![false; scores.len()];
-        for &i in idx.iter().take(cfg.top_k) {
-            keep[i] = true;
+        sorted = true;
+        scratch.keep[..len].fill(false);
+        for &i in scratch.idx.iter().take(cfg.top_k) {
+            scratch.keep[i] = true;
         }
-        for (i, v) in scores.iter_mut().enumerate() {
-            if !keep[i] {
+        for (i, v) in scratch.scores.iter_mut().enumerate() {
+            if !scratch.keep[i] {
                 *v = 0.0;
             }
         }
@@ -142,52 +206,64 @@ pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng
     // Compare against the mass remaining after top-k filtering so top-k and
     // top-p compose as expected.
     if cfg.top_p < 1.0 {
-        let remaining: f32 = scores.iter().sum();
+        let remaining: f32 = scratch.scores.iter().sum();
         let threshold = if remaining > 0.0 {
             cfg.top_p * remaining
         } else {
             cfg.top_p
         };
-        let mut idx: Vec<usize> = (0..scores.len()).collect();
-        idx.sort_by(|&a, &b| {
-            scores[b]
-                .partial_cmp(&scores[a])
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.cmp(&b))
-        });
+        if !sorted {
+            scratch.idx.extend(0..len);
+            scratch.idx.sort_by(|&a, &b| {
+                scratch.scores[b]
+                    .partial_cmp(&scratch.scores[a])
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.cmp(&b))
+            });
+        }
+        scratch.keep[..len].fill(false);
         let mut cum = 0.0f32;
-        let mut keep = vec![false; scores.len()];
-        for &i in &idx {
-            if scores[i] <= 0.0 {
+        for &i in &scratch.idx {
+            if scratch.scores[i] <= 0.0 {
                 continue;
             }
-            keep[i] = true;
-            cum += scores[i];
+            scratch.keep[i] = true;
+            cum += scratch.scores[i];
             if cum >= threshold {
                 break;
             }
         }
-        for (i, v) in scores.iter_mut().enumerate() {
-            if !keep[i] {
+        for (i, v) in scratch.scores.iter_mut().enumerate() {
+            if !scratch.keep[i] {
                 *v = 0.0;
             }
         }
     }
 
     // Renormalize and draw.
-    let sum: f32 = scores.iter().sum();
+    let sum: f32 = scratch.scores.iter().sum();
     if sum <= 0.0 || !sum.is_finite() {
         // Fallback: uniform over argmax-ish valid range.
-        return rng.gen_range(scores.len()) as u32;
+        return rng.gen_range(len) as u32;
     }
     let r = rng.next_f32() * sum;
     let mut acc = 0.0f32;
-    for (i, &p) in scores.iter().enumerate() {
+    for (i, &p) in scratch.scores.iter().enumerate() {
         acc += p;
         if r <= acc && p > 0.0 {
             return i as u32;
         }
     }
     // Numerical edge: return last non-zero.
-    scores.iter().rposition(|&p| p > 0.0).unwrap_or(0) as u32
+    scratch.scores.iter().rposition(|&p| p > 0.0).unwrap_or(0) as u32
+}
+
+/// Sample one token id from `logits`.
+///
+/// `recent` contains recently seen token ids (prompt + generated) for the
+/// repetition penalty. Each unique token id is penalized once per call even if
+/// it appears multiple times in `recent`.
+pub fn sample(logits: &[f32], recent: &[u32], cfg: &SamplerConfig, rng: &mut Rng) -> u32 {
+    let mut scratch = SampleScratch::new(logits.len());
+    sample_with_scratch(logits, recent, cfg, rng, &mut scratch)
 }
