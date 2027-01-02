@@ -17,7 +17,7 @@ use zero_tokenizer::{
 };
 
 fn tiny_model(seed: u64) -> Model {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     let cfg = ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap();
     let mut rng = Rng::new(seed);
     let weights = Weights::random(&cfg, &mut rng);
@@ -188,7 +188,7 @@ fn http_server_endpoints_and_errors() {
     assert_eq!(status, 200);
     let model = parse_json(&body).unwrap();
     let data = model.get("data").unwrap().as_array().unwrap();
-    assert_eq!(data[0].get("context_len").unwrap().as_u64(), Some(128));
+    assert_eq!(data[0].get("context_len").unwrap().as_u64(), Some(256));
 
     // Tokenize / detokenize roundtrip.
     let text = "hello 0z";

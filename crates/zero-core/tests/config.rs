@@ -61,8 +61,15 @@ fn parses_0z_v0_1_5b() {
 #[test]
 fn parses_tiny_and_3b() {
     let tiny = load("0z-tiny.toml");
-    assert_eq!(tiny.effective_depth(), 4);
-    assert!(tiny.param_count().total < 1_000_000);
+    assert_eq!(tiny.effective_depth(), 8);
+    let tiny_params = tiny.param_count();
+    assert_eq!(tiny_params.total, 100_290_816);
+    assert!((100_000_000..=101_000_000).contains(&tiny_params.total));
+    assert_eq!(tiny_params.active_per_pass, 62_542_080);
+
+    let fixture = load("0z-demo.toml");
+    assert_eq!(fixture.effective_depth(), 4);
+    assert!(fixture.param_count().total < 1_000_000);
 
     let big = load("0z-v0-3b.toml");
     assert!(big.param_count().total > 2_000_000_000);

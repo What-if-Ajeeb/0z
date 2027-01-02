@@ -5,7 +5,7 @@ use zero_format::{ModelFile, ModelWriter};
 use zero_model::{KvCache, KvError, KvStore, Model, ModelError, Weights};
 
 fn load_tiny() -> ModelConfig {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
@@ -99,13 +99,13 @@ fn forward_token_logits_match_pre_scratch_reuse_golden() {
             hash = hash.wrapping_mul(0x100000001b3);
         }
     }
-    // Captured from the pre-scratch-reuse implementation for tiny_model(11).
-    assert_eq!(hash, 0xaab837f96598e641);
+    // Captured from the pre-scratch-reuse implementation for demo_model(11).
+    assert_eq!(hash, 0x5ac2d019e82fa3b8);
     assert_eq!(
         first,
         vec![
-            1037408296, 1024092263, 1030833764, 992765000, 1018156862, 1059190741, 3176553351,
-            3158800836
+            3191791026, 1038054193, 3186620735, 1038525566, 1000619300, 1067641636, 3188184575,
+            3175859996
         ]
     );
 }

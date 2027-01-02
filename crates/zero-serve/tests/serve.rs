@@ -9,7 +9,7 @@ use zero_serve::{
 };
 
 fn tiny_model(seed: u64) -> Model {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     let cfg = ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap();
     let mut rng = Rng::new(seed);
     let weights = Weights::random(&cfg, &mut rng);
@@ -88,16 +88,16 @@ fn disagg_matches_eos_and_context_limit() {
     assert_eq!(split_eos, single_eos);
     assert_eq!(split_eos.last().copied(), Some(eos_tok));
 
-    // Context limit: tiny config context_len = 128. Fill it and compare.
+    // Context limit: demo config context_len = 256. Fill it and compare.
     let mut engine = Engine::new(tiny_model(7), greedy(7));
-    let long_prompt: Vec<u32> = (0..124).map(|i| (i % 512) as u32).collect();
+    let long_prompt: Vec<u32> = (0..252).map(|i| (i % 512) as u32).collect();
     let single = engine.generate(&long_prompt, 20, None, |_| {}).unwrap();
     let (_, split) = run_split(&long_prompt, 20, None, 7, 7);
     assert_eq!(split, single);
-    assert_eq!(split.len(), 4); // 128 - 124
+    assert_eq!(split.len(), 4); // 256 - 252
 
     // Exactly-full prompt yields zero tokens in both paths.
-    let full_prompt: Vec<u32> = (0..128).map(|i| (i % 512) as u32).collect();
+    let full_prompt: Vec<u32> = (0..256).map(|i| (i % 512) as u32).collect();
     let mut engine = Engine::new(tiny_model(7), greedy(7));
     let single = engine.generate(&full_prompt, 5, None, |_| {}).unwrap();
     let (_, split) = run_split(&full_prompt, 5, None, 7, 7);
@@ -279,7 +279,7 @@ fn decode_worker_propagates_import_kv_error_atomically() {
 #[test]
 fn transport_roundtrip_and_errors() {
     let cfg =
-        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml")).unwrap();
     let (mut a, mut b) = InProcessTransport::pair();
     let blocks = vec![
         KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4),
@@ -362,7 +362,7 @@ fn workers_report_invalid_requests_and_missing_kv() {
 fn tcp_transport_roundtrip_and_frame_validation() {
     use zero_serve::{decode_transfer_frame, encode_transfer_frame, TcpTransport};
     let cfg =
-        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-tiny.toml")).unwrap();
+        ModelConfig::from_toml_str(include_str!("../../../configs/model/0z-demo.toml")).unwrap();
     let make = || {
         let mut b = KvBlock::new(cfg.effective_depth(), cfg.n_kv_heads, cfg.head_dim, 4);
         b.filled = 4;

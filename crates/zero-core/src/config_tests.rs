@@ -1,6 +1,6 @@
 use super::*;
 
-const TINY: &str = include_str!("../../../configs/model/0z-tiny.toml");
+const TINY: &str = include_str!("../../../configs/model/0z-demo.toml");
 
 #[test]
 fn rejects_zero_and_overflowing_dimensions() {

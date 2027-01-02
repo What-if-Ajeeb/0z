@@ -7,7 +7,7 @@ use zero_model::{
 };
 
 fn load_tiny() -> ModelConfig {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-tiny.toml");
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../configs/model/0z-demo.toml");
     ModelConfig::from_toml_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 

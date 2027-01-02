@@ -1,15 +1,16 @@
-# 0z-tiny — for unit tests, forward checks and gradient checks
+# 0z-tiny — ~100M-parameter Looped MoE model
+# Stored parameters: 100,290,816 total (62,542,080 active per pass).
 name = "0z-tiny"
 
 [model]
 vocab_size = 512
-d_model = 64
-n_q_heads = 4
+d_model = 768
+n_q_heads = 12
 n_kv_heads = 2
-head_dim = 16
-unique_blocks = 2
+head_dim = 64
+unique_blocks = 4
 loops = 2
-expert_dim = 32
+expert_dim = 2048
 shared_experts = 1
 routed_experts = 4
 top_k = 2
