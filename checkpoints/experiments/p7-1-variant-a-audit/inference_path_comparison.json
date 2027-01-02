@@ -1,6 +1,6 @@
 {
   "audit": "P7.1 production CLI vs canonical evaluation / independent engine comparison",
-  "cli_probe_source": "raw/cli_probes.json",
+  "cli_probe_source": "generated on demand (not committed): raw/cli_probes.json (scripts/run_cli_probes.py)",
   "cli_binary": "/root/0z/target/release/0z",
   "model": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
   "vocab": "data/tokenized/0z-original-v2.0ztok",

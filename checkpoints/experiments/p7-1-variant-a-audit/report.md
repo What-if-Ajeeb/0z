@@ -4,7 +4,7 @@
 **Audited checkpoint:** `checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z`
 **Checkpoint SHA-256:** `a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643`
 **Audit workspace:** `checkpoints/experiments/p7-1-variant-a-audit/`
-**Mode:** read-only diagnostic analysis. PR cleanup only compressed/updated audit deliverables under this directory. No training, fine-tuning, source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, or historical-report edits.
+**Mode:** read-only diagnostic analysis plus PR merge-readiness/strict Git cleanup confined to `checkpoints/experiments/p7-1-variant-a-audit/`. No training, fine-tuning, source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, or historical-report edits.
 
 ---
 
@@ -28,29 +28,27 @@ No P7-specific runtime regression was found. P3 step 500, P5 step 1500, and P7 V
 
 ### 2.1 Protected baseline
 
-Before analysis, `protected-sha256.txt` was created with **1,649 entries** covering protected repository files. The pre-analysis verification log is:
+Before analysis, `protected-sha256.txt` was created with **1,649 entries** covering protected repository files. The pre-analysis, post-analysis, pre-commit, and post-cleanup checks each reported **1,649/1,649 OK**. The manifest is retained and can be re-verified at any time with:
 
-`checkpoints/experiments/p7-1-variant-a-audit/logs/protected_check_pre_analysis.log`
+```sh
+sha256sum -c checkpoints/experiments/p7-1-variant-a-audit/protected-sha256.txt
+```
 
-It reports **1,649/1,649 OK**. The post-analysis verification was run after all audit artifacts (including this report) were written; see Section 9.
+No protected file was modified. Check logs are generated artifacts and are not committed; see Sections 8–10.
 
 ### 2.2 Raw diagnostic evidence
 
-An isolated Rust diagnostic crate was created under:
+An isolated Rust diagnostic crate is retained under:
 
 `checkpoints/experiments/p7-1-variant-a-audit/scripts/audit_diag/`
 
-with target directory:
+with local build target directory `checkpoints/experiments/p7-1-variant-a-audit/build/audit_diag` (generated and not committed). The harness replicates `Model::forward_hidden` bit-for-bit and uses the public `Engine`, tokenizer, and cache APIs. It was run read-only against:
 
-`checkpoints/experiments/p7-1-variant-a-audit/build/audit_diag`
+- P7 Variant A final → generated raw JSONL `raw/a_step1750_final.jsonl` (31,094,771 bytes; 19 records)
+- P5 step 1500 historical → `raw/p5_step1500.jsonl` (22,965,283 bytes; 19 records)
+- P3 step 500 historical → `raw/p3_step500.jsonl` (16,474,396 bytes; 19 records)
 
-The harness replicates `Model::forward_hidden` bit-for-bit and uses the public `Engine`, tokenizer, and cache APIs. It was run read-only against:
-
-- P7 Variant A final: `raw/a_step1750_final.jsonl.gz` — 8,539,536 bytes gzip (original JSONL 31,094,771 bytes)
-- P5 step 1500 historical: `raw/p5_step1500.jsonl.gz` — 6,290,591 bytes gzip (original JSONL 22,965,283 bytes)
-- P3 step 500 historical: `raw/p3_step500.jsonl.gz` — 4,128,298 bytes gzip (original JSONL 16,474,396 bytes)
-
-Each uncompressed raw JSONL contains six prompt generations, twelve greedy trajectories (six non-thinking + six thinking), and one tokenizer summary; each file has 19 JSONL records. The three large JSONL files are stored as deterministic gzip (`gzip -n -9`); every gzip stream decompresses byte-for-byte to its original SHA-256 (Section 2.4), and `scripts/analyze_p7_1.py` reads the `.jsonl.gz` files directly. In addition, the production CLI was probed by `scripts/run_cli_probes.py` → `raw/cli_probes.json` (18 `chat` probes + 12 `generate` probes, each with a duplicate-run determinism check). `scripts/analyze_p7_1.py` aggregates all raw/existing evidence into the ten required JSON artifacts.
+Each raw JSONL contains six prompt generations, twelve greedy trajectories (six non-thinking + six thinking), and one tokenizer summary. **The generated raw JSONL dumps and CLI probe dump (`raw/cli_probes.json`) are intentionally not committed** under strict Git cleanup: they are large generated outputs reproducible from the retained harness and protected checkpoints/tokenizer, while the compact diagnostic JSON summaries retain the findings and hashes. The production CLI was probed by `scripts/run_cli_probes.py` → local `raw/cli_probes.json` (18 `chat` probes + 12 `generate` probes, each with a duplicate-run determinism check). `scripts/analyze_p7_1.py` rebuilds the ten retained JSON artifacts from locally generated raw inputs plus existing read-only P7/P6.1 artifacts. Exact regeneration commands are in Section 10.
 
 ### 2.3 Classification legend
 
@@ -61,23 +59,28 @@ Each uncompressed raw JSONL contains six prompt generations, twelve greedy traje
 - **No issue** — checked and found healthy/aligned.
 - **Unable to verify** — cannot be tested on this host.
 
-### 2.4 Evidence compression verification and PR size
+### 2.4 Strict Git cleanup, removed generated artifacts, and PR size
 
-The three large raw JSONL files were compressed with deterministic `gzip -n -9` (no embedded filename/timestamp header). Each `.jsonl.gz` was decompressed and compared byte-for-byte by SHA-256 against the original JSONL; **3/3 match**, all 19 records per file parse as valid JSONL, and no record, field, token ID, or raw output was altered.
+A strict cleanup removed generated raw diagnostic dumps, CLI probe raw output, and logs from the PR tree. Raw JSONLs had previously been compressed deterministically with `gzip -n -9`; before removal, each `.jsonl.gz` decompressed byte-for-byte to the original JSONL SHA-256, all 19 records parsed as valid JSONL, and no field/token/raw output changed:
 
-| Evidence | Original JSONL bytes | `.jsonl.gz` bytes | Ratio | Original SHA-256 (decompresses identically) | `.jsonl.gz` SHA-256 |
-|---|---:|---:|---:|---|---|
-| `raw/a_step1750_final.jsonl.gz` | 31,094,771 | 8,539,536 | 27.46% | `f2a622475199fcfec4a277e5656fe0b9c8f31d00eee4bdce91d1df73129d0ca0` | `0af64878a1cd50dd74dec42024b89b69b4334dad513ff169288090e0f25206a3` |
-| `raw/p5_step1500.jsonl.gz` | 22,965,283 | 6,290,591 | 27.39% | `edd5a83b2c006862543b7b335451a1db938adf67beab980adf4795401d0cf0ad` | `2fbc166006fa67dafe7eff16d837042226aa400bf350ada1f7d4d1a2beac4ddd` |
-| `raw/p3_step500.jsonl.gz` | 16,474,396 | 4,128,298 | 25.06% | `fe68190ec5ab2a5b1af557ab08c4c0095afe3fff1660c33bc438060fe8f0d3a9` | `d95bd7312bb2130469eb856a94953132190382ccfd0c82ba3bb868b5610c763e` |
-| **Total** | **70,534,450** | **18,958,425** | **26.88%** | — | — |
+| Generated evidence (removed from PR tree) | Original JSONL bytes | `.jsonl.gz` bytes | Original SHA-256 (verified before removal) | `.jsonl.gz` SHA-256 (verified before removal) |
+|---|---:|---:|---|---|
+| `raw/a_step1750_final.jsonl` | 31,094,771 | 8,539,536 | `f2a622475199fcfec4a277e5656fe0b9c8f31d00eee4bdce91d1df73129d0ca0` | `0af64878a1cd50dd74dec42024b89b69b4334dad513ff169288090e0f25206a3` |
+| `raw/p5_step1500.jsonl` | 22,965,283 | 6,290,591 | `edd5a83b2c006862543b7b335451a1db938adf67beab980adf4795401d0cf0ad` | `2fbc166006fa67dafe7eff16d837042226aa400bf350ada1f7d4d1a2beac4ddd` |
+| `raw/p3_step500.jsonl` | 16,474,396 | 4,128,298 | `fe68190ec5ab2a5b1af557ab08c4c0095afe3fff1660c33bc438060fe8f0d3a9` | `d95bd7312bb2130469eb856a94953132190382ccfd0c82ba3bb868b5610c763e` |
+| **Total** | **70,534,450** | **18,958,425** | — | — |
 
-Raw JSONL size reduction: **51,576,025 bytes saved (73.12%)**. PR-tracked audit tree sizes:
+These raw files and `raw/cli_probes.json` (26,583 bytes) are not essential to preserve as committed bytes: the retained Rust harness and Python scripts regenerate them from protected inputs, and their SHA-256 values above remain reproducibility checks. All 10 `logs/*.log` files (550,391 bytes) were also removed from Git; protected checks are reproducible via `protected-sha256.txt`. In total, strict cleanup removed 14 generated files (19,535,399 bytes) from the PR tree and added audit-local `.gitignore` rules for local raw/build/log/cache outputs.
 
-- **Before cleanup** (`99b78ad`): 31 files, **73,424,882 bytes**; whole HEAD tree 248 files, **76,359,124 bytes**.
-- **After cleanup** (this commit): 32 files, **21,867,046 bytes**; whole HEAD tree 249 files, **24,801,288 bytes**.
+PR-tracked audit tree sizes:
 
-Trade-off / known limitation: because the PR must preserve existing commit history and force-push is prohibited, earlier commit `99b78ad` still contains the original uncompressed blobs in Git history. This cleanup reduces the current PR tree/checkout/PR diff, but a fresh clone still retrieves those earlier blobs plus the compressed copies; Git object history therefore is not smaller. No history rewrite was performed, and no evidence was deleted from the repository history.
+- **Original audit commit** (`99b78ad`): 31 files, **73,424,882 bytes**; whole HEAD tree 248 files, **76,359,124 bytes**.
+- **After compression commit** (`c50126a`, before strict cleanup): 32 files, **21,867,046 bytes**; whole HEAD tree 249 files, **24,801,288 bytes**.
+- **After strict cleanup** (this commit): 19 files, **2,337,046 bytes**; whole HEAD tree 236 files, **5,271,288 bytes**.
+
+The current PR tree retains only `report.md`, the ten compact diagnostic summary JSON artifacts, `protected-sha256.txt`, reproduction/verification scripts plus their minimal Cargo manifest/lock/source, and audit-local `.gitignore` (see Section 9).
+
+Trade-off / known limitation: existing commit history was preserved and no force-push/history rewrite was performed. Earlier commits (`99b78ad`, `c50126a`) therefore still contain the original/compressed raw blobs and logs in Git history even though they are absent from the current PR tree/diff. The PR checkout and current diff are small; clone/Git-object history retains old blobs. No evidence was lost from repository history, and the raw outputs remain reproducible from retained scripts and protected checkpoints/tokenizer.
 
 ---
 
@@ -162,7 +165,7 @@ Trade-off / known limitation: because the PR must preserve existing commit histo
 
 - **Non-thinking (347 steps):** EOS emitted 1/6 prompts; token limit 5/6; median entropy **4.081 nats**; median EOS probability **0.000510**; EOS in top-10 **2/347**, EOS rank 1 **1/347**.
 - **Thinking (233 steps):** EOS emitted 5/6; token limit 1/6; reasoning truncated 1/6; closing `</think` present in 5/6; median entropy **3.412 nats**; median EOS probability **0.000672**; EOS in top-10 **35/233**, EOS rank 1 **5/233**.
-- First-step top-1 margins are often small; per-step top-10/full logits are recorded in `raw/a_step1750_final.jsonl.gz` and referenced by location from `logit_diagnostics.json`.
+- First-step top-1 margins are often small; the committed `logit_diagnostics.json` records per-step compact series and first/last top-10 summaries. Full per-step top-10/full-logit raw output is regenerated locally by `scripts/audit_diag` (`raw/a_step1750_final.jsonl`, not committed; Section 10) and referenced by location from `logit_diagnostics.json`.
 
 **Conclusion:** Logits/softmax and greedy sampling implementation are numerically correct. The outputs are genuinely what the model prefers: repetition loops, weak EOS calibration, and malformed reasoning/answers. This is strong behavioral evidence of capacity/data/decoding failure, not a logit bug.
 
@@ -297,7 +300,7 @@ Historical comparison uses the same frozen tokenizer and v3 held-out test split 
     --model checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z \
     --vocab data/tokenized/0z-original-v2.0ztok
   ```
-  Compare the prompt path in `tokenizer_audit.json` / `raw/cli_probes.json`.
+  Compare the prompt path in `tokenizer_audit.json` / `prompt_format_audit.json`, and in local generated `raw/cli_probes.json` if CLI probes are re-run (Section 10).
 - **Expected per docs:** existing raw-prompt REPL behavior for `hi` → raw IDs `[256, 524]`.
 - **Actual:** chat non-thinking prompt IDs `[256, 292, 366, 105, 294]` (chat template `user: hi\nassistant:`), not raw `[256, 524]`.
 - **Impact:** docs misdescribe CLI prompt behavior; model/SFT behavior is unaffected because chat deliberately uses the chat template.
@@ -320,7 +323,7 @@ Historical comparison uses the same frozen tokenizer and v3 held-out test split 
     --model checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z \
     --vocab data/tokenized/0z-original-v2.0ztok
   ```
-  Compare with canonical evaluation settings in `inference_path_comparison.json` and greedy engine output in `raw/a_step1750_final.jsonl.gz`.
+  Compare with canonical evaluation settings in `inference_path_comparison.json` and greedy engine output in `logit_diagnostics.json` (or locally regenerated `raw/a_step1750_final.jsonl`; not committed).
 - **Expected if comparing to canonical metrics:** target-matched prompt mode, greedy decoding, max_new 64.
 - **Actual default chat:** non-thinking prompt, sampled decoding, max_new 48. On `2+8-5`, default chat returned `" = 350 g. L, so the concal mL. W: C7400 g s sugar."`
 - **Impact:** users see outputs from a different protocol than the canonical P7 evaluation; this amplifies apparent degradation and makes casual comparisons invalid. However, canonical greedy/thinking outputs are still malformed on the six probes.
@@ -402,7 +405,7 @@ No confirmed runtime/model implementation bug explains the failure. The best-sup
 - **Six-prompt diagnostics are not the 750-example v3 test:** the six fixed prompts expose qualitative behavior and internal states; statistical claims use the existing canonical 750-example P7 evaluation and P6.1 historical metrics.
 - **P3→P5 comparison is not architecture-isolated:** P3 has 287,136 params and d_model 96 vs P5/P7 789,888 and d_model 128.
 - **Mixture variants B/C differ in both target ratio and selected checkpoint/steps; no additional seeds were trained in this read-only audit.**
-- **Compressed evidence trade-off:** the large raw JSONLs are deterministic gzip in the current PR tree and decompress byte-for-byte to the original SHA-256 values. Existing PR commit `99b78ad` remains in history with the original uncompressed blobs because force-push/history rewrite was prohibited, so clone/Git-object history retains those blobs and also gains the compressed blobs; current PR checkout and PR diff are much smaller.
+- **Generated artifacts are local-only:** raw JSONL outputs, CLI probe raw output, logs, build products, and caches are not committed; retained scripts regenerate them from protected inputs, and the compact JSON artifacts preserve findings and summaries. Earlier PR commits (`99b78ad`, `c50126a`) still contain original/compressed raw blobs and logs in Git history because history was not rewritten/force-pushed, so Git-object history is not minimized even though the current PR tree/diff is.
 - **Documentation fix deferred:** the confirmed `docs/reasoning.md:80` correction (C1) is recorded here but intentionally not applied in this audit PR; it belongs in a separate documentation-only PR.
 - **Token accounting resolved:** 5,828 R + 1,500 N = 7,328 assistant-target-turn draws from 7,000 whole-record sample draws (§3.8.1); no unresolved discrepancy remains.
 - All conclusions are diagnostic; no remediation edits were applied to production code or historical artifacts.
@@ -411,12 +414,11 @@ No confirmed runtime/model implementation bug explains the failure. The best-sup
 
 ## 8. Protection and read-only verification
 
-- Audit-only writes: all new artifacts and the PR cleanup changes are confined to `checkpoints/experiments/p7-1-variant-a-audit/`.
-- Pre-analysis protected check: `logs/protected_check_pre_analysis.log` → **1649/1649 OK**.
-- Post-analysis protected check: `logs/protected_check_post_analysis.log` → **1649/1649 OK**.
-- A fresh pre-cleanup SHA-256 baseline was created over 1,680 paths (the 1,649 protected baseline entries plus the 31 tracked audit files, de-duplicated by path) and matched 1,680/1,680 before cleanup.
-- After cleanup: `protected-sha256.txt` re-check is **1649/1649 OK**, 0 failed; all protected files are byte-identical; all JSON/JSONL remains valid; the three compressed raw files decompress byte-for-byte to their original SHA-256 values (§2.4); only intended audit-deliverable changes exist (report/script reference updates, new `verify_token_accounting.py`, and raw `.jsonl` → deterministic `.jsonl.gz`).
-- No source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, production code, `docs/reasoning.md`, or historical P0–P6.1/P7 artifact was modified. The original audit made no source/historical edits; cleanup updates existing PR branch `audit/p7-1-variant-a` without force-push and does not modify `main`.
+- Audit-only writes: all audit artifacts, script updates, and PR cleanup changes are confined to `checkpoints/experiments/p7-1-variant-a-audit/`.
+- Protected checks: pre-analysis, post-analysis, pre-commit, and post-cleanup each reported **1,649/1,649 OK**; the log files are generated transcripts and were removed from Git, while `protected-sha256.txt` is retained for direct re-verification.
+- A fresh pre-cleanup SHA-256 baseline was created over 1,680 paths (1,649 protected entries plus tracked audit files, de-duplicated by path) and matched before cleanup; after cleanup all protected entries remain byte-identical (0 failed), and only intended audit files changed.
+- Strict cleanup removed 14 generated files from the PR tree (10 log files and 4 raw output files; 19,535,399 bytes) with no loss of retained findings; raw output hashes remain documented in §2.4 and raw outputs are reproducible via §10. Root `.gitignore` was left untouched to preserve the protected baseline and pre-existing unrelated user edit; audit-local `.gitignore` was added for generated local raw/build/log/cache artifacts.
+- No source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, production code, `docs/reasoning.md`, or historical P0–P6.1/P7 artifact was modified. Cleanup updates existing PR branch `audit/p7-1-variant-a` without force-push and does not modify `main`.
 - `protected-sha256.txt` itself was created before analysis and preserved unchanged.
 
 ---
@@ -431,24 +433,29 @@ Required JSON artifacts (all under `checkpoints/experiments/p7-1-variant-a-audit
 | `checkpoint_integrity.json` | 30,025 | No issue |
 | `tokenizer_audit.json` | 40,767 | No issue |
 | `prompt_format_audit.json` | 20,946 | No structural template/mask bug; target-mode mismatch; documented doc issues |
-| `logit_diagnostics.json` | 1,108,254 | No numerical defect; strong behavioral degeneration |
+| `logit_diagnostics.json` | 1,109,478 | No numerical defect; strong behavioral degeneration |
 | `moe_routing_diagnostics.json` | 93,349 | No issue |
 | `loop_diagnostics.json` | 335,657 | No issue |
 | `attention_diagnostics.json` | 87,540 | No issue |
 | `training_artifact_audit.json` | 58,260 | No artifact corruption; live GPU unavailable to verify |
-| `inference_path_comparison.json` | 34,129 | Confirmed CLI-vs-canonical protocol mismatch; CLI faithful |
+| `inference_path_comparison.json` | 34,194 | Confirmed CLI-vs-canonical protocol mismatch; CLI faithful |
 | `historical_comparison.json` | 87,862 | No P7-specific regression; shared scale/data/format limitation |
 | `protected-sha256.txt` | 239,240 | 1,649 protected baseline hashes |
 
-Supporting evidence:
+Retained supporting files:
 
-- `raw/a_step1750_final.jsonl.gz` (primary A raw diagnostics; 8,539,536 bytes gzip, 31,094,771 bytes original JSONL)
-- `raw/p5_step1500.jsonl.gz`, `raw/p3_step500.jsonl.gz` (historical raw diagnostics; 6,290,591 and 4,128,298 bytes gzip; 22,965,283 and 16,474,396 bytes original JSONL)
-- `raw/cli_probes.json` (production CLI probes)
-- `scripts/audit_diag/` (isolated Rust diagnostic crate)
-- `scripts/run_cli_probes.py`, `scripts/analyze_p7_1.py`, `scripts/verify_token_accounting.py`
-- `logs/build_audit_diag.log`, `logs/run_audit_diag_*.log`, `logs/run_cli_probes.log`, `logs/analyze_p7_1.log`, `logs/protected_check_*.log`
-- `build/audit_diag/` (local untracked Rust build target/output; not committed)
+- `.gitignore` (audit-local rules ignoring generated `raw/`, `logs/`, `build/`, caches, and temporary files)
+- `scripts/audit_diag/Cargo.toml`, `scripts/audit_diag/Cargo.lock`, `scripts/audit_diag/src/main.rs` (isolated Rust diagnostic harness; regenerates raw JSONLs)
+- `scripts/run_cli_probes.py` (regenerates local `raw/cli_probes.json`)
+- `scripts/analyze_p7_1.py` (builds retained JSON summaries from local generated raw inputs + existing read-only artifacts)
+- `scripts/verify_token_accounting.py` (read-only token-accounting reconciliation)
+
+Generated local artifacts intentionally not committed (ignored; see §10 for regeneration):
+
+- `raw/a_step1750_final.jsonl`, `raw/p5_step1500.jsonl`, `raw/p3_step500.jsonl` (raw audit harness outputs; hashes/verification record in §2.4)
+- `raw/cli_probes.json` (raw production CLI probe output)
+- `logs/*.log` (build/run/protected-check logs; removed from Git)
+- `build/audit_diag/`, `__pycache__/`, `scripts/__pycache__/`, temporary/cache files
 
 ---
 
@@ -460,28 +467,45 @@ Evidence and analysis can be reproduced read-only with:
 cd /root/0z
 AUDIT=checkpoints/experiments/p7-1-variant-a-audit
 
-# Pre/post protected integrity baseline check
+# Pre/post protected integrity baseline check (read-only)
 sha256sum -c "$AUDIT/protected-sha256.txt"
-
-# Verify deterministic gzip evidence decompresses to the original SHA-256 values
-gzip -dc "$AUDIT/raw/a_step1750_final.jsonl.gz" | sha256sum
-# expected f2a622475199fcfec4a277e5656fe0b9c8f31d00eee4bdce91d1df73129d0ca0
-gzip -dc "$AUDIT/raw/p5_step1500.jsonl.gz" | sha256sum
-# expected edd5a83b2c006862543b7b335451a1db938adf67beab980adf4795401d0cf0ad
-gzip -dc "$AUDIT/raw/p3_step500.jsonl.gz" | sha256sum
-# expected fe68190ec5ab2a5b1af557ab08c4c0095afe3fff1660c33bc438060fe8f0d3a9
 
 # Verify training sample-draw / assistant-target-turn accounting (read-only)
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "$AUDIT/scripts/verify_token_accounting.py"
 
-# Production CLI probes (writes only under audit dir)
+# 1) Build and run the isolated diagnostic harness to regenerate local raw JSONLs.
+#    raw/ is gitignored; generated outputs are not committed.
+cargo build --release \
+  --manifest-path "$AUDIT/scripts/audit_diag/Cargo.toml" \
+  --target-dir "$AUDIT/build/audit_diag"
+DIAG="$AUDIT/build/audit_diag/release/p71-audit-diag"
+"$DIAG" --model checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z \
+  --vocab data/tokenized/0z-original-v2.0ztok --model-key a_step1750_final \
+  --out "$AUDIT/raw/a_step1750_final.jsonl"
+"$DIAG" --model checkpoints/experiments/p5-small-scale/checkpoints/p5-small-scale-step0001500.0z \
+  --vocab data/tokenized/0z-original-v2.0ztok --model-key p5_step1500 \
+  --out "$AUDIT/raw/p5_step1500.jsonl"
+"$DIAG" --model checkpoints/experiments/p3-fresh-v3/checkpoints/p3-fresh-v3-step0000500.0z \
+  --vocab data/tokenized/0z-original-v2.0ztok --model-key p3_step500 \
+  --out "$AUDIT/raw/p3_step500.jsonl"
+
+# Optional: verify regenerated raw JSONL bytes match the original audit hashes in §2.4
+sha256sum "$AUDIT/raw/a_step1750_final.jsonl" "$AUDIT/raw/p5_step1500.jsonl" "$AUDIT/raw/p3_step500.jsonl"
+# expected (order: a, p5, p3):
+# f2a622475199fcfec4a277e5656fe0b9c8f31d00eee4bdce91d1df73129d0ca0
+# edd5a83b2c006862543b7b335451a1db938adf67beab980adf4795401d0cf0ad
+# fe68190ec5ab2a5b1af557ab08c4c0095afe3fff1660c33bc438060fe8f0d3a9
+
+# 2) Build CLI if needed and regenerate local raw CLI probes (18 chat + 12 generate)
+cargo build --release -p zero-cli
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "$AUDIT/scripts/run_cli_probes.py"
 
-# Rebuild all aggregate JSON artifacts directly from compressed raw/existing read-only inputs
+# 3) Rebuild the ten aggregate JSON summaries from local generated raw inputs
+#    (writes the ten top-level JSON files under AUDIT; compare with git diff)
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "$AUDIT/scripts/analyze_p7_1.py"
 ```
 
-The raw diagnostics were generated with the isolated audit harness in `scripts/audit_diag/` targeting `build/audit_diag`; logs are in `logs/run_audit_diag_a.log`, `logs/run_audit_diag_p5.log`, and `logs/run_audit_diag_p3.log`. Those logs record the original pre-compression output paths (`raw/*.jsonl`); the committed evidence is the verified `.jsonl.gz` equivalent. To regenerate raw evidence, point the harness at a temporary output path, compress deterministically with `gzip -n -9`, and verify the uncompressed SHA-256 against the values in §2.4 before replacing anything.
+Raw diagnostics and logs are not committed because they are generated outputs; earlier PR commits still contain the historical raw blobs, while the current PR tree retains the reproducible scripts, summaries, and hash metadata. The audit harness emits plain `.jsonl` outputs; `scripts/analyze_p7_1.py` accepts either local `.jsonl` or `.jsonl.gz` inputs. If compressing local raw outputs for storage outside Git, use `gzip -n -9` and verify the decompressed SHA-256 against §2.4.

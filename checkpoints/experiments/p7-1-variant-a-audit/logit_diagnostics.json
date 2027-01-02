@@ -1442,7 +1442,7 @@
               "top1_top2_logit_margin": 0.43410587310791016
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "Hello",
@@ -2592,7 +2592,7 @@
               "top1_top2_logit_margin": 0.4195718765258789
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "2+8-5",
@@ -3744,7 +3744,7 @@
               "top1_top2_logit_margin": 1.7331509590148926
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "What is red?",
@@ -4896,7 +4896,7 @@
               "top1_top2_logit_margin": 0.4405059814453125
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "Who are you?",
@@ -6049,7 +6049,7 @@
               "top1_top2_logit_margin": 0.7362275123596191
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "tum kon ho",
@@ -6684,7 +6684,7 @@
               "top1_top2_logit_margin": 6.10988974571228
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "hi",
@@ -7195,7 +7195,7 @@
               "top1_top2_logit_margin": 0.4057807922363281
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "Hello",
@@ -7917,7 +7917,7 @@
               "top1_top2_logit_margin": 2.806614398956299
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "2+8-5",
@@ -9075,7 +9075,7 @@
               "top1_top2_logit_margin": 0.7273898124694824
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "What is red?",
@@ -9911,7 +9911,7 @@
               "top1_top2_logit_margin": 0.8357253074645996
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "Who are you?",
@@ -10678,7 +10678,7 @@
               "top1_top2_logit_margin": 0.3362874984741211
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         },
         {
           "prompt": "tum kon ho",
@@ -11515,7 +11515,7 @@
               "top1_top2_logit_margin": 9.083949565887451
             }
           ],
-          "full_top10_per_step_location": "raw/a_step1750_final.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/a_step1750_final.jsonl"
         }
       ]
     },
@@ -12960,7 +12960,7 @@
               "top1_top2_logit_margin": 0.7452969551086426
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "Hello",
@@ -13368,7 +13368,7 @@
               "top1_top2_logit_margin": 2.201352119445801
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "2+8-5",
@@ -13736,7 +13736,7 @@
               "top1_top2_logit_margin": 2.6796531677246094
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "What is red?",
@@ -14062,7 +14062,7 @@
               "top1_top2_logit_margin": 0.7343707084655762
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "Who are you?",
@@ -15215,7 +15215,7 @@
               "top1_top2_logit_margin": 0.2530708312988281
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "tum kon ho",
@@ -16368,7 +16368,7 @@
               "top1_top2_logit_margin": 0.8091907501220703
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "hi",
@@ -17117,7 +17117,7 @@
               "top1_top2_logit_margin": 1.8685078620910645
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "Hello",
@@ -17713,7 +17713,7 @@
               "top1_top2_logit_margin": 0.4545893669128418
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "2+8-5",
@@ -18325,7 +18325,7 @@
               "top1_top2_logit_margin": 0.029491901397705078
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "What is red?",
@@ -19175,7 +19175,7 @@
               "top1_top2_logit_margin": 2.3747143745422363
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "Who are you?",
@@ -20054,7 +20054,7 @@
               "top1_top2_logit_margin": 1.8925113677978516
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         },
         {
           "prompt": "tum kon ho",
@@ -20457,7 +20457,7 @@
               "top1_top2_logit_margin": 6.170129776000977
             }
           ],
-          "full_top10_per_step_location": "raw/p5_step1500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p5_step1500.jsonl"
         }
       ]
     },
@@ -21902,7 +21902,7 @@
               "top1_top2_logit_margin": 0.9897990226745605
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "Hello",
@@ -23052,7 +23052,7 @@
               "top1_top2_logit_margin": 0.5656998157501221
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "2+8-5",
@@ -23490,7 +23490,7 @@
               "top1_top2_logit_margin": 0.06114077568054199
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "What is red?",
@@ -24642,7 +24642,7 @@
               "top1_top2_logit_margin": 0.8982429504394531
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "Who are you?",
@@ -25795,7 +25795,7 @@
               "top1_top2_logit_margin": 0.9401075839996338
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "tum kon ho",
@@ -26948,7 +26948,7 @@
               "top1_top2_logit_margin": 0.9440088272094727
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "hi",
@@ -28103,7 +28103,7 @@
               "top1_top2_logit_margin": 0.6237983703613281
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "Hello",
@@ -28741,7 +28741,7 @@
               "top1_top2_logit_margin": 1.4418892860412598
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "2+8-5",
@@ -29367,7 +29367,7 @@
               "top1_top2_logit_margin": 1.133786678314209
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "What is red?",
@@ -30217,7 +30217,7 @@
               "top1_top2_logit_margin": 0.07075977325439453
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "Who are you?",
@@ -31082,7 +31082,7 @@
               "top1_top2_logit_margin": 0.07525777816772461
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         },
         {
           "prompt": "tum kon ho",
@@ -32087,7 +32087,7 @@
               "top1_top2_logit_margin": 0.4468111991882324
             }
           ],
-          "full_top10_per_step_location": "raw/p3_step500.jsonl.gz"
+          "full_top10_per_step_location": "generated on demand (not committed): raw/p3_step500.jsonl"
         }
       ]
     }

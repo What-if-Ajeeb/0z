@@ -33,17 +33,17 @@ MODELS = {
     "a_step1750_final": {
         "path": A,
         "label": "P7 Variant A final (step 1750)",
-        "raw": RAW / "a_step1750_final.jsonl.gz",
+        "raw_name": "a_step1750_final",
     },
     "p5_step1500": {
         "path": "checkpoints/experiments/p5-small-scale/checkpoints/p5-small-scale-step0001500.0z",
         "label": "P5 selected step 1500 (historical)",
-        "raw": RAW / "p5_step1500.jsonl.gz",
+        "raw_name": "p5_step1500",
     },
     "p3_step500": {
         "path": "checkpoints/experiments/p3-fresh-v3/checkpoints/p3-fresh-v3-step0000500.0z",
         "label": "P3 selected step 500 (historical)",
-        "raw": RAW / "p3_step500.jsonl.gz",
+        "raw_name": "p3_step500",
     },
 }
 PROMPTS = ["hi", "Hello", "2+8-5", "What is red?", "Who are you?", "tum kon ho"]
@@ -74,6 +74,19 @@ def read_jsonl(path: Path):
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
+
+
+def generated_raw_jsonl(raw_name: str) -> Path:
+    """Return generated raw JSONL (compressed or plain), if present locally."""
+    for suffix in (".jsonl.gz", ".jsonl"):
+        candidate = RAW / f"{raw_name}{suffix}"
+        if candidate.exists():
+            return candidate
+    raise FileNotFoundError(
+        f"missing local generated input raw/{raw_name}.jsonl"
+        f"[.gz]; generate it with scripts/audit_diag (see report section 10); "
+        "raw diagnostics are not committed"
+    )
 
 
 def write_json(name: str, obj):
@@ -387,7 +400,7 @@ def build_checkpoint_integrity():
 # 2. Tokenizer audit
 # ---------------------------------------------------------------------------
 def load_raw_model(model_key: str):
-    recs = read_jsonl(MODELS[model_key]["raw"])
+    recs = read_jsonl(generated_raw_jsonl(MODELS[model_key]["raw_name"]))
     tok = [r for r in recs if r["record_type"] == "tokenizer_summary"][0]
     pgs = {r["prompt_label"]: r for r in recs if r["record_type"] == "prompt_generations"}
     trs = [r for r in recs if r["record_type"] == "trajectory"]
@@ -615,7 +628,7 @@ def build_prompt_format_audit(tokenizer_audit):
         }
         splits[label] = scan
 
-    pg = read_jsonl(RAW / "a_step1750_final.jsonl.gz")
+    pg = read_jsonl(generated_raw_jsonl("a_step1750_final"))
     pg_by = {r["prompt_label"]: r for r in pg if r["record_type"] == "prompt_generations"}
     rendered_prompt_examples = {}
     for prompt in PROMPTS:
@@ -880,7 +893,9 @@ def build_logit_diagnostics(raw_models):
                     ]}
                     for s in steps
                 ],
-                "full_top10_per_step_location": f"raw/{MODELS[mk]['raw'].name}",
+                "full_top10_per_step_location": (
+                    f"generated on demand (not committed): raw/{MODELS[mk]['raw_name']}.jsonl"
+                ),
             })
         mode_agg = {}
         for mode, trajs in sorted(by_mode_trajs.items()):
@@ -1668,7 +1683,10 @@ def build_inference_path_comparison(raw_models, logits_out):
     p7_sel = p7_eval["selected_checkpoint_summary"]["variant_a"]
     out = {
         "audit": "P7.1 production CLI vs canonical evaluation / independent engine comparison",
-        "cli_probe_source": "raw/cli_probes.json",
+        "cli_probe_source": (
+            "generated on demand (not committed): raw/cli_probes.json "
+            "(scripts/run_cli_probes.py)"
+        ),
         "cli_binary": cli["binary"],
         "model": cli["model"],
         "vocab": cli["vocab"],
@@ -1972,6 +1990,11 @@ def build_historical_comparison(logits_out, moe_out, loop_out, attention_out):
 
 def main():
     os.makedirs(RAW, exist_ok=True)
+    if not (RAW / "cli_probes.json").exists():
+        raise FileNotFoundError(
+            "missing local generated input raw/cli_probes.json; run "
+            "scripts/run_cli_probes.py first (raw CLI probes are not committed)"
+        )
     raw_models = {mk: load_raw_model(mk) for mk in MODELS}
     ci = build_checkpoint_integrity()
     ta = build_tokenizer_audit(raw_models)

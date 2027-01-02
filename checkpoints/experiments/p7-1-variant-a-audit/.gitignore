@@ -1,0 +1,14 @@
+# Local generated audit artifacts (keep only summaries/scripts/report in Git)
+/raw/
+/build/
+/logs/
+__pycache__/
+*.py[cod]
+*.log
+*.tmp
+*.temp
+*.cache
+*.profraw
+*.profdata
+*.trace
+*.dump
