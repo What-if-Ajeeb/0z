@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use zero_core::Rng;
-use zero_model::{KvCache, KvStore, Model, ModelError, PagedKvCache};
+use zero_model::{KvCache, KvStore, Model, ModelError, ModelWorkspace, PagedKvCache};
 
-use crate::sampler::{sample, SamplerConfig};
+use crate::sampler::{sample_with_scratch, SampleScratch, SamplerConfig};
 
 /// Stateful generation engine around a shared `Model` + KV store (contiguous
 /// [`KvCache`] by default, or paged [`PagedKvCache`] via `new_paged`).
@@ -15,6 +15,8 @@ pub struct Engine<C: KvStore = KvCache> {
     pub cache: C,
     pub sampler: SamplerConfig,
     rng: Rng,
+    workspace: ModelWorkspace,
+    sample_scratch: SampleScratch,
 }
 
 impl Engine<KvCache> {
@@ -53,11 +55,15 @@ impl<C: KvStore> Engine<C> {
 
     pub fn with_shared_cache(model: Arc<Model>, sampler: SamplerConfig, cache: C) -> Self {
         let rng = Rng::new(sampler.seed);
+        let workspace = model.workspace();
+        let sample_scratch = SampleScratch::new(model.cfg.vocab_size as usize);
         Engine {
             model,
             cache,
             sampler,
             rng,
+            workspace,
+            sample_scratch,
         }
     }
 
@@ -80,35 +86,95 @@ impl<C: KvStore> Engine<C> {
         let _ = self.rng.next_u64();
     }
 
+    /// Run all prompt tokens and write logits for the last prompt token.
+    /// Earlier prompt tokens update the KV cache without running the LM head.
+    ///
+    /// Multi-token prompts use chunked batched prefill; a single token uses
+    /// the exact per-token decode path. On success `logits` is filled for the
+    /// final prompt token.
+    pub fn prefill_into(&mut self, prompt: &[u32], logits: &mut [f32]) -> Result<(), ModelError> {
+        if prompt.is_empty() {
+            return Ok(());
+        }
+        assert_eq!(logits.len(), self.model.cfg.vocab_size as usize);
+        let chunk_limit = self.workspace.batch_limit().max(1);
+        let mut idx = 0usize;
+        while idx < prompt.len() {
+            let remaining = prompt.len() - idx;
+            let chunk = remaining.min(chunk_limit);
+            let is_last = idx + chunk == prompt.len();
+            let pos = self.cache.cached_len();
+            if chunk == 1 {
+                if is_last {
+                    self.model.forward_token_into(
+                        prompt[idx],
+                        &mut self.cache,
+                        pos,
+                        &mut self.workspace,
+                        logits,
+                    )?;
+                } else {
+                    self.model.forward_token_no_logits_into(
+                        prompt[idx],
+                        &mut self.cache,
+                        pos,
+                        &mut self.workspace,
+                    )?;
+                }
+            } else {
+                let out = if is_last { Some(&mut logits[..]) } else { None };
+                self.model.prefill_batch_into(
+                    &prompt[idx..idx + chunk],
+                    &mut self.cache,
+                    pos,
+                    &mut self.workspace,
+                    out,
+                )?;
+            }
+            self.cache.try_set_cached_len(pos + chunk)?;
+            idx += chunk;
+        }
+        Ok(())
+    }
+
     /// Run all prompt tokens and return logits for the last prompt token.
     /// Earlier prompt tokens update the KV cache without running the LM head.
     pub fn prefill(&mut self, prompt: &[u32]) -> Result<Vec<f32>, ModelError> {
-        let mut logits = Vec::new();
-        for (i, &tok) in prompt.iter().enumerate() {
-            let pos = self.cache.cached_len();
-            if i + 1 == prompt.len() {
-                logits = self.model.forward_token(tok, &mut self.cache, pos)?;
-            } else {
-                self.model
-                    .forward_token_no_logits(tok, &mut self.cache, pos)?;
-            }
-            self.cache.try_set_cached_len(pos + 1)?;
+        if prompt.is_empty() {
+            return Ok(Vec::new());
         }
+        let mut logits = vec![0.0f32; self.model.cfg.vocab_size as usize];
+        self.prefill_into(prompt, &mut logits)?;
         Ok(logits)
+    }
+
+    /// Run one more token and write its logits into `logits`.
+    pub fn step_into(&mut self, token: u32, logits: &mut [f32]) -> Result<(), ModelError> {
+        assert_eq!(logits.len(), self.model.cfg.vocab_size as usize);
+        let pos = self.cache.cached_len();
+        self.model
+            .forward_token_into(token, &mut self.cache, pos, &mut self.workspace, logits)?;
+        self.cache.try_set_cached_len(pos + 1)?;
+        Ok(())
     }
 
     /// Run one more token and return its logits.
     pub fn step(&mut self, token: u32) -> Result<Vec<f32>, ModelError> {
-        let pos = self.cache.cached_len();
-        let logits = self.model.forward_token(token, &mut self.cache, pos)?;
-        self.cache.try_set_cached_len(pos + 1)?;
+        let mut logits = vec![0.0f32; self.model.cfg.vocab_size as usize];
+        self.step_into(token, &mut logits)?;
         Ok(logits)
     }
 
     /// Sample one token from `logits` using this engine's sampler state.
     /// Returns the token id; used by prefill workers for the first token.
     pub fn sample_next(&mut self, logits: &[f32], recent: &[u32]) -> u32 {
-        sample(logits, recent, &self.sampler, &mut self.rng)
+        sample_with_scratch(
+            logits,
+            recent,
+            &self.sampler,
+            &mut self.rng,
+            &mut self.sample_scratch,
+        )
     }
 
     /// Generate up to `max_new` tokens after `prompt`.
@@ -151,7 +217,13 @@ impl<C: KvStore> Engine<C> {
             if self.cache.cached_len() >= self.cache.max_seq() {
                 break;
             }
-            let tok = sample(&logits, &recent, &self.sampler, &mut self.rng);
+            let tok = sample_with_scratch(
+                &logits,
+                &recent,
+                &self.sampler,
+                &mut self.rng,
+                &mut self.sample_scratch,
+            );
             out.push(tok);
             recent.push(tok);
             if recent.len() > 128 {
@@ -168,7 +240,7 @@ impl<C: KvStore> Engine<C> {
             if self.cache.cached_len() >= self.cache.max_seq() {
                 break;
             }
-            logits = self.step(tok)?;
+            self.step_into(tok, &mut logits)?;
         }
         Ok(out)
     }

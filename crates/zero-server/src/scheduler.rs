@@ -245,18 +245,30 @@ fn bump<F: FnOnce(&mut SchedulerStats)>(stats: &Arc<Mutex<SchedulerStats>>, f: F
 /// Rewind a fully prefix-cached sequence by one token and re-run that final
 /// prompt token to obtain next-token logits. Both the cached-length update and
 /// the model step errors are propagated to the caller.
-fn rewind_full_prefix_hit<C: KvStore>(
+fn rewind_full_prefix_hit_into<C: KvStore>(
     engine: &mut Engine<C>,
     prompt: &[u32],
     prefix_cache_hit_tokens: usize,
-) -> Result<Vec<f32>, String> {
+    logits: &mut [f32],
+) -> Result<(), String> {
     engine
         .cache
         .try_set_cached_len(prefix_cache_hit_tokens - 1)
         .map_err(|e| e.to_string())?;
     engine
-        .step(prompt[prefix_cache_hit_tokens - 1])
+        .step_into(prompt[prefix_cache_hit_tokens - 1], logits)
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn rewind_full_prefix_hit<C: KvStore>(
+    engine: &mut Engine<C>,
+    prompt: &[u32],
+    prefix_cache_hit_tokens: usize,
+) -> Result<Vec<f32>, String> {
+    let mut logits = vec![0.0f32; engine.model.cfg.vocab_size as usize];
+    rewind_full_prefix_hit_into(engine, prompt, prefix_cache_hit_tokens, &mut logits)?;
+    Ok(logits)
 }
 
 fn admit(
@@ -322,7 +334,8 @@ fn admit(
         }
     }
 
-    let logits = if let Some(blocks) = hit_blocks {
+    let mut logits = vec![0.0f32; model.cfg.vocab_size as usize];
+    if let Some(blocks) = hit_blocks {
         engine
             .cache
             .import_blocks(&blocks)
@@ -333,18 +346,25 @@ fn admit(
         });
         if prefix_cache_hit_tokens < prompt.len() {
             engine
-                .prefill(&prompt[prefix_cache_hit_tokens..])
-                .map_err(|e| e.to_string())?
+                .prefill_into(&prompt[prefix_cache_hit_tokens..], &mut logits)
+                .map_err(|e| e.to_string())?;
         } else {
             // Full prompt is cached: re-run the final token at its position to
             // obtain next-token logits (KV at that position is rewritten
             // identically).
-            rewind_full_prefix_hit(&mut engine, &prompt, prefix_cache_hit_tokens)?
+            rewind_full_prefix_hit_into(
+                &mut engine,
+                &prompt,
+                prefix_cache_hit_tokens,
+                &mut logits,
+            )?;
         }
     } else {
         engine.reset();
-        engine.prefill(&prompt).map_err(|e| e.to_string())?
-    };
+        engine
+            .prefill_into(&prompt, &mut logits)
+            .map_err(|e| e.to_string())?;
+    }
 
     // Populate the prefix cache with complete blocks of this prompt's KV.
     let aligned = (prompt.len() / cfg.block_size) * cfg.block_size;
@@ -409,7 +429,10 @@ fn step(active: &mut Active, stats: &Arc<Mutex<SchedulerStats>>) -> Result<Tick,
     if active.engine.cache.cached_len() >= active.engine.cache.max_seq() {
         return Ok(Tick::Done);
     }
-    active.logits = active.engine.step(tok).map_err(|e| e.to_string())?;
+    {
+        let Active { engine, logits, .. } = active;
+        engine.step_into(tok, logits).map_err(|e| e.to_string())?;
+    }
     Ok(Tick::Continue)
 }
 

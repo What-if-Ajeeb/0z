@@ -7,6 +7,7 @@ pub mod kvcache;
 pub mod model;
 pub mod paged;
 pub mod weights;
+pub mod workspace;
 
 pub use kvcache::{KvCache, KvStore};
 pub use model::Model;
@@ -15,6 +16,7 @@ pub use paged::{
     KvError, PagedKvCache,
 };
 pub use weights::{BlockWeights, ExpertWeights, Weights};
+pub use workspace::{ModelWorkspace, PREFILL_BATCH_MAX};
 
 use zero_core::ConfigError;
 use zero_format::FormatError;

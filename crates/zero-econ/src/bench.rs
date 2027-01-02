@@ -90,17 +90,17 @@ impl BenchReport {
         let prompt: Vec<u32> = (0..prompt_tokens).map(|i| (i % vocab) as u32).collect();
 
         engine.reset();
+        let mut logits = vec![0.0f32; vocab];
         let t0 = Instant::now();
-        let mut logits = engine.prefill(&prompt)?;
+        engine.prefill_into(&prompt, &mut logits)?;
         let prefill_elapsed = t0.elapsed();
 
         let t1 = Instant::now();
         for _ in 0..decode_tokens {
             let tok = argmax(&logits);
-            logits = engine.step(tok)?;
+            engine.step_into(tok, &mut logits)?;
         }
         let decode_elapsed = t1.elapsed();
-        let _ = logits;
 
         let prefill_ms = prefill_elapsed.as_secs_f64() * 1000.0;
         let decode_ms = decode_elapsed.as_secs_f64() * 1000.0;

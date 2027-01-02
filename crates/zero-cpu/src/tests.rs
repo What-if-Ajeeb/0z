@@ -144,3 +144,85 @@ fn matmul_selects_supported_runtime_kernel() {
         assert_eq!(select_kernel(), Kernel::Avx2);
     }
 }
+
+#[test]
+fn rope_table_matches_rope_bitwise() {
+    let n_heads = 3;
+    let head_dim = 8;
+    let mut seed = 0xfeed_beef_1234_5678u64;
+    let base: Vec<f32> = (0..n_heads * head_dim)
+        .map(|_| pseudo_random(&mut seed))
+        .collect();
+    let table = RopeTable::new(head_dim, 32, 10_000.0);
+    for pos in [0usize, 1, 7, 31] {
+        let mut a = base.clone();
+        let mut b = base.clone();
+        rope(&mut a, n_heads, head_dim, pos, 10_000.0);
+        table.apply(&mut b, n_heads, pos);
+        assert_eq!(
+            a.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "RoPE mismatch at pos {pos}"
+        );
+    }
+}
+
+#[test]
+fn attention_last_into_matches_attention_last() {
+    let (n_q, n_kv, head_dim, seq) = (4usize, 2usize, 8usize, 9usize);
+    let kv_dim = n_kv * head_dim;
+    let mut seed = 0x1122_3344_5566_7788u64;
+    let q: Vec<f32> = (0..n_q * head_dim)
+        .map(|_| pseudo_random(&mut seed))
+        .collect();
+    let k: Vec<f32> = (0..seq * kv_dim)
+        .map(|_| pseudo_random(&mut seed))
+        .collect();
+    let v: Vec<f32> = (0..seq * kv_dim)
+        .map(|_| pseudo_random(&mut seed))
+        .collect();
+    let mut a = vec![0.0f32; n_q * head_dim];
+    let mut b = vec![0.0f32; n_q * head_dim];
+    attention_last(&q, &k, &v, n_q, n_kv, head_dim, seq, &mut a);
+    let mut scores = vec![0.0f32; seq];
+    attention_last_into(&q, &k, &v, n_q, n_kv, head_dim, seq, &mut b, &mut scores);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn matmul_batch_matches_sequential_rows_with_zeros_and_tails() {
+    for &(rows, in_dim, out_dim) in &[(3usize, 17usize, 23usize), (5, 33, 47), (4, 64, 128)] {
+        let mut seed = 0xabcd_ef01_2345_6789u64 ^ ((rows * 31 + out_dim) as u64);
+        let mut x: Vec<f32> = (0..rows * in_dim)
+            .map(|_| pseudo_random(&mut seed))
+            .collect();
+        x[2] = 0.0;
+        x[in_dim + 1] = 0.0;
+        let w: Vec<f32> = (0..in_dim * out_dim)
+            .map(|_| pseudo_random(&mut seed))
+            .collect();
+        let mut batch = vec![0.0f32; rows * out_dim];
+        matmul_batch(&x, rows, &w, in_dim, out_dim, &mut batch);
+        let mut again = vec![0.0f32; rows * out_dim];
+        matmul_batch(&x, rows, &w, in_dim, out_dim, &mut again);
+        assert_eq!(batch, again, "batch matmul must be deterministic");
+        for r in 0..rows {
+            let mut expected = vec![0.0f32; out_dim];
+            matmul(
+                &x[r * in_dim..(r + 1) * in_dim],
+                &w,
+                in_dim,
+                out_dim,
+                &mut expected,
+            );
+            assert_eq!(
+                &batch[r * out_dim..(r + 1) * out_dim],
+                &expected[..],
+                "row {r} mismatch for {rows}x{in_dim}x{out_dim}"
+            );
+            let scalar =
+                scalar_matmul_reference(&x[r * in_dim..(r + 1) * in_dim], &w, in_dim, out_dim);
+            assert_close(&batch[r * out_dim..(r + 1) * out_dim], &scalar, 1e-4);
+        }
+    }
+}
