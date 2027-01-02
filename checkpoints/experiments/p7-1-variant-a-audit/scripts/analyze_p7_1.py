@@ -8,6 +8,7 @@ only.
 from __future__ import annotations
 
 import array
+import gzip
 import hashlib
 import json
 import math
@@ -32,17 +33,17 @@ MODELS = {
     "a_step1750_final": {
         "path": A,
         "label": "P7 Variant A final (step 1750)",
-        "raw": RAW / "a_step1750_final.jsonl",
+        "raw": RAW / "a_step1750_final.jsonl.gz",
     },
     "p5_step1500": {
         "path": "checkpoints/experiments/p5-small-scale/checkpoints/p5-small-scale-step0001500.0z",
         "label": "P5 selected step 1500 (historical)",
-        "raw": RAW / "p5_step1500.jsonl",
+        "raw": RAW / "p5_step1500.jsonl.gz",
     },
     "p3_step500": {
         "path": "checkpoints/experiments/p3-fresh-v3/checkpoints/p3-fresh-v3-step0000500.0z",
         "label": "P3 selected step 500 (historical)",
-        "raw": RAW / "p3_step500.jsonl",
+        "raw": RAW / "p3_step500.jsonl.gz",
     },
 }
 PROMPTS = ["hi", "Hello", "2+8-5", "What is red?", "Who are you?", "tum kon ho"]
@@ -70,7 +71,8 @@ def read_json(path: str | Path):
 
 
 def read_jsonl(path: Path):
-    with open(path, encoding="utf-8") as f:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -613,7 +615,7 @@ def build_prompt_format_audit(tokenizer_audit):
         }
         splits[label] = scan
 
-    pg = read_jsonl(RAW / "a_step1750_final.jsonl")
+    pg = read_jsonl(RAW / "a_step1750_final.jsonl.gz")
     pg_by = {r["prompt_label"]: r for r in pg if r["record_type"] == "prompt_generations"}
     rendered_prompt_examples = {}
     for prompt in PROMPTS:

@@ -4,7 +4,7 @@
 **Audited checkpoint:** `checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z`
 **Checkpoint SHA-256:** `a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643`
 **Audit workspace:** `checkpoints/experiments/p7-1-variant-a-audit/`
-**Mode:** read-only diagnostic only. No training, fine-tuning, source, tokenizer, dataset, checkpoint, optimizer, config, or decoding-default edits; no historical report overwrites; no commits/pushes/PRs.
+**Mode:** read-only diagnostic analysis. PR cleanup only compressed/updated audit deliverables under this directory. No training, fine-tuning, source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, or historical-report edits.
 
 ---
 
@@ -46,11 +46,11 @@ with target directory:
 
 The harness replicates `Model::forward_hidden` bit-for-bit and uses the public `Engine`, tokenizer, and cache APIs. It was run read-only against:
 
-- P7 Variant A final: `raw/a_step1750_final.jsonl` (31,094,771 bytes)
-- P5 step 1500 historical: `raw/p5_step1500.jsonl` (22,965,283 bytes)
-- P3 step 500 historical: `raw/p3_step500.jsonl` (16,474,396 bytes)
+- P7 Variant A final: `raw/a_step1750_final.jsonl.gz` — 8,539,536 bytes gzip (original JSONL 31,094,771 bytes)
+- P5 step 1500 historical: `raw/p5_step1500.jsonl.gz` — 6,290,591 bytes gzip (original JSONL 22,965,283 bytes)
+- P3 step 500 historical: `raw/p3_step500.jsonl.gz` — 4,128,298 bytes gzip (original JSONL 16,474,396 bytes)
 
-Each raw JSONL contains six prompt generations, twelve greedy trajectories (six non-thinking + six thinking), and one tokenizer summary. In addition, the production CLI was probed by `scripts/run_cli_probes.py` → `raw/cli_probes.json` (18 `chat` probes + 12 `generate` probes, each with a duplicate-run determinism check). `scripts/analyze_p7_1.py` aggregates all raw/existing evidence into the ten required JSON artifacts.
+Each uncompressed raw JSONL contains six prompt generations, twelve greedy trajectories (six non-thinking + six thinking), and one tokenizer summary; each file has 19 JSONL records. The three large JSONL files are stored as deterministic gzip (`gzip -n -9`); every gzip stream decompresses byte-for-byte to its original SHA-256 (Section 2.4), and `scripts/analyze_p7_1.py` reads the `.jsonl.gz` files directly. In addition, the production CLI was probed by `scripts/run_cli_probes.py` → `raw/cli_probes.json` (18 `chat` probes + 12 `generate` probes, each with a duplicate-run determinism check). `scripts/analyze_p7_1.py` aggregates all raw/existing evidence into the ten required JSON artifacts.
 
 ### 2.3 Classification legend
 
@@ -60,6 +60,24 @@ Each raw JSONL contains six prompt generations, twelve greedy trajectories (six 
 - **Possible contributor** — plausible amplifying factor with partial evidence.
 - **No issue** — checked and found healthy/aligned.
 - **Unable to verify** — cannot be tested on this host.
+
+### 2.4 Evidence compression verification and PR size
+
+The three large raw JSONL files were compressed with deterministic `gzip -n -9` (no embedded filename/timestamp header). Each `.jsonl.gz` was decompressed and compared byte-for-byte by SHA-256 against the original JSONL; **3/3 match**, all 19 records per file parse as valid JSONL, and no record, field, token ID, or raw output was altered.
+
+| Evidence | Original JSONL bytes | `.jsonl.gz` bytes | Ratio | Original SHA-256 (decompresses identically) | `.jsonl.gz` SHA-256 |
+|---|---:|---:|---:|---|---|
+| `raw/a_step1750_final.jsonl.gz` | 31,094,771 | 8,539,536 | 27.46% | `f2a622475199fcfec4a277e5656fe0b9c8f31d00eee4bdce91d1df73129d0ca0` | `0af64878a1cd50dd74dec42024b89b69b4334dad513ff169288090e0f25206a3` |
+| `raw/p5_step1500.jsonl.gz` | 22,965,283 | 6,290,591 | 27.39% | `edd5a83b2c006862543b7b335451a1db938adf67beab980adf4795401d0cf0ad` | `2fbc166006fa67dafe7eff16d837042226aa400bf350ada1f7d4d1a2beac4ddd` |
+| `raw/p3_step500.jsonl.gz` | 16,474,396 | 4,128,298 | 25.06% | `fe68190ec5ab2a5b1af557ab08c4c0095afe3fff1660c33bc438060fe8f0d3a9` | `d95bd7312bb2130469eb856a94953132190382ccfd0c82ba3bb868b5610c763e` |
+| **Total** | **70,534,450** | **18,958,425** | **26.88%** | — | — |
+
+Raw JSONL size reduction: **51,576,025 bytes saved (73.12%)**. PR-tracked audit tree sizes:
+
+- **Before cleanup** (`99b78ad`): 31 files, **73,424,882 bytes**; whole HEAD tree 248 files, **76,359,124 bytes**.
+- **After cleanup** (this commit): 32 files, **21,867,046 bytes**; whole HEAD tree 249 files, **24,801,288 bytes**.
+
+Trade-off / known limitation: because the PR must preserve existing commit history and force-push is prohibited, earlier commit `99b78ad` still contains the original uncompressed blobs in Git history. This cleanup reduces the current PR tree/checkout/PR diff, but a fresh clone still retrieves those earlier blobs plus the compressed copies; Git object history therefore is not smaller. No history rewrite was performed, and no evidence was deleted from the repository history.
 
 ---
 
@@ -106,7 +124,7 @@ Each raw JSONL contains six prompt generations, twelve greedy trajectories (six 
 - No reasoning tags leaked into wrong fields; no training/evaluation template divergence.
 
 **Mismatches:**
-- Variant A realized training: 5,828 reasoning target draws vs 1,500 non-reasoning target draws = **79.53% reasoning**. Dataset records: 2,910/3,495 last-target reasoning (83.26% of last turns); final-target counts 2,910 reasoning / 585 non-reasoning. v3 train reasoning fraction 0.8326; v3 val 0.8211.
+- Variant A realized training: 5,828 reasoning target draws vs 1,500 non-reasoning target draws = **79.53% reasoning** of 7,328 assistant-target-turn draws (from 7,000 whole-record sample draws; reconciliation in §3.8.1). Dataset records: 2,910/3,495 last-target reasoning (83.26% of last turns); final-target counts 2,910 reasoning / 585 non-reasoning. v3 train reasoning fraction 0.8326; v3 val 0.8211.
 - Canonical v3 test protocol: target-matched mode per example — 642 reasoning / 108 non-reasoning.
 - Default CLI chat: non-thinking template (`thinking=false`), sampled decoding, `max_new=48`.
 - Default `0z generate`: raw prompt, no chat template, sampled, `max_new=64`.
@@ -144,7 +162,7 @@ Each raw JSONL contains six prompt generations, twelve greedy trajectories (six 
 
 - **Non-thinking (347 steps):** EOS emitted 1/6 prompts; token limit 5/6; median entropy **4.081 nats**; median EOS probability **0.000510**; EOS in top-10 **2/347**, EOS rank 1 **1/347**.
 - **Thinking (233 steps):** EOS emitted 5/6; token limit 1/6; reasoning truncated 1/6; closing `</think` present in 5/6; median entropy **3.412 nats**; median EOS probability **0.000672**; EOS in top-10 **35/233**, EOS rank 1 **5/233**.
-- First-step top-1 margins are often small; per-step top-10/full logits are recorded in `raw/a_step1750_final.jsonl` and referenced by location from `logit_diagnostics.json`.
+- First-step top-1 margins are often small; per-step top-10/full logits are recorded in `raw/a_step1750_final.jsonl.gz` and referenced by location from `logit_diagnostics.json`.
 
 **Conclusion:** Logits/softmax and greedy sampling implementation are numerically correct. The outputs are genuinely what the model prefers: repetition loops, weak EOS calibration, and malformed reasoning/answers. This is strong behavioral evidence of capacity/data/decoding failure, not a logit bug.
 
@@ -196,7 +214,7 @@ P5 and P3 pass identical equivalence checks with 0.0 differences and true paged-
 
 - Training command (`0z train-gpu`), config, environment, status, mixture manifest, checkpoint files, and canonical evaluation cross-checks are complete and internally consistent.
 - Config SHA-256 `282f112f...` matches expected; deterministic mixture SHA-256 `39f107ca...` matches P7 manifest.
-- Realized schedule: 1,750 optimizer updates, batch 4, grad accumulation 1, 7,000 draws, 726,670 trainer input-feed tokens, **367,327 supervised assistant-mask tokens**, 2 epochs, all 3,495 unique IDs drawn, no oversampling.
+- Realized schedule: 1,750 optimizer updates, batch 4, grad accumulation 1, 7,000 whole-record sample draws (= 7,328 assistant-target-turn draws: 5,828 R / 1,500 N; §3.8.1), 726,670 trainer input-feed tokens, **367,327 supervised assistant-mask tokens**, 2 epochs, all 3,495 unique IDs drawn, no oversampling.
 - Training log: 71 logged step points matching 1 + every 25 through 1750; all losses and grad norms finite; `any_nan_or_inf_in_log=false`.
 - Initial val loss 7.0492 → final val loss **1.5869**; final val sample loss 1.5486; final test loss **1.4689**; periodic val losses decrease monotonically through step 1750.
 - Done line confirms `steps=1750`, `data_samples=3495`, `epochs=2`, `tokens_seen=726670`.
@@ -204,6 +222,18 @@ P5 and P3 pass identical equivalence checks with 0.0 differences and true paged-
 - GPU environment provenance: Tesla T4, CUDA 13.0, binary SHA `f57c47d6...`, f32 kernels with gradient checkpointing. Archived aborted local CPU run (~step 1050) was never resumed/merged/evaluated and is excluded.
 
 **Limitation — unable to verify live GPU kernel parity:** this audit host is aarch64 CPU-only with no CUDA/GPU, so GPU forward/backward kernels cannot be replayed live here. Artifact-level checks show no evidence of GPU corruption. This is recorded as `unable to verify live GPU kernel parity`, not as a confirmed defect.
+
+#### 3.8.1 Training token/draw accounting reconciliation — **Resolved**
+
+The figures 5,828; 1,500; and 7,000 use different counting units; they reconcile exactly from the source artifacts and scripts:
+
+- **7,000 training sample draws** are whole-record/sequence sample draws, not tokens and not assistant turns: 1,750 optimizer updates × batch size 4 = 7,000 draws, where each draw selects one materialized JSONL record (one training sequence/example for a batch slot).
+- **5,828 reasoning target draws + 1,500 non-reasoning target draws = 7,328 assistant-target-turn draws** are supervised assistant message turns (mask=1), not records and not tokens. Every assistant turn is supervised. A single-turn record contributes one target-turn draw; a two-assistant-turn record contributes two target-turn draws (both assistant turns).
+- The source v3 training set has 3,495 unique records and 3,659 assistant target turns (2,910 reasoning / 749 non-reasoning); 164 records contain two assistant turns and the rest contain one. Across the realized 7,000 whole-record sample draws, **6,672 draws are single-assistant-turn records** and **328 draws are two-assistant-turn records** (the 164 multi-turn records drawn twice over two full epochs; the 10 partial-epoch draws are single-turn).
+- Therefore the exact identity is: **7,000 whole-record sample draws + 328 extra turns from two-turn record draws = 7,328 assistant-target-turn draws**. Category breakdown of the 7,000 record draws: 5,748 draws of 1R/0N → 5,748 R; 80 draws of 1R/1N → 80 R + 80 N; 924 draws of 0R/1N → 924 N; and 248 draws of 0R/2N → 496 N. Thus 5,828 R + 1,500 N = 7,328 target turns, and the reasoning fraction is **5,828 / 7,328 = 79.5306%** (not 5,828 / 7,000). The dataset-level fraction is 2,910 / 3,659 = 79.5299%.
+- **Token units are separate:** the same 7,000 draws consumed 726,670 trainer input-feed tokens and 367,327 supervised assistant-mask tokens. None of 5,828, 1,500, or 7,000 is a token count.
+
+Source evidence: `checkpoints/experiments/p7-data-mixture/scripts/build_mixtures.py` (`realized_schedule`, lines 162–204) loops over 7,000 sample draws and each draw adds the selected record's `reasoning_targets`, `nonreasoning_targets`, `input_tokens`, and `supervised_tokens`; `checkpoints/experiments/p7-data-mixture/mixture_manifest.json` (`variants.variant_a.realized_training_schedule_seed42` and `p5_baseline_schedule_audit`) stores the resulting counts; `checkpoints/experiments/p7-data-mixture/preflight/preflight_report.md` lines 53–54 and 130–143 document the same units; `checkpoints/experiments/p7-data-mixture/scripts/verify_mixtures.py` lines 132–184 independently replays the seeded shuffle and asserts agreement. `scripts/verify_token_accounting.py` in this audit directory independently replays the same deterministic schedule from the materialized Variant A mixture and TSV, verifies all counts and the identity above, and reports `all_ok=true` (15/15 checks true). **Status: fully reconciled; no missing evidence or unresolved discrepancy.**
 
 ---
 
@@ -272,6 +302,7 @@ Historical comparison uses the same frozen tokenizer and v3 held-out test split 
 - **Actual:** chat non-thinking prompt IDs `[256, 292, 366, 105, 294]` (chat template `user: hi\nassistant:`), not raw `[256, 524]`.
 - **Impact:** docs misdescribe CLI prompt behavior; model/SFT behavior is unaffected because chat deliberately uses the chat template.
 - **Recommended fix (not applied in this read-only audit):** update `docs/reasoning.md` to state that `0z chat` always uses the chat template (thinking prefill only when `--thinking`), and that `0z generate` uses raw completion. If raw chat behavior is actually required, implement an explicit raw mode and document it.
+- **Deferred from this PR:** documentation/production edits are out of scope for the P7.1 audit PR. Recommended correction is recorded here for a separate documentation-only PR; this PR does not modify `docs/reasoning.md` or production code.
 
 ### C2 — Confirmed operational protocol mismatch: default CLI vs canonical evaluation
 
@@ -289,7 +320,7 @@ Historical comparison uses the same frozen tokenizer and v3 held-out test split 
     --model checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z \
     --vocab data/tokenized/0z-original-v2.0ztok
   ```
-  Compare with canonical evaluation settings in `inference_path_comparison.json` and greedy engine output in `raw/a_step1750_final.jsonl`.
+  Compare with canonical evaluation settings in `inference_path_comparison.json` and greedy engine output in `raw/a_step1750_final.jsonl.gz`.
 - **Expected if comparing to canonical metrics:** target-matched prompt mode, greedy decoding, max_new 64.
 - **Actual default chat:** non-thinking prompt, sampled decoding, max_new 48. On `2+8-5`, default chat returned `" = 350 g. L, so the concal mL. W: C7400 g s sugar."`
 - **Impact:** users see outputs from a different protocol than the canonical P7 evaluation; this amplifies apparent degradation and makes casual comparisons invalid. However, canonical greedy/thinking outputs are still malformed on the six probes.
@@ -371,16 +402,21 @@ No confirmed runtime/model implementation bug explains the failure. The best-sup
 - **Six-prompt diagnostics are not the 750-example v3 test:** the six fixed prompts expose qualitative behavior and internal states; statistical claims use the existing canonical 750-example P7 evaluation and P6.1 historical metrics.
 - **P3→P5 comparison is not architecture-isolated:** P3 has 287,136 params and d_model 96 vs P5/P7 789,888 and d_model 128.
 - **Mixture variants B/C differ in both target ratio and selected checkpoint/steps; no additional seeds were trained in this read-only audit.**
-- All conclusions are diagnostic; no remediation edits were applied.
+- **Compressed evidence trade-off:** the large raw JSONLs are deterministic gzip in the current PR tree and decompress byte-for-byte to the original SHA-256 values. Existing PR commit `99b78ad` remains in history with the original uncompressed blobs because force-push/history rewrite was prohibited, so clone/Git-object history retains those blobs and also gains the compressed blobs; current PR checkout and PR diff are much smaller.
+- **Documentation fix deferred:** the confirmed `docs/reasoning.md:80` correction (C1) is recorded here but intentionally not applied in this audit PR; it belongs in a separate documentation-only PR.
+- **Token accounting resolved:** 5,828 R + 1,500 N = 7,328 assistant-target-turn draws from 7,000 whole-record sample draws (§3.8.1); no unresolved discrepancy remains.
+- All conclusions are diagnostic; no remediation edits were applied to production code or historical artifacts.
 
 ---
 
 ## 8. Protection and read-only verification
 
-- Audit-only writes: all new artifacts were placed under `checkpoints/experiments/p7-1-variant-a-audit/`.
+- Audit-only writes: all new artifacts and the PR cleanup changes are confined to `checkpoints/experiments/p7-1-variant-a-audit/`.
 - Pre-analysis protected check: `logs/protected_check_pre_analysis.log` → **1649/1649 OK**.
-- Post-analysis protected check: `logs/protected_check_post_analysis.log` → **1649/1649 OK** (see final command result recorded during audit close-out).
-- No source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, historical report, or git history was modified. No commit/push/PR was created.
+- Post-analysis protected check: `logs/protected_check_post_analysis.log` → **1649/1649 OK**.
+- A fresh pre-cleanup SHA-256 baseline was created over 1,680 paths (the 1,649 protected baseline entries plus the 31 tracked audit files, de-duplicated by path) and matched 1,680/1,680 before cleanup.
+- After cleanup: `protected-sha256.txt` re-check is **1649/1649 OK**, 0 failed; all protected files are byte-identical; all JSON/JSONL remains valid; the three compressed raw files decompress byte-for-byte to their original SHA-256 values (§2.4); only intended audit-deliverable changes exist (report/script reference updates, new `verify_token_accounting.py`, and raw `.jsonl` → deterministic `.jsonl.gz`).
+- No source, tokenizer, dataset, checkpoint, optimizer, config, decoding-default, production code, `docs/reasoning.md`, or historical P0–P6.1/P7 artifact was modified. The original audit made no source/historical edits; cleanup updates existing PR branch `audit/p7-1-variant-a` without force-push and does not modify `main`.
 - `protected-sha256.txt` itself was created before analysis and preserved unchanged.
 
 ---
@@ -395,7 +431,7 @@ Required JSON artifacts (all under `checkpoints/experiments/p7-1-variant-a-audit
 | `checkpoint_integrity.json` | 30,025 | No issue |
 | `tokenizer_audit.json` | 40,767 | No issue |
 | `prompt_format_audit.json` | 20,946 | No structural template/mask bug; target-mode mismatch; documented doc issues |
-| `logit_diagnostics.json` | 1,108,146 | No numerical defect; strong behavioral degeneration |
+| `logit_diagnostics.json` | 1,108,254 | No numerical defect; strong behavioral degeneration |
 | `moe_routing_diagnostics.json` | 93,349 | No issue |
 | `loop_diagnostics.json` | 335,657 | No issue |
 | `attention_diagnostics.json` | 87,540 | No issue |
@@ -406,13 +442,13 @@ Required JSON artifacts (all under `checkpoints/experiments/p7-1-variant-a-audit
 
 Supporting evidence:
 
-- `raw/a_step1750_final.jsonl` (primary A raw diagnostics)
-- `raw/p5_step1500.jsonl`, `raw/p3_step500.jsonl` (historical raw diagnostics)
+- `raw/a_step1750_final.jsonl.gz` (primary A raw diagnostics; 8,539,536 bytes gzip, 31,094,771 bytes original JSONL)
+- `raw/p5_step1500.jsonl.gz`, `raw/p3_step500.jsonl.gz` (historical raw diagnostics; 6,290,591 and 4,128,298 bytes gzip; 22,965,283 and 16,474,396 bytes original JSONL)
 - `raw/cli_probes.json` (production CLI probes)
 - `scripts/audit_diag/` (isolated Rust diagnostic crate)
-- `scripts/run_cli_probes.py`, `scripts/analyze_p7_1.py`
+- `scripts/run_cli_probes.py`, `scripts/analyze_p7_1.py`, `scripts/verify_token_accounting.py`
 - `logs/build_audit_diag.log`, `logs/run_audit_diag_*.log`, `logs/run_cli_probes.log`, `logs/analyze_p7_1.log`, `logs/protected_check_*.log`
-- `build/audit_diag/` (Rust build target/output)
+- `build/audit_diag/` (local untracked Rust build target/output; not committed)
 
 ---
 
@@ -422,17 +458,30 @@ Evidence and analysis can be reproduced read-only with:
 
 ```sh
 cd /root/0z
+AUDIT=checkpoints/experiments/p7-1-variant-a-audit
 
 # Pre/post protected integrity baseline check
-sha256sum -c checkpoints/experiments/p7-1-variant-a-audit/protected-sha256.txt
+sha256sum -c "$AUDIT/protected-sha256.txt"
+
+# Verify deterministic gzip evidence decompresses to the original SHA-256 values
+gzip -dc "$AUDIT/raw/a_step1750_final.jsonl.gz" | sha256sum
+# expected f2a622475199fcfec4a277e5656fe0b9c8f31d00eee4bdce91d1df73129d0ca0
+gzip -dc "$AUDIT/raw/p5_step1500.jsonl.gz" | sha256sum
+# expected edd5a83b2c006862543b7b335451a1db938adf67beab980adf4795401d0cf0ad
+gzip -dc "$AUDIT/raw/p3_step500.jsonl.gz" | sha256sum
+# expected fe68190ec5ab2a5b1af557ab08c4c0095afe3fff1660c33bc438060fe8f0d3a9
+
+# Verify training sample-draw / assistant-target-turn accounting (read-only)
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$AUDIT/scripts/verify_token_accounting.py"
 
 # Production CLI probes (writes only under audit dir)
 PYTHONDONTWRITEBYTECODE=1 python3 \
-  checkpoints/experiments/p7-1-variant-a-audit/scripts/run_cli_probes.py
+  "$AUDIT/scripts/run_cli_probes.py"
 
-# Rebuild all aggregate JSON artifacts from raw/existing read-only inputs
+# Rebuild all aggregate JSON artifacts directly from compressed raw/existing read-only inputs
 PYTHONDONTWRITEBYTECODE=1 python3 \
-  checkpoints/experiments/p7-1-variant-a-audit/scripts/analyze_p7_1.py
+  "$AUDIT/scripts/analyze_p7_1.py"
 ```
 
-The raw diagnostics were generated with the isolated audit harness in `scripts/audit_diag/` targeting `build/audit_diag`; logs are in `logs/run_audit_diag_a.log`, `logs/run_audit_diag_p5.log`, and `logs/run_audit_diag_p3.log`.
+The raw diagnostics were generated with the isolated audit harness in `scripts/audit_diag/` targeting `build/audit_diag`; logs are in `logs/run_audit_diag_a.log`, `logs/run_audit_diag_p5.log`, and `logs/run_audit_diag_p3.log`. Those logs record the original pre-compression output paths (`raw/*.jsonl`); the committed evidence is the verified `.jsonl.gz` equivalent. To regenerate raw evidence, point the harness at a temporary output path, compress deterministically with `gzip -n -9`, and verify the uncompressed SHA-256 against the values in §2.4 before replacing anything.
