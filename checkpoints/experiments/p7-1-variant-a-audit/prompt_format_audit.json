@@ -1,0 +1,615 @@
+{
+  "audit": "P7.1 prompt format and training/evaluation alignment audit",
+  "source_references": {
+    "template_and_mask": "crates/zero-tokenizer/src/chat.rs",
+    "normalization": "crates/zero-tokenizer/src/normalize.rs",
+    "reasoning_split": "crates/zero-tokenizer/src/reasoning.rs",
+    "canonical_evaluate": "crates/zero-cli/src/cmd/evaluate.rs",
+    "chat_cli": "crates/zero-cli/src/cmd/chat.rs",
+    "generate_cli": "crates/zero-cli/src/cmd/generate.rs",
+    "common_cli_defaults": "crates/zero-cli/src/cmd/common.rs",
+    "docs": "docs/reasoning.md"
+  },
+  "template_contract": {
+    "message_rendering": "role + ': ' + rendered_content, messages joined by '\\n'",
+    "non_reasoning_assistant": "assistant: {content}",
+    "reasoning_assistant": "assistant: <think\\n{reasoning}\\n</think>\\n\\n{content}",
+    "non_thinking_prefill": "context messages + '\\nassistant:' (no trailing space)",
+    "thinking_prefill": "context messages + '\\nassistant:  <think' (separator space plus THINK_OPEN leading space)",
+    "normalized_thinking_prefill_tokens": "single space then BPE tokens of '<think'; suffix [32,60,328,259,107,62]",
+    "sft_response_prefix": "serving reply leading space/content supervised; for final reasoning reply, both-space 'assistant:  <think' prefix is mask=0 and reasoning body/closing tag/final answer/EOS are mask=1",
+    "sft_eos": "single EOS 257 at final index with mask 1; BOS 256 at index 0 with mask 0",
+    "multi_turn_note": "earlier assistant turns inside SFT are supervised by design (164/3495 train records have prior assistant turns)"
+  },
+  "double_space_analysis": {
+    "rendered_thinking_prompt_literal": "user: ...\\nassistant:  <think",
+    "source_of_second_space": "THINK_OPEN = \"<think\" includes its own leading space in addition to the template separator space",
+    "normalizer_behavior": "crates/zero-tokenizer/src/normalize.rs collapses horizontal whitespace runs to one space before BPE",
+    "encoded_sequence_contains_single_space_token_32": true,
+    "all_six_suffix_ids": [
+      32,
+      60,
+      328,
+      259,
+      107,
+      62
+    ],
+    "training_and_serving_use_same_normalizer": true,
+    "classification": "documented visual representation differs from normalized token sequence; no train/eval token mismatch"
+  },
+  "prompt_render_examples": {
+    "hi": {
+      "non_thinking_render": "user: hi\nassistant:",
+      "thinking_render_literal": "user: hi\nassistant: <think>",
+      "thinking_normalized_text": "user: hi\nassistant: <think>",
+      "thinking_prompt_ids": [
+        256,
+        292,
+        366,
+        105,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "raw_generate_prompt_text": "hi",
+      "raw_generate_prompt_ids": [
+        256,
+        524
+      ]
+    },
+    "Hello": {
+      "non_thinking_render": "user: Hello\nassistant:",
+      "thinking_render_literal": "user: Hello\nassistant: <think>",
+      "thinking_normalized_text": "user: Hello\nassistant: <think>",
+      "thinking_prompt_ids": [
+        256,
+        292,
+        437,
+        390,
+        522,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "raw_generate_prompt_text": "Hello",
+      "raw_generate_prompt_ids": [
+        256,
+        72,
+        390,
+        522
+      ]
+    },
+    "2+8-5": {
+      "non_thinking_render": "user: 2+8-5\nassistant:",
+      "thinking_render_literal": "user: 2+8-5\nassistant: <think>",
+      "thinking_normalized_text": "user: 2+8-5\nassistant: <think>",
+      "thinking_prompt_ids": [
+        256,
+        292,
+        279,
+        43,
+        56,
+        45,
+        53,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "raw_generate_prompt_text": "2+8-5",
+      "raw_generate_prompt_ids": [
+        256,
+        50,
+        43,
+        56,
+        45,
+        53
+      ]
+    },
+    "What is red?": {
+      "non_thinking_render": "user: What is red?\nassistant:",
+      "thinking_render_literal": "user: What is red?\nassistant: <think>",
+      "thinking_normalized_text": "user: What is red?\nassistant: <think>",
+      "thinking_prompt_ids": [
+        256,
+        292,
+        356,
+        295,
+        321,
+        100,
+        63,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "raw_generate_prompt_text": "What is red?",
+      "raw_generate_prompt_ids": [
+        256,
+        87,
+        326,
+        295,
+        321,
+        100,
+        63
+      ]
+    },
+    "Who are you?": {
+      "non_thinking_render": "user: Who are you?\nassistant:",
+      "thinking_render_literal": "user: Who are you?\nassistant: <think>",
+      "thinking_normalized_text": "user: Who are you?\nassistant: <think>",
+      "thinking_prompt_ids": [
+        256,
+        292,
+        324,
+        104,
+        111,
+        415,
+        869,
+        63,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "raw_generate_prompt_text": "Who are you?",
+      "raw_generate_prompt_ids": [
+        256,
+        87,
+        104,
+        111,
+        415,
+        869,
+        63
+      ]
+    },
+    "tum kon ho": {
+      "non_thinking_render": "user: tum kon ho\nassistant:",
+      "thinking_render_literal": "user: tum kon ho\nassistant: <think>",
+      "thinking_normalized_text": "user: tum kon ho\nassistant: <think>",
+      "thinking_prompt_ids": [
+        256,
+        292,
+        260,
+        310,
+        445,
+        276,
+        366,
+        111,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "raw_generate_prompt_text": "tum kon ho",
+      "raw_generate_prompt_ids": [
+        256,
+        116,
+        310,
+        445,
+        276,
+        366,
+        111
+      ]
+    }
+  },
+  "dataset_alignment": {
+    "splits": {
+      "benchmark_v2": {
+        "path": "data/eval/benchmark-v2.jsonl",
+        "records": 80,
+        "role_patterns": {
+          "user>assistant": 80
+        },
+        "last_message_has_reasoning": 0,
+        "last_message_reasoning_fraction": 0.0,
+        "any_assistant_message_has_reasoning": 0,
+        "total_assistant_messages": 80,
+        "assistant_messages_with_reasoning": 0,
+        "reasoning_tags_inside_user_content": 0,
+        "reasoning_tags_inside_assistant_content": 0,
+        "reasoning_tags_inside_reasoning_field": 0,
+        "expected_answer_chars": {
+          "n": 80,
+          "mean": 3.3375,
+          "median": 2.0,
+          "min": 1.0,
+          "max": 10.0,
+          "p05": 1.0,
+          "p95": 9.0
+        },
+        "tokenizer_verified_from_p6_format_audit": {
+          "source": "checkpoints/experiments/p6-generation-audit/raw/format_audit.json",
+          "sft_tokens_per_record": {
+            "count": 80,
+            "sum": 1746,
+            "min": 11,
+            "max": 54,
+            "mean": 21.825,
+            "median": 19
+          },
+          "sft_supervised_tokens_per_record": {
+            "count": 80,
+            "sum": 255,
+            "min": 2,
+            "max": 7,
+            "mean": 3.1875,
+            "median": 3
+          },
+          "sft_supervised_tokens_total": 255,
+          "prompt_tokens": {
+            "count": 80,
+            "sum": 1491,
+            "min": 9,
+            "max": 48,
+            "mean": 18.6375,
+            "median": 17
+          },
+          "prompt_is_exact_token_prefix_of_sft": 80,
+          "mask_shape_by_message_count": {
+            "2": {
+              "final_suffix_all_supervised": 80,
+              "first_supervised_equals_prompt_len": 80,
+              "mask_contiguous_0_then_1": 80,
+              "records": 80
+            }
+          },
+          "sft_bos_at_index0": 80,
+          "sft_bos_mask_zero": 80,
+          "sft_eos_at_last_index": 80,
+          "sft_eos_mask_one": 80,
+          "sft_extra_eos_occurrences_beyond_final": 0
+        }
+      },
+      "v3_train": {
+        "path": "data/processed/0z-original-v3/train.jsonl",
+        "records": 3495,
+        "role_patterns": {
+          "user>assistant": 3331,
+          "user>assistant>user>assistant": 164
+        },
+        "last_message_has_reasoning": 2910,
+        "last_message_reasoning_fraction": 0.8326180257510729,
+        "any_assistant_message_has_reasoning": 2910,
+        "total_assistant_messages": 3659,
+        "assistant_messages_with_reasoning": 2910,
+        "reasoning_tags_inside_user_content": 0,
+        "reasoning_tags_inside_assistant_content": 0,
+        "reasoning_tags_inside_reasoning_field": 0,
+        "expected_answer_chars": {
+          "n": 3495,
+          "mean": 46.0,
+          "median": 10.0,
+          "min": 1.0,
+          "max": 552.0,
+          "p05": 2.0,
+          "p95": 221.0
+        },
+        "tokenizer_verified_from_p6_format_audit": {
+          "source": "checkpoints/experiments/p6-generation-audit/raw/format_audit.json",
+          "sft_tokens_per_record": {
+            "count": 3495,
+            "sum": 366244,
+            "min": 25,
+            "max": 232,
+            "mean": 104.79084406294707,
+            "median": 92
+          },
+          "sft_supervised_tokens_per_record": {
+            "count": 3495,
+            "sum": 183383,
+            "min": 12,
+            "max": 197,
+            "mean": 52.470100143061515,
+            "median": 43
+          },
+          "sft_supervised_tokens_total": 183383,
+          "prompt_tokens": {
+            "count": 3495,
+            "sum": 189285,
+            "min": 10,
+            "max": 132,
+            "mean": 54.1587982832618,
+            "median": 48
+          },
+          "prompt_is_exact_token_prefix_of_sft": 3495,
+          "mask_shape_by_message_count": {
+            "2": {
+              "final_suffix_all_supervised": 3331,
+              "first_supervised_equals_prompt_len": 3331,
+              "mask_contiguous_0_then_1": 3331,
+              "records": 3331
+            },
+            "4": {
+              "final_suffix_all_supervised": 164,
+              "prior_assistant_turn_supervised_inside_prompt": 164,
+              "records": 164
+            }
+          },
+          "sft_bos_at_index0": 3495,
+          "sft_bos_mask_zero": 3495,
+          "sft_eos_at_last_index": 3495,
+          "sft_eos_mask_one": 3495,
+          "sft_extra_eos_occurrences_beyond_final": 0
+        }
+      },
+      "v3_val": {
+        "path": "data/processed/0z-original-v3/val.jsonl",
+        "records": 749,
+        "role_patterns": {
+          "user>assistant": 724,
+          "user>assistant>user>assistant": 25
+        },
+        "last_message_has_reasoning": 615,
+        "last_message_reasoning_fraction": 0.8210947930574098,
+        "any_assistant_message_has_reasoning": 615,
+        "total_assistant_messages": 774,
+        "assistant_messages_with_reasoning": 615,
+        "reasoning_tags_inside_user_content": 0,
+        "reasoning_tags_inside_assistant_content": 0,
+        "reasoning_tags_inside_reasoning_field": 0,
+        "expected_answer_chars": {
+          "n": 749,
+          "mean": 44.923898531375166,
+          "median": 10.0,
+          "min": 1.0,
+          "max": 489.0,
+          "p05": 2.0,
+          "p95": 213.0
+        },
+        "tokenizer_verified_from_p6_format_audit": {
+          "source": "checkpoints/experiments/p6-generation-audit/raw/format_audit.json",
+          "sft_tokens_per_record": {
+            "count": 749,
+            "sum": 77545,
+            "min": 31,
+            "max": 228,
+            "mean": 103.53137516688919,
+            "median": 91
+          },
+          "sft_supervised_tokens_per_record": {
+            "count": 749,
+            "sum": 38659,
+            "min": 15,
+            "max": 174,
+            "mean": 51.61415220293725,
+            "median": 43
+          },
+          "sft_supervised_tokens_total": 38659,
+          "prompt_tokens": {
+            "count": 749,
+            "sum": 39928,
+            "min": 10,
+            "max": 133,
+            "mean": 53.308411214953274,
+            "median": 47
+          },
+          "prompt_is_exact_token_prefix_of_sft": 749,
+          "mask_shape_by_message_count": {
+            "2": {
+              "final_suffix_all_supervised": 724,
+              "first_supervised_equals_prompt_len": 724,
+              "mask_contiguous_0_then_1": 724,
+              "records": 724
+            },
+            "4": {
+              "final_suffix_all_supervised": 25,
+              "prior_assistant_turn_supervised_inside_prompt": 25,
+              "records": 25
+            }
+          },
+          "sft_bos_at_index0": 749,
+          "sft_bos_mask_zero": 749,
+          "sft_eos_at_last_index": 749,
+          "sft_eos_mask_one": 749,
+          "sft_extra_eos_occurrences_beyond_final": 0
+        }
+      },
+      "v3_test": {
+        "path": "data/processed/0z-original-v3/test.jsonl",
+        "records": 750,
+        "role_patterns": {
+          "user>assistant": 708,
+          "user>assistant>user>assistant": 42
+        },
+        "last_message_has_reasoning": 642,
+        "last_message_reasoning_fraction": 0.856,
+        "any_assistant_message_has_reasoning": 642,
+        "total_assistant_messages": 792,
+        "assistant_messages_with_reasoning": 642,
+        "reasoning_tags_inside_user_content": 0,
+        "reasoning_tags_inside_assistant_content": 0,
+        "reasoning_tags_inside_reasoning_field": 0,
+        "expected_answer_chars": {
+          "n": 750,
+          "mean": 40.28666666666667,
+          "median": 10.0,
+          "min": 1.0,
+          "max": 542.0,
+          "p05": 2.0,
+          "p95": 219.54999999999995
+        },
+        "tokenizer_verified_from_p6_format_audit": {
+          "source": "checkpoints/experiments/p6-generation-audit/raw/format_audit.json",
+          "sft_tokens_per_record": {
+            "count": 750,
+            "sum": 77774,
+            "min": 26,
+            "max": 219,
+            "mean": 103.69866666666667,
+            "median": 92
+          },
+          "sft_supervised_tokens_per_record": {
+            "count": 750,
+            "sum": 38911,
+            "min": 12,
+            "max": 189,
+            "mean": 51.88133333333333,
+            "median": 42
+          },
+          "sft_supervised_tokens_total": 38911,
+          "prompt_tokens": {
+            "count": 750,
+            "sum": 40537,
+            "min": 13,
+            "max": 128,
+            "mean": 54.04933333333334,
+            "median": 49
+          },
+          "prompt_is_exact_token_prefix_of_sft": 750,
+          "mask_shape_by_message_count": {
+            "2": {
+              "final_suffix_all_supervised": 708,
+              "first_supervised_equals_prompt_len": 708,
+              "mask_contiguous_0_then_1": 708,
+              "records": 708
+            },
+            "4": {
+              "final_suffix_all_supervised": 42,
+              "prior_assistant_turn_supervised_inside_prompt": 42,
+              "records": 42
+            }
+          },
+          "sft_bos_at_index0": 750,
+          "sft_bos_mask_zero": 750,
+          "sft_eos_at_last_index": 750,
+          "sft_eos_mask_one": 750,
+          "sft_extra_eos_occurrences_beyond_final": 0
+        }
+      }
+    },
+    "variant_a_training_target_ratio": {
+      "source": "checkpoints/experiments/p7-data-mixture/preflight/mixture_verification.json",
+      "reasoning_target_turns": 2910,
+      "nonreasoning_target_turns": 749,
+      "reasoning_fraction": 0.7952992620934681,
+      "final_target_reasoning": 2910,
+      "final_target_nonreasoning": 585,
+      "realized_schedule_reasoning_fraction": 0.7953056768558951,
+      "records": 3495,
+      "input_tokens_dataset": 362749,
+      "supervised_tokens_dataset": 183383,
+      "max_frequency": 1,
+      "oversampled_unique_ids": 0
+    },
+    "heldout_test_target_modes": {
+      "reasoning": 642,
+      "non_reasoning": 108
+    },
+    "heldout_test_reasoning_fraction": 0.856,
+    "benchmark_v2_reasoning_target_fraction": 0.0,
+    "misalignment_summary": "Variant A training supervision is 79.53% reasoning-target turns, while benchmark-v2 has 0/80 reasoning targets and held-out v3 test has 642/750 reasoning targets. CLI default chat thinking=false does not match the majority training mode; canonical evaluation chooses thinking per expected target, so it is train/eval aligned."
+  },
+  "inference_paths": {
+    "canonical_evaluate": {
+      "prompt_selection": "target-matched: encode_chat_prompt_with_thinking(context, expected_has_reasoning)",
+      "thinking_mode": "per-example expected target mode (642/750 reasoning; 108/750 non-reasoning)",
+      "decoding": {
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+        "seed": 42,
+        "max_new": 64,
+        "context_len": 256,
+        "tokenizer": "data/tokenized/0z-original-v2.0ztok"
+      },
+      "max_new": 64,
+      "greedy": true
+    },
+    "cli_chat_default": {
+      "prompt": "chat template via encode_chat_prompt_with_thinking(messages, false)",
+      "thinking": false,
+      "decoding": {
+        "temperature": 0.8,
+        "top_k": 40,
+        "top_p": 0.9,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 48,
+      "source": "crates/zero-cli/src/cmd/chat.rs effective_max_new + common.rs defaults"
+    },
+    "cli_chat_greedy": {
+      "prompt": "same chat template; thinking false unless --thinking supplied",
+      "decoding": {
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": "48 default; 64 with --max-new 64"
+    },
+    "cli_chat_thinking_greedy": {
+      "prompt": "chat template with thinking prefill '<think'",
+      "decoding": {
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": "48 default; 64 with --max-new 64"
+    },
+    "cli_generate": {
+      "prompt": "raw encode_prompt(prompt) with BOS, no role/chat template, no thinking prefill",
+      "thinking_allowed": false,
+      "decoding": {
+        "temperature": 0.8,
+        "top_k": 40,
+        "top_p": 0.9,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 64
+    }
+  },
+  "confirmed_documentation_issues": [
+    {
+      "classification": "confirmed bug (documentation/implementation behavior mismatch)",
+      "file": "docs/reasoning.md",
+      "line": 80,
+      "claim": "Without --thinking, the existing raw-prompt REPL behavior is unchanged.",
+      "actual": "crates/zero-cli/src/cmd/chat.rs:73-74 always builds ChatMessage('user', text) and calls encode_chat_prompt_with_thinking(&msgs, &vocab, a.thinking); with thinking=false it still renders the chat template ('user: ...\\nassistant:'), not a raw prompt. '0z generate' uses raw encode_prompt(prompt).",
+      "reproduction": "Send 'hi\\nexit\\n' to target/release/0z chat --model <A> --vocab <TOK>; compared prompt IDs [256,292,366,105,294] equal chat_non_thinking, not raw [256,524].",
+      "impact": "Docs misdescribe CLI prompt behavior; does not corrupt model outputs because chat deliberately uses the chat template.",
+      "recommended_fix": "Update docs/reasoning.md to state chat always uses the chat template and that generate uses raw completion, or explicitly document the intentional behavior change."
+    },
+    {
+      "classification": "confirmed documentation/representation note (no train/eval mismatch)",
+      "file": "docs/reasoning.md",
+      "line": "Format section (assistant:  <think display)",
+      "actual": "The template literally emits two spaces after 'assistant:' for thinking prefill, but normalize() in normalize.rs collapses horizontal whitespace runs before BPE. The actual token sequence has one space token (id 32) before '<think'.",
+      "impact": "None on SFT/serving consistency: SFT encode_marked and generation encode both normalize identically; mask marks both spaces unmarked in labeled and serving prefill paths.",
+      "recommended_fix": "Document that displayed double spacing is collapsed by the tokenizer normalizer; do not 'fix' the template spacing unless normalization semantics are intentionally changed."
+    }
+  ],
+  "conclusion": {
+    "classification": "no structural prompt-format/masking bug; strong alignment mismatch for default CLI mode",
+    "summary": "SFT and canonical target-matched evaluation share the same chat template, BOS/EOS, and masking pipeline; all v3/benchmark prompt token IDs are prefixes of SFT encodings. However Variant A is trained on 79.53% reasoning-target turns while CLI chat defaults to non-thinking and sampled decoding; canonical evaluation is target-matched greedy. Two documentation statements are inaccurate as detailed above.",
+    "training_eval_template_aligned": true,
+    "cli_default_target_mode_mismatch": true,
+    "all_checks_ok": true
+  }
+}

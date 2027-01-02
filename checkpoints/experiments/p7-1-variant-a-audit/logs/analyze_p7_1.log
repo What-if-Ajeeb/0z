@@ -1,0 +1,12 @@
+wrote checkpoint_integrity.json (30025 bytes)
+wrote tokenizer_audit.json (40767 bytes)
+wrote prompt_format_audit.json (20946 bytes)
+wrote logit_diagnostics.json (1108146 bytes)
+wrote moe_routing_diagnostics.json (93349 bytes)
+wrote loop_diagnostics.json (335657 bytes)
+wrote attention_diagnostics.json (87540 bytes)
+wrote training_artifact_audit.json (58260 bytes)
+wrote inference_path_comparison.json (34129 bytes)
+wrote historical_comparison.json (87862 bytes)
+
+All P7.1 diagnostic JSON artifacts generated.

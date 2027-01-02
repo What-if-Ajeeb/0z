@@ -1,0 +1,642 @@
+{
+  "audit": "P7.1 production CLI vs canonical evaluation / independent engine comparison",
+  "cli_probe_source": "raw/cli_probes.json",
+  "cli_binary": "/root/0z/target/release/0z",
+  "model": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+  "vocab": "data/tokenized/0z-original-v2.0ztok",
+  "conditions": {
+    "cli_chat_default": {
+      "prompt_encoding": "encode_chat_prompt_with_thinking(messages, thinking=false)",
+      "thinking": false,
+      "sampler": {
+        "temperature": 0.8,
+        "top_k": 40,
+        "top_p": 0.9,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 48,
+      "path": "crates/zero-cli/src/cmd/chat.rs:16-21,73-75"
+    },
+    "cli_chat_greedy_64": {
+      "prompt_encoding": "encode_chat_prompt_with_thinking(messages, thinking=false)",
+      "thinking": false,
+      "sampler": {
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 64
+    },
+    "cli_chat_thinking_greedy_64": {
+      "prompt_encoding": "encode_chat_prompt_with_thinking(messages, thinking=true)",
+      "thinking": true,
+      "sampler": {
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 64,
+      "prefill": "assistant:  <think (normalized to one space)"
+    },
+    "cli_generate_default": {
+      "prompt_encoding": "encode_prompt(raw text) [BOS + normalized text, no chat roles]",
+      "thinking": "not allowed; 0z generate rejects --thinking",
+      "sampler": {
+        "temperature": 0.8,
+        "top_k": 40,
+        "top_p": 0.9,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 64
+    },
+    "canonical_evaluate": {
+      "prompt_encoding": "target-matched chat template with thinking prefill iff expected assistant has reasoning",
+      "thinking": "matched per example (642 reasoning / 108 non-reasoning in v3 test)",
+      "sampler": {
+        "temperature": 0.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "repetition_penalty": 1.0,
+        "seed": 42
+      },
+      "max_new": 64,
+      "source": "crates/zero-cli/src/cmd/evaluate.rs:721,765-767"
+    }
+  },
+  "cli_vs_engine_checks": {
+    "chat": [
+      {
+        "prompt": "hi",
+        "condition": "default_cli_sampling",
+        "raw_key": "chat_non_thinking_cli_default_sampling",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " g s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+        "engine_content_text": " g s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "hi",
+        "condition": "greedy_64",
+        "raw_key": "chat_non_thinking_greedy",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " Me reccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "engine_content_text": " Me reccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "hi",
+        "condition": "thinking_greedy_64",
+        "raw_key": "chat_thinking_greedy",
+        "mode": "thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": "",
+        "engine_content_text": "",
+        "cli_parsed_thinking": "The palfersers = 3/3 + 3 = 3...",
+        "engine_reasoning_text": "The palfersers = 3/3 + 3 = 3..."
+      },
+      {
+        "prompt": "Hello",
+        "condition": "default_cli_sampling",
+        "raw_key": "chat_non_thinking_cli_default_sampling",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " m m m m m m m m m m m m m m m m m m m g s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+        "engine_content_text": " m m m m m m m m m m m m m m m m m m m g s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "Hello",
+        "condition": "greedy_64",
+        "raw_key": "chat_non_thinking_greedy",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " the scald d dccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "engine_content_text": " the scald d dccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "Hello",
+        "condition": "thinking_greedy_64",
+        "raw_key": "chat_thinking_greedy",
+        "mode": "thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": "12",
+        "engine_content_text": "12",
+        "cli_parsed_thinking": "The palfers addaaaly with the 10/3 * 3 = 39.",
+        "engine_reasoning_text": "The palfers addaaaly with the 10/3 * 3 = 39."
+      },
+      {
+        "prompt": "2+8-5",
+        "condition": "default_cli_sampling",
+        "raw_key": "chat_non_thinking_cli_default_sampling",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " = 350 g. L, so the concal mL. W: C7400 g s sugar.",
+        "engine_content_text": " = 350 g. L, so the concal mL. W: C7400 g s sugar.",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "2+8-5",
+        "condition": "greedy_64",
+        "raw_key": "chat_non_thinking_greedy",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " scy sced sced sced, writtcccccccccccccccccccccccccccccccccccccccccccccccc",
+        "engine_content_text": " scy sced sced sced, writtcccccccccccccccccccccccccccccccccccccccccccccccc",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "2+8-5",
+        "condition": "thinking_greedy_64",
+        "raw_key": "chat_thinking_greedy",
+        "mode": "thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": "DCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "engine_content_text": "DCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        "cli_parsed_thinking": "Pareedyinging the largest Roman place values for 355 and 34) = 39.",
+        "engine_reasoning_text": "Pareedyinging the largest Roman place values for 355 and 34) = 39."
+      },
+      {
+        "prompt": "What is red?",
+        "condition": "default_cli_sampling",
+        "raw_key": "chat_non_thinking_cli_default_sampling",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " A scccccccccccccccccen. C C W and and and Pm wrararararaiien.",
+        "engine_content_text": " A scccccccccccccccccen. C C W and and and Pm wrararararaiien.",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "What is red?",
+        "condition": "greedy_64",
+        "raw_key": "chat_non_thinking_greedy",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " S Scccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "engine_content_text": " S Scccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "What is red?",
+        "condition": "thinking_greedy_64",
+        "raw_key": "chat_thinking_greedy",
+        "mode": "thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": "22",
+        "engine_content_text": "22",
+        "cli_parsed_thinking": "The palfflaaay pal the a palf, so thebet is fititititers.",
+        "engine_reasoning_text": "The palfflaaay pal the a palf, so thebet is fititititers."
+      },
+      {
+        "prompt": "Who are you?",
+        "condition": "default_cli_sampling",
+        "raw_key": "chat_non_thinking_cli_default_sampling",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " Cauuil betorencoy sund set. wracy m.",
+        "engine_content_text": " Cauuil betorencoy sund set. wracy m.",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "Who are you?",
+        "condition": "greedy_64",
+        "raw_key": "chat_non_thinking_greedy",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S",
+        "engine_content_text": " S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "Who are you?",
+        "condition": "thinking_greedy_64",
+        "raw_key": "chat_thinking_greedy",
+        "mode": "thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": "2",
+        "engine_content_text": "2",
+        "cli_parsed_thinking": "The pasinginging bagors in the obet (4; the le = 3.",
+        "engine_reasoning_text": "The pasinginging bagors in the obet (4; the le = 3."
+      },
+      {
+        "prompt": "tum kon ho",
+        "condition": "default_cli_sampling",
+        "raw_key": "chat_non_thinking_cli_default_sampling",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " Rinen. Me distration teronononccora and L, Hasuuil and Event: Veconond, and B",
+        "engine_content_text": " Rinen. Me distration teronononccora and L, Hasuuil and Event: Veconond, and B",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "tum kon ho",
+        "condition": "greedy_64",
+        "raw_key": "chat_non_thinking_greedy",
+        "mode": "non_thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": " Scedededededededededededed to the the the the the the the the met.",
+        "engine_content_text": " Scedededededededededededed to the the the the the the the the met.",
+        "cli_parsed_thinking": null,
+        "engine_reasoning_text": null
+      },
+      {
+        "prompt": "tum kon ho",
+        "condition": "thinking_greedy_64",
+        "raw_key": "chat_thinking_greedy",
+        "mode": "thinking",
+        "returncode": 0,
+        "deterministic_repeat": true,
+        "parsed_content_matches_engine": true,
+        "parsed_thinking_matches_engine": true,
+        "parsed_thinking_truncated_warning_matches_engine": true,
+        "cli_parsed_content": "120 J",
+        "engine_content_text": "120 J",
+        "cli_parsed_thinking": "100 * aging is the meany transiters, so 30 * 100 = 30 multipli.",
+        "engine_reasoning_text": "100 * aging is the meany transiters, so 30 * 100 = 30 multipli."
+      }
+    ],
+    "generate": [
+      {
+        "prompt": "hi",
+        "condition": "default_cli_sampling",
+        "raw_key": "raw_generate_cli_default_sampling",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: hi\ngenerated ids: [58, 353, 335, 101, 430, 297, 321, 103, 262, 107, 261, 116, 115, 312, 272, 271, 271, 99, 281, 396, 115, 312, 311, 98, 114, 117, 344, 354, 44, 316, 324, 339, 339, 312, 272, 271, 103, 373, 46, 257]\nreply: : Rivequing regankerts to the s scaturs to obruilers, and Weded to the sget.\n",
+        "expected_stdout": "prompt: hi\ngenerated ids: [58, 353, 335, 101, 430, 297, 321, 103, 262, 107, 261, 116, 115, 312, 272, 271, 271, 99, 281, 396, 115, 312, 311, 98, 114, 117, 344, 354, 44, 316, 324, 339, 339, 312, 272, 271, 103, 373, 46, 257]\nreply: : Rivequing regankerts to the s scaturs to obruilers, and Weded to the sget.\n"
+      },
+      {
+        "prompt": "hi",
+        "condition": "greedy_64",
+        "raw_key": "raw_generate_greedy",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: hi\ngenerated ids: [58, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469]\nreply: : The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The\n",
+        "expected_stdout": "prompt: hi\ngenerated ids: [58, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469]\nreply: : The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The\n"
+      },
+      {
+        "prompt": "Hello",
+        "condition": "default_cli_sampling",
+        "raw_key": "raw_generate_cli_default_sampling",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: Hello\ngenerated ids: [280, 111, 299, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 99, 99, 99, 99, 284, 44, 298, 298, 298, 112, 112]\nreply: oro d s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s sccccen, b b bpp\n",
+        "expected_stdout": "prompt: Hello\ngenerated ids: [280, 111, 299, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 99, 99, 99, 99, 284, 44, 298, 298, 298, 112, 112]\nreply: oro d s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s sccccen, b b bpp\n"
+      },
+      {
+        "prompt": "Hello",
+        "condition": "greedy_64",
+        "raw_key": "raw_generate_greedy",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: Hello\ngenerated ids: [280, 115, 312, 272, 272, 272, 272, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410]\nreply: ors to the the the the x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x\n",
+        "expected_stdout": "prompt: Hello\ngenerated ids: [280, 115, 312, 272, 272, 272, 272, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410]\nreply: ors to the the the the x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x\n"
+      },
+      {
+        "prompt": "2+8-5",
+        "condition": "default_cli_sampling",
+        "raw_key": "raw_generate_cli_default_sampling",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: 2+8-5\ngenerated ids: [271, 271, 271, 99, 283, 101, 420, 299, 284, 99, 112, 112, 114, 114, 114, 82, 46, 257]\nreply:  s s scale or dencpprrrR.\n",
+        "expected_stdout": "prompt: 2+8-5\ngenerated ids: [271, 271, 271, 99, 283, 101, 420, 299, 284, 99, 112, 112, 114, 114, 114, 82, 46, 257]\nreply:  s s scale or dencpprrrR.\n"
+      },
+      {
+        "prompt": "2+8-5",
+        "condition": "greedy_64",
+        "raw_key": "raw_generate_greedy",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: 2+8-5\ngenerated ids: [271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271]\nreply:  s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s\n",
+        "expected_stdout": "prompt: 2+8-5\ngenerated ids: [271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271]\nreply:  s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s\n"
+      },
+      {
+        "prompt": "What is red?",
+        "condition": "default_cli_sampling",
+        "raw_key": "raw_generate_cli_default_sampling",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: What is red?\ngenerated ids: [82, 65, 98, 97, 344, 100, 299, 281, 284, 99, 111, 111, 112, 262, 46, 257]\nreply: RAbaild datencoopan.\n",
+        "expected_stdout": "prompt: What is red?\ngenerated ids: [82, 65, 98, 97, 344, 100, 299, 281, 284, 99, 111, 111, 112, 262, 46, 257]\nreply: RAbaild datencoopan.\n"
+      },
+      {
+        "prompt": "What is red?",
+        "condition": "greedy_64",
+        "raw_key": "raw_generate_greedy",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: What is red?\ngenerated ids: [485, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]\nreply: }\",ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n",
+        "expected_stdout": "prompt: What is red?\ngenerated ids: [485, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]\nreply: }\",ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n"
+      },
+      {
+        "prompt": "Who are you?",
+        "condition": "default_cli_sampling",
+        "raw_key": "raw_generate_cli_default_sampling",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: Who are you?\ngenerated ids: [374, 105, 111, 97, 344, 115, 323, 105, 262, 100, 262, 105, 111, 283, 99, 99, 121, 99, 121, 299, 97, 281, 281, 105, 105, 262, 280, 287, 283, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 593, 116, 103, 103, 121, 99, 478, 46, 257]\nreply:  Sioailsomiandanioalccycy daatatiianorital to to to to to to to to to to to to to to to to to to torittggycation.\n",
+        "expected_stdout": "prompt: Who are you?\ngenerated ids: [374, 105, 111, 97, 344, 115, 323, 105, 262, 100, 262, 105, 111, 283, 99, 99, 121, 99, 121, 299, 97, 281, 281, 105, 105, 262, 280, 287, 283, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 593, 116, 103, 103, 121, 99, 478, 46, 257]\nreply:  Sioailsomiandanioalccycy daatatiianorital to to to to to to to to to to to to to to to to to to torittggycation.\n"
+      },
+      {
+        "prompt": "Who are you?",
+        "condition": "greedy_64",
+        "raw_key": "raw_generate_greedy",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: Who are you?\ngenerated ids: [620, 262, 97, 97, 97, 97, 103, 121, 121, 121, 121, 121, 121, 121, 115, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283]\nreply:  Thanaaaagyyyyyyysalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalal\n",
+        "expected_stdout": "prompt: Who are you?\ngenerated ids: [620, 262, 97, 97, 97, 97, 103, 121, 121, 121, 121, 121, 121, 121, 115, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283]\nreply:  Thanaaaagyyyyyyysalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalal\n"
+      },
+      {
+        "prompt": "tum kon ho",
+        "condition": "default_cli_sampling",
+        "raw_key": "raw_generate_cli_default_sampling",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: tum kon ho\ngenerated ids: [111, 111, 114, 97, 344, 100, 299, 280, 280, 105, 111, 281, 284, 284, 99, 99, 105, 105, 262, 373, 46, 257]\nreply: ooraild dororioatenencciianet.\n",
+        "expected_stdout": "prompt: tum kon ho\ngenerated ids: [111, 111, 114, 97, 344, 100, 299, 280, 280, 105, 111, 281, 284, 284, 99, 99, 105, 105, 262, 373, 46, 257]\nreply: ooraild dororioatenencciianet.\n"
+      },
+      {
+        "prompt": "tum kon ho",
+        "condition": "greedy_64",
+        "raw_key": "raw_generate_greedy",
+        "returncode": 0,
+        "stdout_exact_match_engine": true,
+        "cli_stdout": "prompt: tum kon ho\ngenerated ids: [111, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457]\nreply: oededededededededededededededededededededyyyyyyyyyyyyyyyyyyyyyyyyyy ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex\n",
+        "expected_stdout": "prompt: tum kon ho\ngenerated ids: [111, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457]\nreply: oededededededededededededededededededededyyyyyyyyyyyyyyyyyyyyyyyyyy ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex\n"
+      }
+    ]
+  },
+  "summary_checks": {
+    "chat_conditions_checked": 18,
+    "chat_all_content_match_engine": true,
+    "chat_all_thinking_match_engine": true,
+    "chat_all_truncated_warnings_match_engine": true,
+    "chat_all_deterministic_repeat": true,
+    "generate_conditions_checked": 12,
+    "generate_all_exact_match_engine": true,
+    "all_cli_returncodes_zero": true
+  },
+  "canonical_vs_cli_surface_comparison": {
+    "canonical_selected_metrics": {
+      "exact_match_count": 7,
+      "n": 750,
+      "format_failure": 96,
+      "repetition": 341,
+      "truncation": 130,
+      "eos": 620
+    },
+    "six_prompt_engine_greedy_outcomes": {
+      "chat_non_thinking_greedy": {
+        "eos_emitted": 1,
+        "token_limit": 5,
+        "median_entropy": 4.080854259052977,
+        "median_eos_prob": 0.0005100737907923758,
+        "outputs": [
+          {
+            "prompt": "hi",
+            "termination": "token_limit",
+            "raw_text": " Me reccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "prompt": "Hello",
+            "termination": "token_limit",
+            "raw_text": " the scald d dccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "prompt": "2+8-5",
+            "termination": "token_limit",
+            "raw_text": " scy sced sced sced, writtcccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "prompt": "What is red?",
+            "termination": "token_limit",
+            "raw_text": " S Scccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "prompt": "Who are you?",
+            "termination": "token_limit",
+            "raw_text": " S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S"
+          },
+          {
+            "prompt": "tum kon ho",
+            "termination": "eos",
+            "raw_text": " Scedededededededededededed to the the the the the the the the met."
+          }
+        ]
+      },
+      "chat_thinking_greedy": {
+        "eos_emitted": 5,
+        "token_limit": 1,
+        "reasoning_truncated": 1,
+        "median_entropy": 3.4117107826226247,
+        "outputs": [
+          {
+            "prompt": "hi",
+            "termination": "eos",
+            "reasoning_truncated": true,
+            "content_text": "",
+            "raw_text": "\nThe palfersers = 3/3 + 3 = 3..."
+          },
+          {
+            "prompt": "Hello",
+            "termination": "eos",
+            "reasoning_truncated": false,
+            "content_text": "12",
+            "raw_text": "\nThe palfers addaaaly with the 10/3 * 3 = 39.\n</think>\n\n12"
+          },
+          {
+            "prompt": "2+8-5",
+            "termination": "token_limit",
+            "reasoning_truncated": false,
+            "content_text": "DCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+            "raw_text": "\nPareedyinging the largest Roman place values for 355 and 34) = 39.\n</think>\n\nDCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+          },
+          {
+            "prompt": "What is red?",
+            "termination": "eos",
+            "reasoning_truncated": false,
+            "content_text": "22",
+            "raw_text": "\nThe palfflaaay pal the a palf, so thebet is fititititers.\n</think>\n\n22"
+          },
+          {
+            "prompt": "Who are you?",
+            "termination": "eos",
+            "reasoning_truncated": false,
+            "content_text": "2",
+            "raw_text": "\nThe pasinginging bagors in the obet (4; the le = 3.\n</think>\n\n2"
+          },
+          {
+            "prompt": "tum kon ho",
+            "termination": "eos",
+            "reasoning_truncated": false,
+            "content_text": "120 J",
+            "raw_text": "\n100 * aging is the meany transiters, so 30 * 100 = 30 multipli.\n</think>\n\n120 J"
+          }
+        ]
+      }
+    },
+    "cli_default_chat_outputs": [
+      {
+        "prompt": "hi",
+        "content": " g s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+        "termination": "token_limit"
+      },
+      {
+        "prompt": "Hello",
+        "content": " m m m m m m m m m m m m m m m m m m m g s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+        "termination": "token_limit"
+      },
+      {
+        "prompt": "2+8-5",
+        "content": " = 350 g. L, so the concal mL. W: C7400 g s sugar.",
+        "termination": "eos"
+      },
+      {
+        "prompt": "What is red?",
+        "content": " A scccccccccccccccccen. C C W and and and Pm wrararararaiien.",
+        "termination": "eos"
+      },
+      {
+        "prompt": "Who are you?",
+        "content": " Cauuil betorencoy sund set. wracy m.",
+        "termination": "eos"
+      },
+      {
+        "prompt": "tum kon ho",
+        "content": " Rinen. Me distration teronononccora and L, Hasuuil and Event: Veconond, and B",
+        "termination": "eos"
+      }
+    ],
+    "cli_thinking_sampled_outputs": [
+      {
+        "prompt": "hi",
+        "content": "12",
+        "reasoning_truncated": false,
+        "termination": "eos"
+      },
+      {
+        "prompt": "Hello",
+        "content": "51",
+        "reasoning_truncated": false,
+        "termination": "eos"
+      },
+      {
+        "prompt": "2+8-5",
+        "content": "200 J",
+        "reasoning_truncated": false,
+        "termination": "eos"
+      },
+      {
+        "prompt": "What is red?",
+        "content": "",
+        "reasoning_truncated": true,
+        "termination": "eos"
+      },
+      {
+        "prompt": "Who are you?",
+        "content": "4",
+        "reasoning_truncated": false,
+        "termination": "eos"
+      },
+      {
+        "prompt": "tum kon ho",
+        "content": "210",
+        "reasoning_truncated": false,
+        "termination": "eos"
+      }
+    ],
+    "confound_interpretation": "CLI default chat is non-thinking + sampled (T=0.8, top-k 40, top-p 0.9, max_new 48), while canonical evaluation is target-matched + greedy max_new 64. The production CLI is faithful to the inference engine (all parsed outputs and raw generate stdout match engine reproductions exactly), so this is a path/protocol mismatch rather than a decode-loop bug. Even after removing decoding confounds (greedy, max_new 64), non-thinking chat is 5/6 token-limit repeats; thinking prefill largely fixes EOS/closure (5/6) but still produces short/wrong gibberish, so template/mode and sampling are contributors, not the whole cause."
+  },
+  "conclusion": {
+    "classification": "confirmed evaluation-vs-default-CLI protocol mismatch; CLI implementation faithful to engine",
+    "summary": "All 18 chat probes and 12 generate probes return 0, are deterministic across duplicate runs, and match independent engine reproductions. However default chat differs from canonical evaluation in prompt mode (non-thinking vs target-matched), sampler (sampled vs greedy), and max_new (48 vs 64); generate uses raw prompts. Users comparing default chat to the canonical selected metrics are comparing different protocols.",
+    "all_cli_checks_ok": true
+  }
+}

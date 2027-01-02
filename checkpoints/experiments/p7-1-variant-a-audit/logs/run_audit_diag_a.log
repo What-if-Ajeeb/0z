@@ -1,0 +1,1 @@
+{"model_key":"a_step1750_final","model_path":"checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z","vocab_path":"data/tokenized/0z-original-v2.0ztok","vocab_size":1024,"tensor_count":91,"out_path":"checkpoints/experiments/p7-1-variant-a-audit/raw/a_step1750_final.jsonl"}

@@ -1,0 +1,23 @@
+   Compiling p71-audit-diag v0.1.0 (/root/0z/checkpoints/experiments/p7-1-variant-a-audit/scripts/audit_diag)
+warning: variable does not need to be mutable
+   --> src/main.rs:100:9
+    |
+100 |     let mut sorted_all = topk_indices(logits, logits.len());
+    |         ----^^^^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `hidden` is never read
+   --> src/main.rs:137:5
+    |
+136 | struct Trace {
+    |        ----- field in this struct
+137 |     hidden: Vec<f32>,
+    |     ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p71-audit-diag` (bin "p71-audit-diag") generated 2 warnings (run `cargo fix --bin "p71-audit-diag" -p p71-audit-diag` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 6.60s

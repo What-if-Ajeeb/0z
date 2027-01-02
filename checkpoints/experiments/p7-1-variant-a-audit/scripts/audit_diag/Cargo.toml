@@ -1,0 +1,18 @@
+[package]
+name = "p71-audit-diag"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+zero-core = { path = "/root/0z/crates/zero-core" }
+zero-tokenizer = { path = "/root/0z/crates/zero-tokenizer" }
+zero-model = { path = "/root/0z/crates/zero-model" }
+zero-infer = { path = "/root/0z/crates/zero-infer" }
+zero-econ = { path = "/root/0z/crates/zero-econ" }
+zero-format = { path = "/root/0z/crates/zero-format" }
+zero-cpu = { path = "/root/0z/crates/zero-cpu" }
+
+[profile.release]
+opt-level = 3
+
+[workspace]

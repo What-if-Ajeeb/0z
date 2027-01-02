@@ -1,0 +1,645 @@
+{
+  "binary": "/root/0z/target/release/0z",
+  "model": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+  "vocab": "data/tokenized/0z-original-v2.0ztok",
+  "chat": [
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok"
+      ],
+      "prompt": "hi",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  g s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " g s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "hi",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  Me reccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " Me reccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "thinking_greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--thinking",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "hi",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> [thinking] The palfersers = 3/3 + 3 = 3...\n[thinking truncated — closing </think> tag missing]\n0z> \nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": "The palfersers = 3/3 + 3 = 3...",
+      "parsed_content": "",
+      "parsed_thinking_truncated_warning": true
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok"
+      ],
+      "prompt": "Hello",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  m m m m m m m m m m m m m m m m m m m g s s s s s s s s s s s s s s s s s s s s s s s s s s s s\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " m m m m m m m m m m m m m m m m m m m g s s s s s s s s s s s s s s s s s s s s s s s s s s s s",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "Hello",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  the scald d dccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " the scald d dccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "thinking_greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--thinking",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "Hello",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> [thinking] The palfers addaaaly with the 10/3 * 3 = 39.\n0z> 12\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": "The palfers addaaaly with the 10/3 * 3 = 39.",
+      "parsed_content": "12",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok"
+      ],
+      "prompt": "2+8-5",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  = 350 g. L, so the concal mL. W: C7400 g s sugar.\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " = 350 g. L, so the concal mL. W: C7400 g s sugar.",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "2+8-5",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  scy sced sced sced, writtcccccccccccccccccccccccccccccccccccccccccccccccc\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " scy sced sced sced, writtcccccccccccccccccccccccccccccccccccccccccccccccc",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "thinking_greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--thinking",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "2+8-5",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> [thinking] Pareedyinging the largest Roman place values for 355 and 34) = 39.\n0z> DCCCCCCCCCCCCCCCCCCCCCCCCCCCC\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": "Pareedyinging the largest Roman place values for 355 and 34) = 39.",
+      "parsed_content": "DCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok"
+      ],
+      "prompt": "What is red?",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  A scccccccccccccccccen. C C W and and and Pm wrararararaiien.\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " A scccccccccccccccccen. C C W and and and Pm wrararararaiien.",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "What is red?",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  S Scccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " S Scccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "thinking_greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--thinking",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "What is red?",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> [thinking] The palfflaaay pal the a palf, so thebet is fititititers.\n0z> 22\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": "The palfflaaay pal the a palf, so thebet is fititititers.",
+      "parsed_content": "22",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok"
+      ],
+      "prompt": "Who are you?",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  Cauuil betorencoy sund set. wracy m.\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " Cauuil betorencoy sund set. wracy m.",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "Who are you?",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S S",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "thinking_greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--thinking",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "Who are you?",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> [thinking] The pasinginging bagors in the obet (4; the le = 3.\n0z> 2\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": "The pasinginging bagors in the obet (4; the le = 3.",
+      "parsed_content": "2",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok"
+      ],
+      "prompt": "tum kon ho",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  Rinen. Me distration teronononccora and L, Hasuuil and Event: Veconond, and B\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " Rinen. Me distration teronononccora and L, Hasuuil and Event: Veconond, and B",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "tum kon ho",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> 0z>  Scedededededededededededed to the the the the the the the the met.\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": null,
+      "parsed_content": " Scedededededededededededed to the the the the the the the the met.",
+      "parsed_thinking_truncated_warning": false
+    },
+    {
+      "condition": "thinking_greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "chat",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--thinking",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "tum kon ho",
+      "returncode": 0,
+      "stdout": "0z chat — random/tiny weights or loaded model. Type 'exit' to quit.\n(model: vocab=1024 loops=2 blocks=4)\nyou> [thinking] 100 * aging is the meany transiters, so 30 * 100 = 30 multipli.\n0z> 120 J\nyou> ",
+      "stderr": "",
+      "deterministic_repeat": true,
+      "parsed_thinking": "100 * aging is the meany transiters, so 30 * 100 = 30 multipli.",
+      "parsed_content": "120 J",
+      "parsed_thinking_truncated_warning": false
+    }
+  ],
+  "generate": [
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "hi"
+      ],
+      "prompt": "hi",
+      "returncode": 0,
+      "stdout": "prompt: hi\ngenerated ids: [58, 353, 335, 101, 430, 297, 321, 103, 262, 107, 261, 116, 115, 312, 272, 271, 271, 99, 281, 396, 115, 312, 311, 98, 114, 117, 344, 354, 44, 316, 324, 339, 339, 312, 272, 271, 103, 373, 46, 257]\nreply: : Rivequing regankerts to the s scaturs to obruilers, and Weded to the sget.\n",
+      "stderr": ""
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "hi",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "hi",
+      "returncode": 0,
+      "stdout": "prompt: hi\ngenerated ids: [58, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469, 469]\nreply: : The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The The\n",
+      "stderr": ""
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "Hello"
+      ],
+      "prompt": "Hello",
+      "returncode": 0,
+      "stdout": "prompt: Hello\ngenerated ids: [280, 111, 299, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 99, 99, 99, 99, 284, 44, 298, 298, 298, 112, 112]\nreply: oro d s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s sccccen, b b bpp\n",
+      "stderr": ""
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "Hello",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "Hello",
+      "returncode": 0,
+      "stdout": "prompt: Hello\ngenerated ids: [280, 115, 312, 272, 272, 272, 272, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410, 410]\nreply: ors to the the the the x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x\n",
+      "stderr": ""
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "2+8-5"
+      ],
+      "prompt": "2+8-5",
+      "returncode": 0,
+      "stdout": "prompt: 2+8-5\ngenerated ids: [271, 271, 271, 99, 283, 101, 420, 299, 284, 99, 112, 112, 114, 114, 114, 82, 46, 257]\nreply:  s s scale or dencpprrrR.\n",
+      "stderr": ""
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "2+8-5",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "2+8-5",
+      "returncode": 0,
+      "stdout": "prompt: 2+8-5\ngenerated ids: [271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271, 271]\nreply:  s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s s\n",
+      "stderr": ""
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "What is red?"
+      ],
+      "prompt": "What is red?",
+      "returncode": 0,
+      "stdout": "prompt: What is red?\ngenerated ids: [82, 65, 98, 97, 344, 100, 299, 281, 284, 99, 111, 111, 112, 262, 46, 257]\nreply: RAbaild datencoopan.\n",
+      "stderr": ""
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "What is red?",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "What is red?",
+      "returncode": 0,
+      "stdout": "prompt: What is red?\ngenerated ids: [485, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]\nreply: }\",ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n",
+      "stderr": ""
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "Who are you?"
+      ],
+      "prompt": "Who are you?",
+      "returncode": 0,
+      "stdout": "prompt: Who are you?\ngenerated ids: [374, 105, 111, 97, 344, 115, 323, 105, 262, 100, 262, 105, 111, 283, 99, 99, 121, 99, 121, 299, 97, 281, 281, 105, 105, 262, 280, 287, 283, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 312, 593, 116, 103, 103, 121, 99, 478, 46, 257]\nreply:  Sioailsomiandanioalccycy daatatiianorital to to to to to to to to to to to to to to to to to to torittggycation.\n",
+      "stderr": ""
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "Who are you?",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "Who are you?",
+      "returncode": 0,
+      "stdout": "prompt: Who are you?\ngenerated ids: [620, 262, 97, 97, 97, 97, 103, 121, 121, 121, 121, 121, 121, 121, 115, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283, 283]\nreply:  Thanaaaagyyyyyyysalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalalal\n",
+      "stderr": ""
+    },
+    {
+      "condition": "default_cli_sampling",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "tum kon ho"
+      ],
+      "prompt": "tum kon ho",
+      "returncode": 0,
+      "stdout": "prompt: tum kon ho\ngenerated ids: [111, 111, 114, 97, 344, 100, 299, 280, 280, 105, 111, 281, 284, 284, 99, 99, 105, 105, 262, 373, 46, 257]\nreply: ooraild dororioatenencciianet.\n",
+      "stderr": ""
+    },
+    {
+      "condition": "greedy_64",
+      "cmd": [
+        "/root/0z/target/release/0z",
+        "generate",
+        "--model",
+        "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+        "--vocab",
+        "data/tokenized/0z-original-v2.0ztok",
+        "--prompt",
+        "tum kon ho",
+        "--temperature",
+        "0",
+        "--max-new",
+        "64"
+      ],
+      "prompt": "tum kon ho",
+      "returncode": 0,
+      "stdout": "prompt: tum kon ho\ngenerated ids: [111, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 339, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 121, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457, 457]\nreply: oededededededededededededededededededededyyyyyyyyyyyyyyyyyyyyyyyyyy ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex ex\n",
+      "stderr": ""
+    }
+  ],
+  "cli_defaults_source_notes": {
+    "chat_default_max_new": 48,
+    "generate_default_max_new": 64,
+    "default_sampler": {
+      "temperature": 0.8,
+      "top_k": 40,
+      "top_p": 0.9,
+      "repetition_penalty": 1.0,
+      "seed": 42
+    },
+    "chat_default_thinking": false
+  }
+}

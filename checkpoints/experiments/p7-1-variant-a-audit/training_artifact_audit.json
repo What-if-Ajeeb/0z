@@ -1,0 +1,1998 @@
+{
+  "audit": "P7.1 Variant A training artifact audit",
+  "sources": {
+    "train_log": "checkpoints/experiments/p7-data-mixture/training_logs/variant_a_train.log",
+    "train_log_sha256": "3f40b6f8ab4db5869d2e29770007ecb872be1d515ce0103b35ab7e25ce0b88b8",
+    "status": "checkpoints/experiments/p7-data-mixture/training_logs/variant_a_status.json",
+    "environment": "checkpoints/experiments/p7-data-mixture/training_logs/colab_gpu_environment.txt",
+    "config": "checkpoints/experiments/p7-data-mixture/config/0z-chat-small.toml",
+    "mixture_manifest": "checkpoints/experiments/p7-data-mixture/mixture_manifest.json",
+    "mixture_verification": "checkpoints/experiments/p7-data-mixture/preflight/mixture_verification.json",
+    "training_metrics": "checkpoints/experiments/p7-data-mixture/training_metrics.json",
+    "checkpoint_integrity": "checkpoints/experiments/p7-data-mixture/checkpoint_integrity.json",
+    "selection": "checkpoints/experiments/p7-data-mixture/variant_a/selection.json",
+    "evaluation_metrics": "checkpoints/experiments/p7-data-mixture/evaluation_metrics.json",
+    "gpu_amendment": "checkpoints/experiments/p7-data-mixture/preflight/gpu_switch_amendment.md"
+  },
+  "provenance": {
+    "command_line": "$ target/release/0z train-gpu --config checkpoints/experiments/p7-data-mixture/config/0z-chat-small.toml --stage posttrain --resume checkpoints/experiments/p7-data-mixture/variant_a/initial.0z --data checkpoints/experiments/p7-data-mixture/variant_a/data/train_mixture.jsonl --val-data data/processed/0z-original-v3/val.jsonl --vocab data/tokenized/0z-original-v2.0ztok --seq-len 256 --batch-size 4 --grad-accum 1 --shuffle --seed 42 --steps 1750 --total-steps 1750 --warmup 100 --lr 0.0005 --lr-min 0.00005 --weight-decay 0.1 --beta1 0.9 --beta2 0.95 --eps 1e-8 --grad-clip 1.0 --eval-every 250 --log-every 25 --save-every 250 --checkpoint-dir checkpoints/experiments/p7-data-mixture/variant_a/checkpoints --run-name p7-variant-a --save checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z --device 0",
+    "device": "cuda:0 Tesla T4",
+    "executable": "train-gpu",
+    "exit_code": 0,
+    "wall_seconds": 177,
+    "gpu_environment": {
+      "gpu": "Tesla T4, 15,360 MiB, compute capability 7.5",
+      "driver": "580.82.07",
+      "cuda": "13.0 / nvcc 13.0.88",
+      "cuda_binary_sha256": "f57c47d6aa3047e26c9b5f11f429499a7eed5a12cb9da829348c5db4037cf6cc",
+      "build_command": "CUDA_ARCH=compute_75 cargo build --release -p zero-cli --features zero-gpu/cuda",
+      "training_precision": "f32 GPU kernels with gradient checkpointing enabled"
+    },
+    "aborted_local_cpu_run": {
+      "archived_path": "checkpoints/experiments/p7-data-mixture/preflight/aborted_local_cpu_training/",
+      "note": "Stopped around step 1050; never resumed, merged, or evaluated; excluded from all reported P7 artifacts.",
+      "excluded_from_analysis": true
+    }
+  },
+  "training_config_and_mixture": {
+    "config_path": "checkpoints/experiments/p7-data-mixture/config/0z-chat-small.toml",
+    "config_sha256": "282f112fcb9f6cf99260680bd5ed8f5f1ea82d6da56a94a5d0898ed0fafe2136",
+    "config_sha256_matches_expected": true,
+    "mixture_path": "checkpoints/experiments/p7-data-mixture/variant_a/data/train_mixture.jsonl",
+    "mixture_sha256": "39f107ca41efe382616f08bf7c8a37815abf6e9a8aed0fe8265826b0fb351d23",
+    "mixture_sha256_matches_p7_manifest": true,
+    "header": {
+      "stage": "posttrain",
+      "data": "Jsonl",
+      "samples": 3495,
+      "val_samples": 749,
+      "seq_len": 256,
+      "batch_size": 4,
+      "grad_accum": 1,
+      "effective_batch": 4,
+      "shuffle": "true",
+      "mask_prompt": "true",
+      "global_start": 0,
+      "schedule_total": 1750
+    },
+    "protocol": {
+      "source": "P5 config/architecture, fresh seed-42 init, fresh optimizer, fixed 1750 updates",
+      "config": "checkpoints/experiments/p7-data-mixture/config/0z-chat-small.toml",
+      "config_sha256": "282f112fcb9f6cf99260680bd5ed8f5f1ea82d6da56a94a5d0898ed0fafe2136",
+      "architecture": {
+        "vocab_size": 1024,
+        "d_model": 128,
+        "n_q_heads": 8,
+        "n_kv_heads": 2,
+        "head_dim": 16,
+        "unique_blocks": 4,
+        "loops": 2,
+        "expert_dim": 64,
+        "shared_experts": 1,
+        "routed_experts": 4,
+        "top_k": 2,
+        "context_len": 256,
+        "tie_embeddings": true,
+        "parameters_total": 789888,
+        "parameters_active_per_pass": 593280
+      },
+      "optimizer": {
+        "name": "AdamW decoupled weight decay with global L2 clip",
+        "batch_size": 4,
+        "grad_accum": 1,
+        "effective_batch": 4,
+        "seq_len": 256,
+        "shuffle": true,
+        "seed": 42,
+        "steps": 1750,
+        "total_steps": 1750,
+        "warmup": 100,
+        "lr": 0.0005,
+        "lr_min": 5e-05,
+        "weight_decay": 0.1,
+        "beta1": 0.9,
+        "beta2": 0.95,
+        "eps": 1e-08,
+        "grad_clip": 1.0,
+        "eval_every": 250,
+        "log_every": 25,
+        "save_every": 250,
+        "fresh_optimizer_per_variant": true,
+        "resumed_from_p3_p5_or_trained": false
+      },
+      "token_counting_note": "0z train tokens_seen sums per-sample input.len() (input-feed tokens). Supervised assistant mask tokens are counted separately from the deterministic mixture schedule; P5's 726,670 tokens_seen corresponds to 367,327 actual supervised mask tokens over its 7,000 draws."
+    },
+    "variant_a_observed": {
+      "records": 3495,
+      "unique_ids": 3495,
+      "reasoning_target_turns": 2910,
+      "nonreasoning_target_turns": 749,
+      "reasoning_fraction": 0.7952992620934681,
+      "final_target_reasoning": 2910,
+      "final_target_nonreasoning": 585,
+      "target_mode_band_counts": {
+        "1r_0n": 2870,
+        "0r_1n": 461,
+        "0r_2n": 124,
+        "1r_1n": 40
+      },
+      "domain_occurrences": {
+        "math": 504,
+        "python": 468,
+        "science": 502,
+        "conversation": 524,
+        "rust": 492,
+        "general": 498,
+        "reasoning": 507
+      },
+      "final_answer_length_occurrences": {
+        "short_le_10": 1773,
+        "medium_11_40": 921,
+        "long_gt_40": 801
+      },
+      "input_tokens_dataset": 362749,
+      "supervised_tokens_dataset": 183383,
+      "schema_samples": 3495,
+      "max_frequency": 1,
+      "oversampled_unique_ids": 0,
+      "realized_draws": {
+        "reasoning_targets": 5828,
+        "nonreasoning_targets": 1500,
+        "reasoning_fraction": 0.7953056768558951,
+        "trainer_tokens_seen_input": 726670,
+        "supervised_mask_tokens": 367327,
+        "full_epochs": 2,
+        "unique_ids_drawn": 3495,
+        "missing_unique_ids_count": 0
+      }
+    },
+    "realized_budget": {
+      "optimizer_updates": 1750,
+      "batch_size": 4,
+      "grad_accum": 1,
+      "draws": 7000,
+      "trainer_tokens_seen_input_feed": 726670,
+      "supervised_assistant_mask_tokens": 367327,
+      "materialized_train_records": 3495,
+      "unique_source_ids": 3495,
+      "draws_reasoning_targets": 5828,
+      "draws_nonreasoning_targets": 1500,
+      "draws_reasoning_target_fraction": 0.7953056768558951,
+      "full_epochs_completed_before_partial": 2,
+      "unique_ids_drawn": 3495,
+      "unique_ids_not_drawn": 0,
+      "delta_trainer_tokens_seen_vs_p5": 0,
+      "delta_trainer_tokens_seen_vs_p5_pct": 0.0,
+      "delta_supervised_mask_tokens_vs_p5": 0,
+      "delta_supervised_mask_tokens_vs_p5_pct": 0.0
+    }
+  },
+  "training_log_audit": {
+    "initial_val_line": "initial val_loss=7.0492 val_sample_loss=7.0474 val_supervised_tokens=38659 val_samples_evaluated=749 val_samples=749",
+    "final_val_line": "final val_loss=1.5869 val_sample_loss=1.5486 val_supervised_tokens=38659 val_samples_evaluated=749 val_samples=749",
+    "final_val_parsed": {
+      "val_loss": 1.5869,
+      "val_sample_loss": 1.5486,
+      "val_supervised_tokens": 38659,
+      "val_samples_evaluated": 749,
+      "val_samples": 749
+    },
+    "done_line": "done: stage=posttrain steps=1750 global_step=1750 tokens_seen=726670 first_loss=7.0341 last_loss=1.6942 grad_norm=4.790 data_samples=3495 epochs=2",
+    "done_parsed": {
+      "stage": "posttrain",
+      "steps": 1750,
+      "global_step": 1750,
+      "tokens_seen": 726670,
+      "first_loss": 7.0341,
+      "last_loss": 1.6942,
+      "grad_norm": 4.79,
+      "data_samples": 3495,
+      "epochs": 2
+    },
+    "logged_step_count": 71,
+    "logged_steps": [
+      1,
+      25,
+      50,
+      75,
+      100,
+      125,
+      150,
+      175,
+      200,
+      225,
+      250,
+      275,
+      300,
+      325,
+      350,
+      375,
+      400,
+      425,
+      450,
+      475,
+      500,
+      525,
+      550,
+      575,
+      600,
+      625,
+      650,
+      675,
+      700,
+      725,
+      750,
+      775,
+      800,
+      825,
+      850,
+      875,
+      900,
+      925,
+      950,
+      975,
+      1000,
+      1025,
+      1050,
+      1075,
+      1100,
+      1125,
+      1150,
+      1175,
+      1200,
+      1225,
+      1250,
+      1275,
+      1300,
+      1325,
+      1350,
+      1375,
+      1400,
+      1425,
+      1450,
+      1475,
+      1500,
+      1525,
+      1550,
+      1575,
+      1600,
+      1625,
+      1650,
+      1675,
+      1700,
+      1725,
+      1750
+    ],
+    "logged_step_grid_matches_1_plus_every_25": true,
+    "all_losses_finite": true,
+    "all_grad_norms_finite": true,
+    "any_nan_or_inf_in_log": false,
+    "loss_summary": {
+      "n": 71,
+      "mean": 2.7966042253521124,
+      "median": 2.3397,
+      "min": 1.0778,
+      "max": 7.0341,
+      "p05": 1.2476500000000001,
+      "p95": 5.6855
+    },
+    "grad_norm_summary": {
+      "n": 71,
+      "mean": 5.418112676056338,
+      "median": 5.243,
+      "min": 2.421,
+      "max": 10.154,
+      "p05": 3.7415000000000003,
+      "p95": 7.92
+    },
+    "periodic_val_64": [
+      {
+        "step": 250,
+        "val_loss": 4.3618,
+        "val_sample_loss": 4.1068,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      },
+      {
+        "step": 500,
+        "val_loss": 3.4175,
+        "val_sample_loss": 3.2038,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      },
+      {
+        "step": 750,
+        "val_loss": 2.7371,
+        "val_sample_loss": 2.5934,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      },
+      {
+        "step": 1000,
+        "val_loss": 2.3044,
+        "val_sample_loss": 2.1882,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      },
+      {
+        "step": 1250,
+        "val_loss": 1.9342,
+        "val_sample_loss": 1.8473,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      },
+      {
+        "step": 1500,
+        "val_loss": 1.7703,
+        "val_sample_loss": 1.6969,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      },
+      {
+        "step": 1750,
+        "val_loss": 1.6818,
+        "val_sample_loss": 1.6139,
+        "val_supervised_tokens": 3294,
+        "val_samples_evaluated": 64
+      }
+    ],
+    "done_steps_1750": true,
+    "done_data_samples_3495": true,
+    "done_epochs_2": true,
+    "done_tokens_seen_726670": true,
+    "final_checkpoint_saved_line_present": true,
+    "matches_existing_training_metrics_checks": true
+  },
+  "checkpoint_and_eval_verification": {
+    "existing_p7_checkpoint_integrity": {
+      "all_ok": true,
+      "total_checkpoints": 24,
+      "variant_a_all_ok": true,
+      "independent_recheck_file": "checkpoint_integrity.json"
+    },
+    "selected_checkpoint": {
+      "key": "a_step1750_final",
+      "step": 1750,
+      "role": "final",
+      "checkpoint_label": "final (step 1750)",
+      "model_path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+      "model_sha256": "a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643",
+      "canonical_val_loss": 1.58689895962444,
+      "canonical_test_loss": 1.4688960499223798,
+      "exact_match_count": 7,
+      "exact_match_rate": 0.009333333333333334,
+      "safe_answer_match_count": 7,
+      "safe_answer_match_rate": 0.009333333333333334,
+      "reasoning_format_failure_count": 96,
+      "reasoning_format_failure_rate": 0.128,
+      "generation_empty_count": 0,
+      "generation_empty_rate": 0.0,
+      "repetition_count": 341,
+      "repetition_rate": 0.45466666666666666,
+      "token_limit_truncation_count": 130,
+      "token_limit_truncation_rate": 0.17333333333333334,
+      "eos_termination_rate": 0.8266666666666667,
+      "priority_rank": 1
+    },
+    "selected_target_matched_metrics": {
+      "normalized_exact_match": 7,
+      "safe_whole_token_answer_match": 7,
+      "generation_empty": 0,
+      "repetition": 341,
+      "reasoning_format_failure": 96,
+      "token_limit_truncated": 130,
+      "eos_terminated": 620
+    },
+    "selected_target_matched_rates": {
+      "exact_match_rate": 0.009333333333333334,
+      "safe_answer_match_rate": 0.009333333333333334,
+      "generation_empty_rate": 0.0,
+      "repetition_rate": 0.45466666666666666,
+      "reasoning_format_failure_rate": 0.128,
+      "token_limit_truncation_rate": 0.17333333333333334,
+      "eos_termination_rate": 0.8266666666666667
+    },
+    "canonical_crosscheck": {
+      "scope": "Every P7 checkpoint target_matched output (all 750 test examples) checked against canonical `0z evaluate` metrics, all per-domain aggregates, and all published canonical examples.",
+      "all_checkpoints_match": true,
+      "total_mismatches": 0,
+      "per_checkpoint": {
+        "a_step0000_initial": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step0250": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step0500": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step0750": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step1000": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step1250": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step1500": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "a_step1750_final": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step0000_initial": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step0250": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step0500": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step0750": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step1000": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step1250": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step1500": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "b_step1750_final": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step0000_initial": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step0250": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step0500": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step0750": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step1000": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step1250": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step1500": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        },
+        "c_step1750_final": {
+          "target_matched_samples": 750,
+          "canonical_generation_samples": 750,
+          "canonical_by_domain_checked": {
+            "conversation": {
+              "samples": 96,
+              "matches": true,
+              "mismatches": []
+            },
+            "general": {
+              "samples": 101,
+              "matches": true,
+              "mismatches": []
+            },
+            "math": {
+              "samples": 118,
+              "matches": true,
+              "mismatches": []
+            },
+            "python": {
+              "samples": 93,
+              "matches": true,
+              "mismatches": []
+            },
+            "reasoning": {
+              "samples": 126,
+              "matches": true,
+              "mismatches": []
+            },
+            "rust": {
+              "samples": 110,
+              "matches": true,
+              "mismatches": []
+            },
+            "science": {
+              "samples": 106,
+              "matches": true,
+              "mismatches": []
+            }
+          },
+          "canonical_examples_checked": [
+            {
+              "id": "0z-orig-v2-1092-000008",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000030",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000040",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000057",
+              "matches_canonical": true
+            },
+            {
+              "id": "0z-orig-v2-1092-000074",
+              "matches_canonical": true
+            }
+          ],
+          "mismatch_count": 0,
+          "mismatches": [],
+          "all_match": true
+        }
+      }
+    }
+  },
+  "gpu_execution_path_limitation": {
+    "classification": "unable to verify live GPU kernel parity",
+    "detail": "Training ran on Colab Tesla T4 GPU; this audit host is aarch64 CPU-only with no CUDA. GPU training logs, binary hash, checkpoint structure/hashes, optimizer moments, and canonical evaluations are verifiable, but GPU forward/backward kernel outputs cannot be replayed live here. No artifact-level evidence of GPU corruption was found.",
+    "live_gpu_available": false,
+    "artifact_level_failures_found": false
+  },
+  "conclusion": {
+    "classification": "no training artifact corruption; live GPU replay unavailable",
+    "summary": "Variant A training log, configuration, deterministic mixture, environment provenance, checkpoint/sidecar/optimizer files, and evaluation cross-checks are complete and internally consistent. No NaN/Inf, missing step, wrong sidecar, or optimizer step mismatch was found. The one limitation is no local CUDA hardware for live GPU kernel parity.",
+    "all_checks_ok": true
+  }
+}

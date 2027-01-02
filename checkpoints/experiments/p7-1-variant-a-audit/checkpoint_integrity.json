@@ -1,0 +1,1326 @@
+{
+  "audit": "P7.1 Variant A checkpoint integrity audit",
+  "scope": "Selected P7 Variant A final step 1750 (deep parse) plus all 8 Variant A checkpoints/sidecars.",
+  "expected": {
+    "selected_model_sha256": "a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643",
+    "initial_sha256": "fcb0774a25c29a9618701388bada4f024ae704c2313951e663877ddbe4461740",
+    "tensor_count": 91,
+    "total_params": 789888,
+    "data_bytes": 3159552,
+    "opt_sidecar_bytes": 6319492,
+    "config_sidecar_sha256": "02edc503de454c8963cc15a3aafe69318ffac6f6464bd5cc25ae2616e5ef6250",
+    "frozen_tokenizer_sha256": "043812ed85e0c99fe4e2c66895cbdbd5e9e41d2e3621f187a30a2de29c49e17b",
+    "model_file_bytes": 3165248
+  },
+  "final_checkpoint": {
+    "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+    "sha256": "a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643",
+    "expected_sha256": "a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643",
+    "sha256_matches_expected": true,
+    "file_bytes": 3165248,
+    "inspect_header": {
+      "tensor_count_header": 91,
+      "data_bytes_header": 3159552
+    },
+    "tensor_count": 91,
+    "total_params": 789888,
+    "data_bytes": 3159552,
+    "tensors": [
+      {
+        "name": "embed.weight",
+        "dtype": "f32",
+        "shape": [
+          1024,
+          128
+        ],
+        "numel": 131072,
+        "nbytes": 524288,
+        "group": 0
+      },
+      {
+        "name": "loop_embed.weight",
+        "dtype": "f32",
+        "shape": [
+          2,
+          128
+        ],
+        "numel": 256,
+        "nbytes": 1024,
+        "group": 0
+      },
+      {
+        "name": "final_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.attn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.wq.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.wk.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.wv.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.wo.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.ffn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.router.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          4
+        ],
+        "numel": 512,
+        "nbytes": 2048,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.shared.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.shared.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.shared.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.1.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.1.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.1.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.2.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.2.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.2.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.3.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.3.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.0.experts.3.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.attn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.wq.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.wk.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.wv.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.wo.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.ffn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.router.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          4
+        ],
+        "numel": 512,
+        "nbytes": 2048,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.shared.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.shared.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.shared.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.1.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.1.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.1.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.2.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.2.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.2.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.3.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.3.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.1.experts.3.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.attn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.wq.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.wk.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.wv.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.wo.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.ffn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.router.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          4
+        ],
+        "numel": 512,
+        "nbytes": 2048,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.shared.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.shared.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.shared.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.1.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.1.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.1.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.2.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.2.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.2.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.3.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.3.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.2.experts.3.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.attn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.wq.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.wk.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.wv.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          32
+        ],
+        "numel": 4096,
+        "nbytes": 16384,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.wo.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          128
+        ],
+        "numel": 16384,
+        "nbytes": 65536,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.ffn_norm.weight",
+        "dtype": "f32",
+        "shape": [
+          128
+        ],
+        "numel": 128,
+        "nbytes": 512,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.router.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          4
+        ],
+        "numel": 512,
+        "nbytes": 2048,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.shared.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.shared.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.shared.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.0.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.0.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.0.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.1.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.1.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.1.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.2.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.2.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.2.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.3.gate.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.3.up.weight",
+        "dtype": "f32",
+        "shape": [
+          128,
+          64
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      },
+      {
+        "name": "blocks.3.experts.3.down.weight",
+        "dtype": "f32",
+        "shape": [
+          64,
+          128
+        ],
+        "numel": 8192,
+        "nbytes": 32768,
+        "group": 0
+      }
+    ],
+    "tensor_layout_matches_p5_initial_manifest": true,
+    "sidecars": {
+      ".opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "sha256": "736fc7d1816d973b689c3b460b1903529c967bfc8b1503f486882761e76f93a0"
+      },
+      ".config.toml": {
+        "exists": true,
+        "bytes": 379,
+        "sha256": "02edc503de454c8963cc15a3aafe69318ffac6f6464bd5cc25ae2616e5ef6250"
+      },
+      ".0ztok": {
+        "exists": true,
+        "bytes": 13342,
+        "sha256": "043812ed85e0c99fe4e2c66895cbdbd5e9e41d2e3621f187a30a2de29c49e17b"
+      }
+    },
+    "config_sidecar_sha256_matches_p5_snapshot": true,
+    "tokenizer_sidecar_matches_frozen": true,
+    "config_parsed": {
+      "model": {
+        "vocab_size": 1024,
+        "d_model": 128,
+        "n_q_heads": 8,
+        "n_kv_heads": 2,
+        "head_dim": 16,
+        "unique_blocks": 4,
+        "loops": 2,
+        "expert_dim": 64,
+        "shared_experts": 1,
+        "routed_experts": 4,
+        "top_k": 2,
+        "context_len": 256,
+        "tie_embeddings": true,
+        "rms_norm_eps": 1e-05,
+        "rope_theta": 10000
+      },
+      "training": {
+        "aux_load_balance": 0.01,
+        "router_z_loss": 0.001,
+        "deep_supervision": true,
+        "residual_scale": 0.70710677,
+        "init_std": 0.02
+      }
+    },
+    "optimizer": {
+      "magic_valid": true,
+      "version": 1,
+      "step_count": 1750,
+      "tensor_count": 91,
+      "sum_tensor_lengths": 789888,
+      "lengths_match_expected": true,
+      "file_bytes": 6319492,
+      "trailing_bytes": 0,
+      "all_moments_finite": true,
+      "moment_stats": {
+        "m": {
+          "n": 789888,
+          "mean": -2.335810210976851e-07,
+          "median": 2.333328530390588e-09,
+          "min": -0.04598093777894974,
+          "max": 0.03820095583796501,
+          "p05": -0.000244342083169613,
+          "p95": 0.00024433561629848554
+        },
+        "v": {
+          "n": 789888,
+          "mean": 1.2660022580981211e-06,
+          "median": 1.696825719932349e-07,
+          "min": 1.4556147086286497e-12,
+          "max": 0.006296585313975811,
+          "p05": 8.223732139711618e-09,
+          "p95": 2.318953067970137e-06
+        },
+        "v_min": 1.4556147086286497e-12,
+        "negative_v_count": 0
+      }
+    },
+    "optimizer_checks": {
+      "magic_valid": true,
+      "version_1": true,
+      "step_1750": true,
+      "tensor_count_91": true,
+      "sum_lengths_789888": true,
+      "lengths_match_manifest": true,
+      "file_bytes_6319492": true,
+      "trailing_zero": true,
+      "all_moments_finite": true,
+      "no_negative_v": true
+    },
+    "all_ok": true
+  },
+  "variant_a_all_checkpoints": [
+    {
+      "role": "initial",
+      "step": 0,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/initial.0z",
+      "sha256": "fcb0774a25c29a9618701388bada4f024ae704c2313951e663877ddbe4461740",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "expected_initial_sha256_match": true,
+      "opt_absent": true,
+      "ok": true
+    },
+    {
+      "role": "periodic",
+      "step": 250,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-step0000250.0z",
+      "sha256": "fad7abce005d6e48a15bcd5fbecf7151f9266f09602d8a24367f756e579f424e",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 250,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    },
+    {
+      "role": "periodic",
+      "step": 500,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-step0000500.0z",
+      "sha256": "d2eeb12ee698bbba70663d63406d0f405c9c0c9a19ab07cf6d7db0840c77cc98",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 500,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    },
+    {
+      "role": "periodic",
+      "step": 750,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-step0000750.0z",
+      "sha256": "ce11d766b906c1a76dae448f341467fd5b8043d4e9a2fef77fe28644fbaf0729",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 750,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    },
+    {
+      "role": "periodic",
+      "step": 1000,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-step0001000.0z",
+      "sha256": "daa2b97682d124e40e6741180b58289bc35433c546ccb92e635a37ad9e5505a0",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 1000,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    },
+    {
+      "role": "periodic",
+      "step": 1250,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-step0001250.0z",
+      "sha256": "1b0856572dc77ab432b6f5173c64b79aba95f1148c50bde0b10594e425620804",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 1250,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    },
+    {
+      "role": "periodic",
+      "step": 1500,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-step0001500.0z",
+      "sha256": "1577a01471b606ee520914000cf689651100c3d4359edb74d63ac08210238f17",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 1500,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    },
+    {
+      "role": "final",
+      "step": 1750,
+      "path": "checkpoints/experiments/p7-data-mixture/variant_a/checkpoints/p7-variant-a-final.0z",
+      "sha256": "a3c039290e31d14ef84770509e4e2bbbd67c185ba9d48d9bb8634034e944b643",
+      "file_bytes": 3165248,
+      "tensor_count": 91,
+      "total_params": 789888,
+      "data_bytes": 3159552,
+      "layout_matches_manifest": true,
+      "config_sha256_ok": true,
+      "tokenizer_sha256_ok": true,
+      "opt": {
+        "exists": true,
+        "bytes": 6319492,
+        "step_count": 1750,
+        "step_matches": true,
+        "sum_lengths": 789888,
+        "file_bytes_ok": true,
+        "lengths_match": true,
+        "all_moments_finite": true,
+        "trailing_zero": true
+      },
+      "ok": true
+    }
+  ],
+  "variant_a_all_checkpoints_ok": true,
+  "p7_existing_crosscheck": {
+    "source": "checkpoints/experiments/p7-data-mixture/checkpoint_integrity.json",
+    "total_checkpoints": 24,
+    "all_ok": true,
+    "expected_initial_sha256": "fcb0774a25c29a9618701388bada4f024ae704c2313951e663877ddbe4461740",
+    "frozen_tokenizer_sha256": "043812ed85e0c99fe4e2c66895cbdbd5e9e41d2e3621f187a30a2de29c49e17b",
+    "duplicate_model_hashes_across_all_checkpoints": {
+      "fcb0774a25c29a9618701388bada4f024ae704c2313951e663877ddbe4461740": [
+        "checkpoints/experiments/p7-data-mixture/variant_a/initial.0z",
+        "checkpoints/experiments/p7-data-mixture/variant_b/initial.0z",
+        "checkpoints/experiments/p7-data-mixture/variant_c/initial.0z"
+      ]
+    }
+  },
+  "conclusion": {
+    "classification": "no issue",
+    "summary": "Selected final checkpoint and every Variant A checkpoint/sidecar pass structural, hash, layout, optimizer-step, and finite-moment checks. No corruption or truncation found.",
+    "all_ok": true
+  }
+}

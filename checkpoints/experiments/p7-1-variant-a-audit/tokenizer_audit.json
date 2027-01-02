@@ -1,0 +1,1937 @@
+{
+  "audit": "P7.1 tokenizer audit",
+  "tokenizer": {
+    "path": "data/tokenized/0z-original-v2.0ztok",
+    "sha256": "043812ed85e0c99fe4e2c66895cbdbd5e9e41d2e3621f187a30a2de29c49e17b",
+    "expected_sha256": "043812ed85e0c99fe4e2c66895cbdbd5e9e41d2e3621f187a30a2de29c49e17b",
+    "sha256_matches_frozen": true,
+    "file_bytes": 13342,
+    "final_checkpoint_sidecar_sha256": "043812ed85e0c99fe4e2c66895cbdbd5e9e41d2e3621f187a30a2de29c49e17b",
+    "sidecar_matches_frozen": true,
+    "vocab_size": 1024,
+    "bos_id": 256,
+    "eos_id": 257,
+    "unk_id": 258,
+    "think_open": "<think>",
+    "think_close": "</think>",
+    "think_tags_are_special_token_ids": false,
+    "think_tags_are_ordinary_bpe_text": true,
+    "summary_probe_lengths": [
+      {
+        "prompt": "hi",
+        "prompt_len_nt": 5,
+        "prompt_len_th": 11,
+        "greedy_nt_len": 64,
+        "greedy_th_len": 18
+      },
+      {
+        "prompt": "Hello",
+        "prompt_len_nt": 6,
+        "prompt_len_th": 12,
+        "greedy_nt_len": 64,
+        "greedy_th_len": 33
+      },
+      {
+        "prompt": "2+8-5",
+        "prompt_len_nt": 8,
+        "prompt_len_th": 14,
+        "greedy_nt_len": 64,
+        "greedy_th_len": 64
+      },
+      {
+        "prompt": "What is red?",
+        "prompt_len_nt": 8,
+        "prompt_len_th": 14,
+        "greedy_nt_len": 64,
+        "greedy_th_len": 41
+      },
+      {
+        "prompt": "Who are you?",
+        "prompt_len_nt": 9,
+        "prompt_len_th": 15,
+        "greedy_nt_len": 64,
+        "greedy_th_len": 36
+      },
+      {
+        "prompt": "tum kon ho",
+        "prompt_len_nt": 9,
+        "prompt_len_th": 15,
+        "greedy_nt_len": 27,
+        "greedy_th_len": 41
+      }
+    ]
+  },
+  "prompt_tokenizations": {
+    "hi": {
+      "prompt": "hi",
+      "raw_prompt_text": "hi",
+      "raw_prompt_ids": [
+        256,
+        524
+      ],
+      "raw_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 524,
+          "piece": "hi",
+          "bytes": 2
+        }
+      ],
+      "chat_non_thinking_prompt_text": "user: hi\nassistant:",
+      "chat_non_thinking_prompt_ids": [
+        256,
+        292,
+        366,
+        105,
+        294
+      ],
+      "chat_non_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 366,
+          "piece": " h",
+          "bytes": 2
+        },
+        {
+          "id": 105,
+          "piece": "i",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        }
+      ],
+      "chat_thinking_prompt_text": "user: hi\nassistant: <think>",
+      "chat_thinking_prompt_ids": [
+        256,
+        292,
+        366,
+        105,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "chat_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 366,
+          "piece": " h",
+          "bytes": 2
+        },
+        {
+          "id": 105,
+          "piece": "i",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        },
+        {
+          "id": 32,
+          "piece": " ",
+          "bytes": 1
+        },
+        {
+          "id": 60,
+          "piece": "<",
+          "bytes": 1
+        },
+        {
+          "id": 328,
+          "piece": "th",
+          "bytes": 2
+        },
+        {
+          "id": 259,
+          "piece": "in",
+          "bytes": 2
+        },
+        {
+          "id": 107,
+          "piece": "k",
+          "bytes": 1
+        },
+        {
+          "id": 62,
+          "piece": ">",
+          "bytes": 1
+        }
+      ],
+      "thinking_prompt_text_has_double_space_after_assistant_colon": false,
+      "normalized_thinking_prompt_text": "user: hi\nassistant: <think>",
+      "thinking_prompt_piece_concat": "<|bos|>user: hi\nassistant: <think>",
+      "chat_prompt_thinking_is_extension_of_non_thinking": true,
+      "chat_thinking_suffix_ids": [
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "thinking_piece_concat_equals_normalized_rendered_text": true,
+      "nonthinking_piece_concat_equals_normalized_rendered_text": true,
+      "raw_piece_concat_equals_bos_plus_raw_text": true
+    },
+    "Hello": {
+      "prompt": "Hello",
+      "raw_prompt_text": "Hello",
+      "raw_prompt_ids": [
+        256,
+        72,
+        390,
+        522
+      ],
+      "raw_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 72,
+          "piece": "H",
+          "bytes": 1
+        },
+        {
+          "id": 390,
+          "piece": "el",
+          "bytes": 2
+        },
+        {
+          "id": 522,
+          "piece": "lo",
+          "bytes": 2
+        }
+      ],
+      "chat_non_thinking_prompt_text": "user: Hello\nassistant:",
+      "chat_non_thinking_prompt_ids": [
+        256,
+        292,
+        437,
+        390,
+        522,
+        294
+      ],
+      "chat_non_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 437,
+          "piece": " H",
+          "bytes": 2
+        },
+        {
+          "id": 390,
+          "piece": "el",
+          "bytes": 2
+        },
+        {
+          "id": 522,
+          "piece": "lo",
+          "bytes": 2
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        }
+      ],
+      "chat_thinking_prompt_text": "user: Hello\nassistant: <think>",
+      "chat_thinking_prompt_ids": [
+        256,
+        292,
+        437,
+        390,
+        522,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "chat_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 437,
+          "piece": " H",
+          "bytes": 2
+        },
+        {
+          "id": 390,
+          "piece": "el",
+          "bytes": 2
+        },
+        {
+          "id": 522,
+          "piece": "lo",
+          "bytes": 2
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        },
+        {
+          "id": 32,
+          "piece": " ",
+          "bytes": 1
+        },
+        {
+          "id": 60,
+          "piece": "<",
+          "bytes": 1
+        },
+        {
+          "id": 328,
+          "piece": "th",
+          "bytes": 2
+        },
+        {
+          "id": 259,
+          "piece": "in",
+          "bytes": 2
+        },
+        {
+          "id": 107,
+          "piece": "k",
+          "bytes": 1
+        },
+        {
+          "id": 62,
+          "piece": ">",
+          "bytes": 1
+        }
+      ],
+      "thinking_prompt_text_has_double_space_after_assistant_colon": false,
+      "normalized_thinking_prompt_text": "user: Hello\nassistant: <think>",
+      "thinking_prompt_piece_concat": "<|bos|>user: Hello\nassistant: <think>",
+      "chat_prompt_thinking_is_extension_of_non_thinking": true,
+      "chat_thinking_suffix_ids": [
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "thinking_piece_concat_equals_normalized_rendered_text": true,
+      "nonthinking_piece_concat_equals_normalized_rendered_text": true,
+      "raw_piece_concat_equals_bos_plus_raw_text": true
+    },
+    "2+8-5": {
+      "prompt": "2+8-5",
+      "raw_prompt_text": "2+8-5",
+      "raw_prompt_ids": [
+        256,
+        50,
+        43,
+        56,
+        45,
+        53
+      ],
+      "raw_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 50,
+          "piece": "2",
+          "bytes": 1
+        },
+        {
+          "id": 43,
+          "piece": "+",
+          "bytes": 1
+        },
+        {
+          "id": 56,
+          "piece": "8",
+          "bytes": 1
+        },
+        {
+          "id": 45,
+          "piece": "-",
+          "bytes": 1
+        },
+        {
+          "id": 53,
+          "piece": "5",
+          "bytes": 1
+        }
+      ],
+      "chat_non_thinking_prompt_text": "user: 2+8-5\nassistant:",
+      "chat_non_thinking_prompt_ids": [
+        256,
+        292,
+        279,
+        43,
+        56,
+        45,
+        53,
+        294
+      ],
+      "chat_non_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 279,
+          "piece": " 2",
+          "bytes": 2
+        },
+        {
+          "id": 43,
+          "piece": "+",
+          "bytes": 1
+        },
+        {
+          "id": 56,
+          "piece": "8",
+          "bytes": 1
+        },
+        {
+          "id": 45,
+          "piece": "-",
+          "bytes": 1
+        },
+        {
+          "id": 53,
+          "piece": "5",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        }
+      ],
+      "chat_thinking_prompt_text": "user: 2+8-5\nassistant: <think>",
+      "chat_thinking_prompt_ids": [
+        256,
+        292,
+        279,
+        43,
+        56,
+        45,
+        53,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "chat_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 279,
+          "piece": " 2",
+          "bytes": 2
+        },
+        {
+          "id": 43,
+          "piece": "+",
+          "bytes": 1
+        },
+        {
+          "id": 56,
+          "piece": "8",
+          "bytes": 1
+        },
+        {
+          "id": 45,
+          "piece": "-",
+          "bytes": 1
+        },
+        {
+          "id": 53,
+          "piece": "5",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        },
+        {
+          "id": 32,
+          "piece": " ",
+          "bytes": 1
+        },
+        {
+          "id": 60,
+          "piece": "<",
+          "bytes": 1
+        },
+        {
+          "id": 328,
+          "piece": "th",
+          "bytes": 2
+        },
+        {
+          "id": 259,
+          "piece": "in",
+          "bytes": 2
+        },
+        {
+          "id": 107,
+          "piece": "k",
+          "bytes": 1
+        },
+        {
+          "id": 62,
+          "piece": ">",
+          "bytes": 1
+        }
+      ],
+      "thinking_prompt_text_has_double_space_after_assistant_colon": false,
+      "normalized_thinking_prompt_text": "user: 2+8-5\nassistant: <think>",
+      "thinking_prompt_piece_concat": "<|bos|>user: 2+8-5\nassistant: <think>",
+      "chat_prompt_thinking_is_extension_of_non_thinking": true,
+      "chat_thinking_suffix_ids": [
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "thinking_piece_concat_equals_normalized_rendered_text": true,
+      "nonthinking_piece_concat_equals_normalized_rendered_text": true,
+      "raw_piece_concat_equals_bos_plus_raw_text": true
+    },
+    "What is red?": {
+      "prompt": "What is red?",
+      "raw_prompt_text": "What is red?",
+      "raw_prompt_ids": [
+        256,
+        87,
+        326,
+        295,
+        321,
+        100,
+        63
+      ],
+      "raw_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 87,
+          "piece": "W",
+          "bytes": 1
+        },
+        {
+          "id": 326,
+          "piece": "hat",
+          "bytes": 3
+        },
+        {
+          "id": 295,
+          "piece": " is",
+          "bytes": 3
+        },
+        {
+          "id": 321,
+          "piece": " re",
+          "bytes": 3
+        },
+        {
+          "id": 100,
+          "piece": "d",
+          "bytes": 1
+        },
+        {
+          "id": 63,
+          "piece": "?",
+          "bytes": 1
+        }
+      ],
+      "chat_non_thinking_prompt_text": "user: What is red?\nassistant:",
+      "chat_non_thinking_prompt_ids": [
+        256,
+        292,
+        356,
+        295,
+        321,
+        100,
+        63,
+        294
+      ],
+      "chat_non_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 356,
+          "piece": " What",
+          "bytes": 5
+        },
+        {
+          "id": 295,
+          "piece": " is",
+          "bytes": 3
+        },
+        {
+          "id": 321,
+          "piece": " re",
+          "bytes": 3
+        },
+        {
+          "id": 100,
+          "piece": "d",
+          "bytes": 1
+        },
+        {
+          "id": 63,
+          "piece": "?",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        }
+      ],
+      "chat_thinking_prompt_text": "user: What is red?\nassistant: <think>",
+      "chat_thinking_prompt_ids": [
+        256,
+        292,
+        356,
+        295,
+        321,
+        100,
+        63,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "chat_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 356,
+          "piece": " What",
+          "bytes": 5
+        },
+        {
+          "id": 295,
+          "piece": " is",
+          "bytes": 3
+        },
+        {
+          "id": 321,
+          "piece": " re",
+          "bytes": 3
+        },
+        {
+          "id": 100,
+          "piece": "d",
+          "bytes": 1
+        },
+        {
+          "id": 63,
+          "piece": "?",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        },
+        {
+          "id": 32,
+          "piece": " ",
+          "bytes": 1
+        },
+        {
+          "id": 60,
+          "piece": "<",
+          "bytes": 1
+        },
+        {
+          "id": 328,
+          "piece": "th",
+          "bytes": 2
+        },
+        {
+          "id": 259,
+          "piece": "in",
+          "bytes": 2
+        },
+        {
+          "id": 107,
+          "piece": "k",
+          "bytes": 1
+        },
+        {
+          "id": 62,
+          "piece": ">",
+          "bytes": 1
+        }
+      ],
+      "thinking_prompt_text_has_double_space_after_assistant_colon": false,
+      "normalized_thinking_prompt_text": "user: What is red?\nassistant: <think>",
+      "thinking_prompt_piece_concat": "<|bos|>user: What is red?\nassistant: <think>",
+      "chat_prompt_thinking_is_extension_of_non_thinking": true,
+      "chat_thinking_suffix_ids": [
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "thinking_piece_concat_equals_normalized_rendered_text": true,
+      "nonthinking_piece_concat_equals_normalized_rendered_text": true,
+      "raw_piece_concat_equals_bos_plus_raw_text": true
+    },
+    "Who are you?": {
+      "prompt": "Who are you?",
+      "raw_prompt_text": "Who are you?",
+      "raw_prompt_ids": [
+        256,
+        87,
+        104,
+        111,
+        415,
+        869,
+        63
+      ],
+      "raw_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 87,
+          "piece": "W",
+          "bytes": 1
+        },
+        {
+          "id": 104,
+          "piece": "h",
+          "bytes": 1
+        },
+        {
+          "id": 111,
+          "piece": "o",
+          "bytes": 1
+        },
+        {
+          "id": 415,
+          "piece": " are",
+          "bytes": 4
+        },
+        {
+          "id": 869,
+          "piece": " you",
+          "bytes": 4
+        },
+        {
+          "id": 63,
+          "piece": "?",
+          "bytes": 1
+        }
+      ],
+      "chat_non_thinking_prompt_text": "user: Who are you?\nassistant:",
+      "chat_non_thinking_prompt_ids": [
+        256,
+        292,
+        324,
+        104,
+        111,
+        415,
+        869,
+        63,
+        294
+      ],
+      "chat_non_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 324,
+          "piece": " W",
+          "bytes": 2
+        },
+        {
+          "id": 104,
+          "piece": "h",
+          "bytes": 1
+        },
+        {
+          "id": 111,
+          "piece": "o",
+          "bytes": 1
+        },
+        {
+          "id": 415,
+          "piece": " are",
+          "bytes": 4
+        },
+        {
+          "id": 869,
+          "piece": " you",
+          "bytes": 4
+        },
+        {
+          "id": 63,
+          "piece": "?",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        }
+      ],
+      "chat_thinking_prompt_text": "user: Who are you?\nassistant: <think>",
+      "chat_thinking_prompt_ids": [
+        256,
+        292,
+        324,
+        104,
+        111,
+        415,
+        869,
+        63,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "chat_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 324,
+          "piece": " W",
+          "bytes": 2
+        },
+        {
+          "id": 104,
+          "piece": "h",
+          "bytes": 1
+        },
+        {
+          "id": 111,
+          "piece": "o",
+          "bytes": 1
+        },
+        {
+          "id": 415,
+          "piece": " are",
+          "bytes": 4
+        },
+        {
+          "id": 869,
+          "piece": " you",
+          "bytes": 4
+        },
+        {
+          "id": 63,
+          "piece": "?",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        },
+        {
+          "id": 32,
+          "piece": " ",
+          "bytes": 1
+        },
+        {
+          "id": 60,
+          "piece": "<",
+          "bytes": 1
+        },
+        {
+          "id": 328,
+          "piece": "th",
+          "bytes": 2
+        },
+        {
+          "id": 259,
+          "piece": "in",
+          "bytes": 2
+        },
+        {
+          "id": 107,
+          "piece": "k",
+          "bytes": 1
+        },
+        {
+          "id": 62,
+          "piece": ">",
+          "bytes": 1
+        }
+      ],
+      "thinking_prompt_text_has_double_space_after_assistant_colon": false,
+      "normalized_thinking_prompt_text": "user: Who are you?\nassistant: <think>",
+      "thinking_prompt_piece_concat": "<|bos|>user: Who are you?\nassistant: <think>",
+      "chat_prompt_thinking_is_extension_of_non_thinking": true,
+      "chat_thinking_suffix_ids": [
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "thinking_piece_concat_equals_normalized_rendered_text": true,
+      "nonthinking_piece_concat_equals_normalized_rendered_text": true,
+      "raw_piece_concat_equals_bos_plus_raw_text": true
+    },
+    "tum kon ho": {
+      "prompt": "tum kon ho",
+      "raw_prompt_text": "tum kon ho",
+      "raw_prompt_ids": [
+        256,
+        116,
+        310,
+        445,
+        276,
+        366,
+        111
+      ],
+      "raw_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 116,
+          "piece": "t",
+          "bytes": 1
+        },
+        {
+          "id": 310,
+          "piece": "um",
+          "bytes": 2
+        },
+        {
+          "id": 445,
+          "piece": " k",
+          "bytes": 2
+        },
+        {
+          "id": 276,
+          "piece": "on",
+          "bytes": 2
+        },
+        {
+          "id": 366,
+          "piece": " h",
+          "bytes": 2
+        },
+        {
+          "id": 111,
+          "piece": "o",
+          "bytes": 1
+        }
+      ],
+      "chat_non_thinking_prompt_text": "user: tum kon ho\nassistant:",
+      "chat_non_thinking_prompt_ids": [
+        256,
+        292,
+        260,
+        310,
+        445,
+        276,
+        366,
+        111,
+        294
+      ],
+      "chat_non_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 260,
+          "piece": " t",
+          "bytes": 2
+        },
+        {
+          "id": 310,
+          "piece": "um",
+          "bytes": 2
+        },
+        {
+          "id": 445,
+          "piece": " k",
+          "bytes": 2
+        },
+        {
+          "id": 276,
+          "piece": "on",
+          "bytes": 2
+        },
+        {
+          "id": 366,
+          "piece": " h",
+          "bytes": 2
+        },
+        {
+          "id": 111,
+          "piece": "o",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        }
+      ],
+      "chat_thinking_prompt_text": "user: tum kon ho\nassistant: <think>",
+      "chat_thinking_prompt_ids": [
+        256,
+        292,
+        260,
+        310,
+        445,
+        276,
+        366,
+        111,
+        294,
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "chat_thinking_prompt_pieces": [
+        {
+          "id": 256,
+          "piece": "<|bos|>",
+          "bytes": 7
+        },
+        {
+          "id": 292,
+          "piece": "user:",
+          "bytes": 5
+        },
+        {
+          "id": 260,
+          "piece": " t",
+          "bytes": 2
+        },
+        {
+          "id": 310,
+          "piece": "um",
+          "bytes": 2
+        },
+        {
+          "id": 445,
+          "piece": " k",
+          "bytes": 2
+        },
+        {
+          "id": 276,
+          "piece": "on",
+          "bytes": 2
+        },
+        {
+          "id": 366,
+          "piece": " h",
+          "bytes": 2
+        },
+        {
+          "id": 111,
+          "piece": "o",
+          "bytes": 1
+        },
+        {
+          "id": 294,
+          "piece": "\nassistant:",
+          "bytes": 11
+        },
+        {
+          "id": 32,
+          "piece": " ",
+          "bytes": 1
+        },
+        {
+          "id": 60,
+          "piece": "<",
+          "bytes": 1
+        },
+        {
+          "id": 328,
+          "piece": "th",
+          "bytes": 2
+        },
+        {
+          "id": 259,
+          "piece": "in",
+          "bytes": 2
+        },
+        {
+          "id": 107,
+          "piece": "k",
+          "bytes": 1
+        },
+        {
+          "id": 62,
+          "piece": ">",
+          "bytes": 1
+        }
+      ],
+      "thinking_prompt_text_has_double_space_after_assistant_colon": false,
+      "normalized_thinking_prompt_text": "user: tum kon ho\nassistant: <think>",
+      "thinking_prompt_piece_concat": "<|bos|>user: tum kon ho\nassistant: <think>",
+      "chat_prompt_thinking_is_extension_of_non_thinking": true,
+      "chat_thinking_suffix_ids": [
+        32,
+        60,
+        328,
+        259,
+        107,
+        62
+      ],
+      "thinking_piece_concat_equals_normalized_rendered_text": true,
+      "nonthinking_piece_concat_equals_normalized_rendered_text": true,
+      "raw_piece_concat_equals_bos_plus_raw_text": true
+    }
+  },
+  "cross_model_tokenization_identity": {
+    "hi": {
+      "all_models_identical": true,
+      "by_model": {
+        "a_step1750_final": {
+          "raw_prompt_ids": [
+            256,
+            524
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            366,
+            105,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            366,
+            105,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: hi\nassistant:",
+          "chat_thinking_prompt_text": "user: hi\nassistant: <think>"
+        },
+        "p5_step1500": {
+          "raw_prompt_ids": [
+            256,
+            524
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            366,
+            105,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            366,
+            105,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: hi\nassistant:",
+          "chat_thinking_prompt_text": "user: hi\nassistant: <think>"
+        },
+        "p3_step500": {
+          "raw_prompt_ids": [
+            256,
+            524
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            366,
+            105,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            366,
+            105,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: hi\nassistant:",
+          "chat_thinking_prompt_text": "user: hi\nassistant: <think>"
+        }
+      }
+    },
+    "Hello": {
+      "all_models_identical": true,
+      "by_model": {
+        "a_step1750_final": {
+          "raw_prompt_ids": [
+            256,
+            72,
+            390,
+            522
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            437,
+            390,
+            522,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            437,
+            390,
+            522,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: Hello\nassistant:",
+          "chat_thinking_prompt_text": "user: Hello\nassistant: <think>"
+        },
+        "p5_step1500": {
+          "raw_prompt_ids": [
+            256,
+            72,
+            390,
+            522
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            437,
+            390,
+            522,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            437,
+            390,
+            522,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: Hello\nassistant:",
+          "chat_thinking_prompt_text": "user: Hello\nassistant: <think>"
+        },
+        "p3_step500": {
+          "raw_prompt_ids": [
+            256,
+            72,
+            390,
+            522
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            437,
+            390,
+            522,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            437,
+            390,
+            522,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: Hello\nassistant:",
+          "chat_thinking_prompt_text": "user: Hello\nassistant: <think>"
+        }
+      }
+    },
+    "2+8-5": {
+      "all_models_identical": true,
+      "by_model": {
+        "a_step1750_final": {
+          "raw_prompt_ids": [
+            256,
+            50,
+            43,
+            56,
+            45,
+            53
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            279,
+            43,
+            56,
+            45,
+            53,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            279,
+            43,
+            56,
+            45,
+            53,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: 2+8-5\nassistant:",
+          "chat_thinking_prompt_text": "user: 2+8-5\nassistant: <think>"
+        },
+        "p5_step1500": {
+          "raw_prompt_ids": [
+            256,
+            50,
+            43,
+            56,
+            45,
+            53
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            279,
+            43,
+            56,
+            45,
+            53,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            279,
+            43,
+            56,
+            45,
+            53,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: 2+8-5\nassistant:",
+          "chat_thinking_prompt_text": "user: 2+8-5\nassistant: <think>"
+        },
+        "p3_step500": {
+          "raw_prompt_ids": [
+            256,
+            50,
+            43,
+            56,
+            45,
+            53
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            279,
+            43,
+            56,
+            45,
+            53,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            279,
+            43,
+            56,
+            45,
+            53,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: 2+8-5\nassistant:",
+          "chat_thinking_prompt_text": "user: 2+8-5\nassistant: <think>"
+        }
+      }
+    },
+    "What is red?": {
+      "all_models_identical": true,
+      "by_model": {
+        "a_step1750_final": {
+          "raw_prompt_ids": [
+            256,
+            87,
+            326,
+            295,
+            321,
+            100,
+            63
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            356,
+            295,
+            321,
+            100,
+            63,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            356,
+            295,
+            321,
+            100,
+            63,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: What is red?\nassistant:",
+          "chat_thinking_prompt_text": "user: What is red?\nassistant: <think>"
+        },
+        "p5_step1500": {
+          "raw_prompt_ids": [
+            256,
+            87,
+            326,
+            295,
+            321,
+            100,
+            63
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            356,
+            295,
+            321,
+            100,
+            63,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            356,
+            295,
+            321,
+            100,
+            63,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: What is red?\nassistant:",
+          "chat_thinking_prompt_text": "user: What is red?\nassistant: <think>"
+        },
+        "p3_step500": {
+          "raw_prompt_ids": [
+            256,
+            87,
+            326,
+            295,
+            321,
+            100,
+            63
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            356,
+            295,
+            321,
+            100,
+            63,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            356,
+            295,
+            321,
+            100,
+            63,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: What is red?\nassistant:",
+          "chat_thinking_prompt_text": "user: What is red?\nassistant: <think>"
+        }
+      }
+    },
+    "Who are you?": {
+      "all_models_identical": true,
+      "by_model": {
+        "a_step1750_final": {
+          "raw_prompt_ids": [
+            256,
+            87,
+            104,
+            111,
+            415,
+            869,
+            63
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            324,
+            104,
+            111,
+            415,
+            869,
+            63,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            324,
+            104,
+            111,
+            415,
+            869,
+            63,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: Who are you?\nassistant:",
+          "chat_thinking_prompt_text": "user: Who are you?\nassistant: <think>"
+        },
+        "p5_step1500": {
+          "raw_prompt_ids": [
+            256,
+            87,
+            104,
+            111,
+            415,
+            869,
+            63
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            324,
+            104,
+            111,
+            415,
+            869,
+            63,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            324,
+            104,
+            111,
+            415,
+            869,
+            63,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: Who are you?\nassistant:",
+          "chat_thinking_prompt_text": "user: Who are you?\nassistant: <think>"
+        },
+        "p3_step500": {
+          "raw_prompt_ids": [
+            256,
+            87,
+            104,
+            111,
+            415,
+            869,
+            63
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            324,
+            104,
+            111,
+            415,
+            869,
+            63,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            324,
+            104,
+            111,
+            415,
+            869,
+            63,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: Who are you?\nassistant:",
+          "chat_thinking_prompt_text": "user: Who are you?\nassistant: <think>"
+        }
+      }
+    },
+    "tum kon ho": {
+      "all_models_identical": true,
+      "by_model": {
+        "a_step1750_final": {
+          "raw_prompt_ids": [
+            256,
+            116,
+            310,
+            445,
+            276,
+            366,
+            111
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            260,
+            310,
+            445,
+            276,
+            366,
+            111,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            260,
+            310,
+            445,
+            276,
+            366,
+            111,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: tum kon ho\nassistant:",
+          "chat_thinking_prompt_text": "user: tum kon ho\nassistant: <think>"
+        },
+        "p5_step1500": {
+          "raw_prompt_ids": [
+            256,
+            116,
+            310,
+            445,
+            276,
+            366,
+            111
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            260,
+            310,
+            445,
+            276,
+            366,
+            111,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            260,
+            310,
+            445,
+            276,
+            366,
+            111,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: tum kon ho\nassistant:",
+          "chat_thinking_prompt_text": "user: tum kon ho\nassistant: <think>"
+        },
+        "p3_step500": {
+          "raw_prompt_ids": [
+            256,
+            116,
+            310,
+            445,
+            276,
+            366,
+            111
+          ],
+          "chat_non_thinking_prompt_ids": [
+            256,
+            292,
+            260,
+            310,
+            445,
+            276,
+            366,
+            111,
+            294
+          ],
+          "chat_thinking_prompt_ids": [
+            256,
+            292,
+            260,
+            310,
+            445,
+            276,
+            366,
+            111,
+            294,
+            32,
+            60,
+            328,
+            259,
+            107,
+            62
+          ],
+          "chat_non_thinking_prompt_text": "user: tum kon ho\nassistant:",
+          "chat_thinking_prompt_text": "user: tum kon ho\nassistant: <think>"
+        }
+      }
+    }
+  },
+  "checks": {
+    "all_prompt_ids_in_vocab_range": true,
+    "all_prompt_encodings_start_with_bos_256": true,
+    "no_prompt_encoding_contains_eos_257": true,
+    "thinking_encoding_extends_non_thinking_for_all_six": true,
+    "all_six_prompts_tokenize_identically_across_A_P5_P3": true,
+    "all_piece_concats_match_normalized_rendered_text": true,
+    "tokenizer_hash_matches_frozen_and_sidecar": true
+  },
+  "double_space_normalization": {
+    "rendered_thinking_prompt_literal": "user: ...\\nassistant:  <think",
+    "source_of_second_space": "THINK_OPEN = \"<think\" includes its own leading space in addition to the template separator space",
+    "normalizer_behavior": "crates/zero-tokenizer/src/normalize.rs collapses horizontal whitespace runs to one space before BPE",
+    "encoded_sequence_contains_single_space_token_32": true,
+    "all_six_suffix_ids": [
+      32,
+      60,
+      328,
+      259,
+      107,
+      62
+    ],
+    "training_and_serving_use_same_normalizer": true,
+    "classification": "documented visual representation differs from normalized token sequence; no train/eval token mismatch"
+  },
+  "conclusion": {
+    "classification": "no issue",
+    "summary": "Frozen 1,024-token tokenizer and special IDs are intact; six prompt encodings are identical across A/P5/P3, start with BOS 256, contain no EOS, and thinking prefill is an exact token extension ending in the single-space-normalized '<think' suffix. The displayed double space collapses to one space identically in SFT and serving.",
+    "all_checks_ok": true
+  }
+}

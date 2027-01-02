@@ -1,0 +1,1 @@
+{"model_key":"p3_step500","model_path":"checkpoints/experiments/p3-fresh-v3/checkpoints/p3-fresh-v3-step0000500.0z","vocab_path":"data/tokenized/0z-original-v2.0ztok","vocab_size":1024,"tensor_count":47,"out_path":"checkpoints/experiments/p7-1-variant-a-audit/raw/p3_step500.jsonl"}

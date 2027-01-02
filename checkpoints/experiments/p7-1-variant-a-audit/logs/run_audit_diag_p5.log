@@ -1,0 +1,1 @@
+{"model_key":"p5_step1500","model_path":"checkpoints/experiments/p5-small-scale/checkpoints/p5-small-scale-step0001500.0z","vocab_path":"data/tokenized/0z-original-v2.0ztok","vocab_size":1024,"tensor_count":91,"out_path":"checkpoints/experiments/p7-1-variant-a-audit/raw/p5_step1500.jsonl"}
