@@ -300,3 +300,127 @@ fn forward_token_no_logits_propagates_kv_value_read_failure() {
         ModelError::Kv(KvError::Unwritten { layer: 0, pos: 0 })
     ));
 }
+
+#[test]
+fn batch_prefill_matches_sequential_forward_bitwise() {
+    let (model, _) = tiny_model(23);
+    let cfg = model.cfg.clone();
+    let vocab = cfg.vocab_size as usize;
+    let tokens = [1u32, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+    let mut seq_cache = KvCache::with_capacity(&cfg, 32);
+    let mut seq_ws = model.workspace();
+    let mut seq_logits = vec![0.0f32; vocab];
+    for (pos, &tok) in tokens.iter().enumerate() {
+        model
+            .forward_token_into(tok, &mut seq_cache, pos, &mut seq_ws, &mut seq_logits)
+            .unwrap();
+        seq_cache.try_set_cached_len(pos + 1).unwrap();
+    }
+
+    let mut batch_cache = KvCache::with_capacity(&cfg, 32);
+    let mut batch_ws = model.workspace();
+    let mut batch_logits = vec![0.0f32; vocab];
+    model
+        .prefill_batch_into(
+            &tokens,
+            &mut batch_cache,
+            0,
+            &mut batch_ws,
+            Some(&mut batch_logits),
+        )
+        .unwrap();
+    batch_cache.try_set_cached_len(tokens.len()).unwrap();
+    assert_eq!(batch_logits, seq_logits);
+    for layer in 0..cfg.effective_depth() {
+        assert_eq!(batch_cache.keys(layer), seq_cache.keys(layer));
+        assert_eq!(batch_cache.values(layer), seq_cache.values(layer));
+    }
+
+    // A decode step after batched prefill matches the sequential path.
+    let mut next_seq = vec![0.0f32; vocab];
+    let mut next_batch = vec![0.0f32; vocab];
+    model
+        .forward_token_into(
+            tokens[3],
+            &mut seq_cache,
+            tokens.len(),
+            &mut seq_ws,
+            &mut next_seq,
+        )
+        .unwrap();
+    model
+        .forward_token_into(
+            tokens[3],
+            &mut batch_cache,
+            tokens.len(),
+            &mut batch_ws,
+            &mut next_batch,
+        )
+        .unwrap();
+    assert_eq!(next_seq, next_batch);
+}
+
+#[test]
+fn chunked_batch_prefill_paged_matches_sequential() {
+    use zero_model::PagedKvCache;
+
+    let (model, _) = tiny_model(29);
+    let cfg = model.cfg.clone();
+    let vocab = cfg.vocab_size as usize;
+    // 37 tokens exceed PREFILL_BATCH_MAX (32) and cross several block boundaries.
+    let tokens: Vec<u32> = (0..37u32).map(|i| (i * 7 + 3) % cfg.vocab_size).collect();
+
+    let mut seq_cache = PagedKvCache::new(&cfg, 4);
+    let mut seq_ws = model.workspace();
+    let mut seq_logits = vec![0.0f32; vocab];
+    for (pos, &tok) in tokens.iter().enumerate() {
+        model
+            .forward_token_into(tok, &mut seq_cache, pos, &mut seq_ws, &mut seq_logits)
+            .unwrap();
+        seq_cache.try_set_cached_len(pos + 1).unwrap();
+    }
+
+    let mut batch_cache = PagedKvCache::new(&cfg, 4);
+    let mut batch_ws = model.workspace();
+    let mut chunk_logits = vec![0.0f32; vocab];
+    let limit = batch_ws.batch_limit().max(1);
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        let chunk = (tokens.len() - idx).min(limit);
+        let is_last = idx + chunk == tokens.len();
+        let pos = batch_cache.cached_len();
+        let out = if is_last {
+            Some(&mut chunk_logits[..])
+        } else {
+            None
+        };
+        model
+            .prefill_batch_into(
+                &tokens[idx..idx + chunk],
+                &mut batch_cache,
+                pos,
+                &mut batch_ws,
+                out,
+            )
+            .unwrap();
+        batch_cache.try_set_cached_len(pos + chunk).unwrap();
+        idx += chunk;
+    }
+    assert_eq!(chunk_logits, seq_logits);
+
+    let seq_blocks = seq_cache.export_blocks(tokens.len()).unwrap();
+    let batch_blocks = batch_cache.export_blocks(tokens.len()).unwrap();
+    assert_eq!(seq_blocks.len(), batch_blocks.len());
+    for (a, b) in seq_blocks.iter().zip(&batch_blocks) {
+        assert_eq!(a.try_to_bytes().unwrap(), b.try_to_bytes().unwrap());
+    }
+
+    let seq_next = model
+        .forward_token(9, &mut seq_cache, tokens.len())
+        .unwrap();
+    let batch_next = model
+        .forward_token(9, &mut batch_cache, tokens.len())
+        .unwrap();
+    assert_eq!(seq_next, batch_next);
+}

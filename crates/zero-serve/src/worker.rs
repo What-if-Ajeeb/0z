@@ -63,6 +63,7 @@ pub struct PrefillWorker<T: KvTransport> {
     pub engine: Engine<PagedKvCache>,
     pub transport: T,
     pub block_size: usize,
+    logits: Vec<f32>,
 }
 
 impl<T: KvTransport> PrefillWorker<T> {
@@ -82,11 +83,13 @@ impl<T: KvTransport> PrefillWorker<T> {
         block_size: usize,
         transport: T,
     ) -> Self {
+        let vocab_size = model.cfg.vocab_size as usize;
         let engine = Engine::from_shared_model_paged(model, sampler, block_size);
         PrefillWorker {
             engine,
             transport,
             block_size,
+            logits: vec![0.0f32; vocab_size],
         }
     }
 
@@ -116,12 +119,12 @@ impl<T: KvTransport> PrefillWorker<T> {
         sampler.validate().map_err(ServeError::Invalid)?;
         self.engine.set_sampler(sampler.clone());
         self.engine.reset();
-        let logits = self.engine.prefill(prompt)?;
+        self.engine.prefill_into(prompt, &mut self.logits)?;
         let tail_start = prompt.len().saturating_sub(128);
         let context_tail = prompt[tail_start..].to_vec();
         // Repetition penalty uses the same last-128 prompt tail as the local
         // scheduler / single engine (not the full untrimmed prompt).
-        let first_token = self.engine.sample_next(&logits, &context_tail);
+        let first_token = self.engine.sample_next(&self.logits, &context_tail);
         let blocks: Vec<KvBlock> = self.engine.cache.export_blocks(prompt.len())?;
         let handle = KvHandle::for_model(
             &self.engine.model.cfg,
@@ -161,6 +164,7 @@ pub struct DecodeResult {
 pub struct DecodeWorker<T: KvTransport> {
     pub engine: Engine<PagedKvCache>,
     pub transport: T,
+    logits: Vec<f32>,
 }
 
 impl<T: KvTransport> DecodeWorker<T> {
@@ -180,8 +184,13 @@ impl<T: KvTransport> DecodeWorker<T> {
         block_size: usize,
         transport: T,
     ) -> Self {
+        let vocab_size = model.cfg.vocab_size as usize;
         let engine = Engine::from_shared_model_paged(model, sampler, block_size);
-        DecodeWorker { engine, transport }
+        DecodeWorker {
+            engine,
+            transport,
+            logits: vec![0.0f32; vocab_size],
+        }
     }
 
     /// Receive/import prompt KV and stream up to `max_new` tokens.
@@ -297,12 +306,12 @@ impl<T: KvTransport> DecodeWorker<T> {
         }
 
         // Feed the first token into the KV cache to get logits for token #2.
-        let mut logits = self.engine.step(first)?;
+        self.engine.step_into(first, &mut self.logits)?;
         while tokens.len() < req.max_new {
             if self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
                 break;
             }
-            let tok = self.engine.sample_next(&logits, &recent);
+            let tok = self.engine.sample_next(&self.logits, &recent);
             tokens.push(tok);
             recent.push(tok);
             if recent.len() > 128 {
@@ -322,7 +331,7 @@ impl<T: KvTransport> DecodeWorker<T> {
             if self.engine.cache.cached_len() >= self.engine.cache.max_seq() {
                 break;
             }
-            logits = self.engine.step(tok)?;
+            self.engine.step_into(tok, &mut self.logits)?;
         }
         Ok(DecodeResult {
             request_id: req.handle.request_id,

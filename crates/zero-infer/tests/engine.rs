@@ -429,3 +429,76 @@ fn engine_generation_stops_callbacks_after_step_key_read_failure() {
         "only the token produced before the failed step may be emitted"
     );
 }
+
+#[test]
+fn sample_with_scratch_matches_sample_for_many_configs() {
+    use zero_core::Rng;
+    use zero_infer::{sample_with_scratch, SampleScratch};
+
+    let vocab = 64usize;
+    let mut logits_rng = Rng::new(0x1234_5678);
+    let logits: Vec<f32> = (0..vocab)
+        .map(|i| {
+            if i % 9 == 0 {
+                0.0
+            } else {
+                logits_rng.next_f32() * 4.0 - 2.0
+            }
+        })
+        .collect();
+    let configs = [
+        SamplerConfig {
+            temperature: 0.0,
+            top_k: 0,
+            top_p: 1.0,
+            repetition_penalty: 1.0,
+            seed: 1,
+        },
+        SamplerConfig {
+            temperature: 0.0,
+            top_k: 0,
+            top_p: 1.0,
+            repetition_penalty: 1.5,
+            seed: 2,
+        },
+        SamplerConfig {
+            temperature: 0.8,
+            top_k: 10,
+            top_p: 0.9,
+            repetition_penalty: 1.2,
+            seed: 3,
+        },
+        SamplerConfig {
+            temperature: 1.1,
+            top_k: 0,
+            top_p: 0.75,
+            repetition_penalty: 1.0,
+            seed: 4,
+        },
+        SamplerConfig {
+            temperature: 0.6,
+            top_k: 5,
+            top_p: 1.0,
+            repetition_penalty: 1.0,
+            seed: 5,
+        },
+    ];
+    for cfg in configs {
+        let mut r1 = Rng::new(cfg.seed);
+        let mut r2 = Rng::new(cfg.seed);
+        let mut scratch = SampleScratch::new(vocab);
+        for step in 0..24usize {
+            let recent: Vec<u32> = (0..(step % 9))
+                .map(|i| ((i * 13 + step * 7) % vocab) as u32)
+                .collect();
+            let expected = sample(&logits, &recent, &cfg, &mut r1);
+            let actual = sample_with_scratch(&logits, &recent, &cfg, &mut r2, &mut scratch);
+            assert_eq!(
+                actual, expected,
+                "step {step} mismatch for seed {} temp {} top_k {} top_p {} rep {}",
+                cfg.seed, cfg.temperature, cfg.top_k, cfg.top_p, cfg.repetition_penalty
+            );
+        }
+        assert_eq!(r1.next_u64(), r2.next_u64());
+    }
+}
