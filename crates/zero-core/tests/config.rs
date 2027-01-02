@@ -30,6 +30,16 @@ fn parses_0z_v0_1_5b() {
     assert!(c.tie_embeddings);
 
     let p = c.param_count();
+    assert_eq!(
+        p.total,
+        p.embedding + p.attention + p.experts + p.router + p.norms + p.loop_embedding + p.head
+    );
+    assert_eq!(
+        p.norms,
+        (2 * c.d_model * c.unique_blocks + c.d_model) as u64
+    );
+    assert_eq!(p.loop_embedding, (c.d_model * c.loops) as u64);
+    assert_eq!(p.head, 0, "0z-v0 ties embeddings");
     // Documented: ~1.41B total, ~274M active per pass.
     assert!(
         (1.38e9..1.46e9).contains(&(p.total as f64)),

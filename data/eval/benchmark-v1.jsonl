@@ -1,0 +1,80 @@
+{"id": "arith-1", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 2 + 2?"}, {"role": "assistant", "content": "4"}]}
+{"id": "arith-2", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 7 + 5?"}, {"role": "assistant", "content": "12"}]}
+{"id": "arith-3", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 12 - 5?"}, {"role": "assistant", "content": "7"}]}
+{"id": "arith-4", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 6 * 4?"}, {"role": "assistant", "content": "24"}]}
+{"id": "arith-5", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 9 / 3?"}, {"role": "assistant", "content": "3"}]}
+{"id": "arith-6", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 15 + 27?"}, {"role": "assistant", "content": "42"}]}
+{"id": "arith-7", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 8 + 9?"}, {"role": "assistant", "content": "17"}]}
+{"id": "arith-8", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 100 - 37?"}, {"role": "assistant", "content": "63"}]}
+{"id": "arith-9", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 13 * 3?"}, {"role": "assistant", "content": "39"}]}
+{"id": "arith-10", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 81 / 9?"}, {"role": "assistant", "content": "9"}]}
+{"id": "arith-11", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 7 * 8?"}, {"role": "assistant", "content": "56"}]}
+{"id": "arith-12", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 45 + 18?"}, {"role": "assistant", "content": "63"}]}
+{"id": "arith-13", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 50 - 16?"}, {"role": "assistant", "content": "34"}]}
+{"id": "arith-14", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 9 * 9?"}, {"role": "assistant", "content": "81"}]}
+{"id": "arith-15", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 64 / 8?"}, {"role": "assistant", "content": "8"}]}
+{"id": "arith-16", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 14 + 29?"}, {"role": "assistant", "content": "43"}]}
+{"id": "arith-17", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 6 * 7?"}, {"role": "assistant", "content": "42"}]}
+{"id": "arith-18", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 72 - 25?"}, {"role": "assistant", "content": "47"}]}
+{"id": "arith-19", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 11 * 11?"}, {"role": "assistant", "content": "121"}]}
+{"id": "arith-20", "domain": "arithmetic", "messages": [{"role": "user", "content": "What is 3 + 19?"}, {"role": "assistant", "content": "22"}]}
+{"id": "reason-1", "domain": "reasoning", "messages": [{"role": "user", "content": "If a train travels at 60 km/h for 2 hours, how far does it travel?"}, {"role": "assistant", "content": "120 km"}]}
+{"id": "reason-2", "domain": "reasoning", "messages": [{"role": "user", "content": "A cyclist rides at a constant speed of 12 km/h for 3 hours. How many kilometers does the cyclist travel?"}, {"role": "assistant", "content": "36 km"}]}
+{"id": "reason-3", "domain": "reasoning", "messages": [{"role": "user", "content": "Tom has 5 apples and gives 2 away. How many apples does Tom have left?"}, {"role": "assistant", "content": "3"}]}
+{"id": "reason-4", "domain": "reasoning", "messages": [{"role": "user", "content": "If all cats are animals and Fluffy is a cat, is Fluffy an animal?"}, {"role": "assistant", "content": "Yes"}]}
+{"id": "reason-5", "domain": "reasoning", "messages": [{"role": "user", "content": "What comes next: 2, 4, 6, 8, ?"}, {"role": "assistant", "content": "10"}]}
+{"id": "reason-6", "domain": "reasoning", "messages": [{"role": "user", "content": "A box has 3 red and 2 blue balls. How many balls in total?"}, {"role": "assistant", "content": "5"}]}
+{"id": "reason-7", "domain": "reasoning", "messages": [{"role": "user", "content": "A book has 12 pages. You read 5 pages. How many pages are left?"}, {"role": "assistant", "content": "7"}]}
+{"id": "reason-8", "domain": "reasoning", "messages": [{"role": "user", "content": "There are 4 birds on a wire and 2 fly away. How many birds remain?"}, {"role": "assistant", "content": "2"}]}
+{"id": "reason-9", "domain": "reasoning", "messages": [{"role": "user", "content": "Each of 3 boxes holds 6 pencils. How many pencils are there in total?"}, {"role": "assistant", "content": "18"}]}
+{"id": "reason-10", "domain": "reasoning", "messages": [{"role": "user", "content": "Ali is taller than Ben, and Ben is taller than Sam. Who is the shortest?"}, {"role": "assistant", "content": "Sam"}]}
+{"id": "reason-11", "domain": "reasoning", "messages": [{"role": "user", "content": "If it rains, the ground gets wet. It is raining. Is the ground wet?"}, {"role": "assistant", "content": "Yes"}]}
+{"id": "reason-12", "domain": "reasoning", "messages": [{"role": "user", "content": "All roses are flowers. This plant is a rose. Is it a flower?"}, {"role": "assistant", "content": "Yes"}]}
+{"id": "reason-13", "domain": "reasoning", "messages": [{"role": "user", "content": "A pen costs 5 dollars. How much do 3 pens cost?"}, {"role": "assistant", "content": "15 dollars"}]}
+{"id": "reason-14", "domain": "reasoning", "messages": [{"role": "user", "content": "A task takes 20 minutes, and another takes 15 minutes. What is the total time?"}, {"role": "assistant", "content": "35 minutes"}]}
+{"id": "reason-15", "domain": "reasoning", "messages": [{"role": "user", "content": "Two cups each hold 250 ml. How much do they hold together?"}, {"role": "assistant", "content": "500 ml"}]}
+{"id": "reason-16", "domain": "reasoning", "messages": [{"role": "user", "content": "Start at 3 and add 4 twice. What number do you reach?"}, {"role": "assistant", "content": "11"}]}
+{"id": "reason-17", "domain": "reasoning", "messages": [{"role": "user", "content": "Ten candies are shared equally between 2 people. How many candies does each person get?"}, {"role": "assistant", "content": "5 candies"}]}
+{"id": "reason-18", "domain": "reasoning", "messages": [{"role": "user", "content": "A train leaves at 9:00 and arrives at 11:30. How long is the journey?"}, {"role": "assistant", "content": "2.5 hours"}]}
+{"id": "reason-19", "domain": "reasoning", "messages": [{"role": "user", "content": "Two spiders each have 8 legs. How many legs do they have together?"}, {"role": "assistant", "content": "16 legs"}]}
+{"id": "reason-20", "domain": "reasoning", "messages": [{"role": "user", "content": "There are 9 marbles and 4 are lost. How many marbles are left?"}, {"role": "assistant", "content": "5 marbles"}]}
+{"id": "code-1", "domain": "code", "messages": [{"role": "user", "content": "What does print(2 + 3) output?"}, {"role": "assistant", "content": "5"}]}
+{"id": "code-2", "domain": "code", "messages": [{"role": "user", "content": "What does this Python code print? a = 2 + 3; print(a)"}, {"role": "assistant", "content": "5"}]}
+{"id": "code-3", "domain": "code", "messages": [{"role": "user", "content": "What does len([1, 2, 3]) return in Python?"}, {"role": "assistant", "content": "3"}]}
+{"id": "code-4", "domain": "code", "messages": [{"role": "user", "content": "What does print(\"hi\") output in Python?"}, {"role": "assistant", "content": "hi"}]}
+{"id": "code-5", "domain": "code", "messages": [{"role": "user", "content": "In Rust, what is the value of 10 % 3?"}, {"role": "assistant", "content": "1"}]}
+{"id": "code-6", "domain": "code", "messages": [{"role": "user", "content": "What does print(4 * 5) output in Python?"}, {"role": "assistant", "content": "20"}]}
+{"id": "code-7", "domain": "code", "messages": [{"role": "user", "content": "What does len(\"abc\") return in Python?"}, {"role": "assistant", "content": "3"}]}
+{"id": "code-8", "domain": "code", "messages": [{"role": "user", "content": "What does print(7 // 2) output in Python?"}, {"role": "assistant", "content": "3"}]}
+{"id": "code-9", "domain": "code", "messages": [{"role": "user", "content": "What does print(sum([1, 2, 3])) output in Python?"}, {"role": "assistant", "content": "6"}]}
+{"id": "code-10", "domain": "code", "messages": [{"role": "user", "content": "What does print(2 ** 3) output in Python?"}, {"role": "assistant", "content": "8"}]}
+{"id": "code-11", "domain": "code", "messages": [{"role": "user", "content": "What does print(sorted([3, 1, 2])[0]) output in Python?"}, {"role": "assistant", "content": "1"}]}
+{"id": "code-12", "domain": "code", "messages": [{"role": "user", "content": "What does print(max(4, 9, 2)) output in Python?"}, {"role": "assistant", "content": "9"}]}
+{"id": "code-13", "domain": "code", "messages": [{"role": "user", "content": "What does print(bool(0)) output in Python?"}, {"role": "assistant", "content": "False"}]}
+{"id": "code-14", "domain": "code", "messages": [{"role": "user", "content": "What does print(\"ab\" * 2) output in Python?"}, {"role": "assistant", "content": "abab"}]}
+{"id": "code-15", "domain": "code", "messages": [{"role": "user", "content": "What does len({1, 1, 2}) return in Python?"}, {"role": "assistant", "content": "2"}]}
+{"id": "code-16", "domain": "code", "messages": [{"role": "user", "content": "What does print(int(\"7\") + 1) output in Python?"}, {"role": "assistant", "content": "8"}]}
+{"id": "code-17", "domain": "code", "messages": [{"role": "user", "content": "What does print(\"a\" in \"cat\") output in Python?"}, {"role": "assistant", "content": "True"}]}
+{"id": "code-18", "domain": "code", "messages": [{"role": "user", "content": "In JavaScript, what does typeof 42 return?"}, {"role": "assistant", "content": "number"}]}
+{"id": "code-19", "domain": "code", "messages": [{"role": "user", "content": "In Rust, what is the value of 5 + 2?"}, {"role": "assistant", "content": "7"}]}
+{"id": "code-20", "domain": "code", "messages": [{"role": "user", "content": "What does \"hello\".len() return in Rust?"}, {"role": "assistant", "content": "5"}]}
+{"id": "lang-1", "domain": "language", "messages": [{"role": "user", "content": "Complete the sentence: The sun rises in the"}, {"role": "assistant", "content": "east"}]}
+{"id": "lang-2", "domain": "language", "messages": [{"role": "user", "content": "What is the opposite of hot?"}, {"role": "assistant", "content": "cold"}]}
+{"id": "lang-3", "domain": "language", "messages": [{"role": "user", "content": "Fill in the blank: A cow says"}, {"role": "assistant", "content": "moo"}]}
+{"id": "lang-4", "domain": "language", "messages": [{"role": "user", "content": "What is the capital of France?"}, {"role": "assistant", "content": "Paris"}]}
+{"id": "lang-5", "domain": "language", "messages": [{"role": "user", "content": "Complete the sequence: 1, 2, 3,"}, {"role": "assistant", "content": "4"}]}
+{"id": "lang-6", "domain": "language", "messages": [{"role": "user", "content": "What color is the sky on a clear day?"}, {"role": "assistant", "content": "blue"}]}
+{"id": "lang-7", "domain": "language", "messages": [{"role": "user", "content": "What is the opposite of up?"}, {"role": "assistant", "content": "down"}]}
+{"id": "lang-8", "domain": "language", "messages": [{"role": "user", "content": "What is the opposite of big?"}, {"role": "assistant", "content": "small"}]}
+{"id": "lang-9", "domain": "language", "messages": [{"role": "user", "content": "What day comes after Monday?"}, {"role": "assistant", "content": "Tuesday"}]}
+{"id": "lang-10", "domain": "language", "messages": [{"role": "user", "content": "What is the plural of cat?"}, {"role": "assistant", "content": "cats"}]}
+{"id": "lang-11", "domain": "language", "messages": [{"role": "user", "content": "What is the past tense of walk?"}, {"role": "assistant", "content": "walked"}]}
+{"id": "lang-12", "domain": "language", "messages": [{"role": "user", "content": "What is the plural of child?"}, {"role": "assistant", "content": "children"}]}
+{"id": "lang-13", "domain": "language", "messages": [{"role": "user", "content": "Complete the sentence: The sun sets in the"}, {"role": "assistant", "content": "west"}]}
+{"id": "lang-14", "domain": "language", "messages": [{"role": "user", "content": "What is a baby dog called?"}, {"role": "assistant", "content": "puppy"}]}
+{"id": "lang-15", "domain": "language", "messages": [{"role": "user", "content": "What is the first month of the year?"}, {"role": "assistant", "content": "January"}]}
+{"id": "lang-16", "domain": "language", "messages": [{"role": "user", "content": "What color is grass usually?"}, {"role": "assistant", "content": "green"}]}
+{"id": "lang-17", "domain": "language", "messages": [{"role": "user", "content": "What is the number after ten?"}, {"role": "assistant", "content": "eleven"}]}
+{"id": "lang-18", "domain": "language", "messages": [{"role": "user", "content": "What is the capital of Japan?"}, {"role": "assistant", "content": "Tokyo"}]}
+{"id": "lang-19", "domain": "language", "messages": [{"role": "user", "content": "What is the opposite of always?"}, {"role": "assistant", "content": "never"}]}
+{"id": "lang-20", "domain": "language", "messages": [{"role": "user", "content": "What is the last month of the year?"}, {"role": "assistant", "content": "December"}]}

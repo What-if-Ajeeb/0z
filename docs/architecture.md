@@ -56,8 +56,9 @@ x = x + MoE(RMSNorm(x))
 | Experts / block | (1 + 32) × 3 × 2048 × 1024 | 207.6M |
 | Router / block | 2048 × 32 | 65.5K |
 | **6 unique blocks** | | **1.309B** |
-| **Total** | | **~1.41B** |
-| Active / pass | embed lookup + attention + 1 shared + 2 routed | ~274M |
+| Norms + loop embeddings | (2·d·U + d) + d·L | 30.7K |
+| **Total** | all stored trainable tensors (no persistent buffers) | **~1.41B** |
+| Active / pass | embed lookup + attention + 1 shared + 2 routed + norms/loops | ~274M |
 
 Compute for 30B tokens with L=2:
 `6 × 274M × 30B × 2 ≈ 9.9e19 FLOPs` → ~20–24h on 8×A100 at 50% MFU.

@@ -79,8 +79,10 @@ One JSON object per line; accepted shapes:
 - Recipes with `checkpoint_dir` save periodic `NAME-stepNNNNNNN.0z` and final
   `NAME-final.0z` checkpoints (also `.opt` sidecars).
 - `--val-data` plus `--eval-every N` evaluates held-out loss (initial, periodic
-  and final `val_loss`); validation shards use fixed windows or masked docs to
-  match the current stage.
+  and final); validation shards use fixed windows or masked docs to match the
+  current stage. `val_loss` is canonical token-weighted masked loss over
+  supervised tokens; `val_sample_loss` is reported separately as the
+  unweighted sample-mean diagnostic (see `docs/evaluation.md`).
 - `--data` with no files falls back to the synthetic repeating token pattern
   for quick CPU smoke tests.
 
@@ -280,12 +282,25 @@ The 8×A100 recipes remain deployment targets.
   --save checkpoints/exp/trained.0z --device cpu
 
 # Token-weighted masked loss/perplexity on splits + deterministic generation
-# diagnostics (repetition, malformed delimiters, truncation, exact/substring).
+# diagnostics (v2 separates empty generation, reasoning-format failure,
+# repetition, token-limit truncation, EOS termination, exact and safe answer
+# match; legacy fields are retained; see docs/evaluation.md).
 0z evaluate --model checkpoints/exp/trained.0z \
   --vocab data/tokenized/ds.0ztok --data data/processed/ds --split all \
   --seq-len 128 --gen-split test --gen-samples 30 --max-new 64 \
   --temperature 0 --seed 42 --report checkpoints/exp/eval_trained.json
+
+# Checked-in reproducible 80-prompt benchmark (arithmetic, reasoning, code,
+# language; 20 each) using the same evaluate harness.
+0z evaluate --model checkpoints/exp/trained.0z \
+  --vocab data/tokenized/ds.0ztok --data data/eval/benchmark-v1.jsonl \
+  --split all --seq-len 128 --gen-split test --gen-samples 80 \
+  --max-new 64 --temperature 0 --seed 42 \
+  --report /tmp/opencode/benchmark-v1-report.json
 ```
+
+See `docs/evaluation.md` for metric v2 definitions, legacy v1 compatibility,
+token-weighted loss rules, parameter accounting, and benchmark details.
 
 New training controls/safeguards: `--epochs` (requires explicit `--data`),
 `--device cpu` for `train` and CUDA ordinals for `train-gpu` (CUDA selected
@@ -318,11 +333,14 @@ Dataset/artifacts are gitignored; the v1 experiment above was left untouched.
 - Tokenizer: `data/tokenized/0z-original-v2.0ztok` (1,024 vocab, trained on the
   train split).
 - Model: existing `configs/model/0z-chat.toml` (1024 vocab, d_model 96,
-  context 256, 2 unique blocks × 2 loops): 286,464 total parameters (231,168
-  active per pass), 1,145,856 bytes of f32 tensor data (~1.1 MiB); no model
-  size increase. Resource estimate for batch 4 × seq 256: ~5.5 MiB
-  weights/grads/AdamW parameter state plus ~33 MiB conservative activation
-  estimate (~38.5 MiB total), well below host memory.
+  context 256, 2 unique blocks × 2 loops): 287,136 total stored parameters
+  (231,840 active per pass), 1,148,544 bytes of f32 tensor data (~1.1 MiB);
+  no model size increase. Earlier reports recorded 286,464 / 231,168 before
+  norm weights and loop-index embeddings were included in parameter
+  accounting (see `docs/evaluation.md`); historical result JSON is unchanged.
+  Resource estimate for batch 4 × seq 256: ~5.5 MiB weights/grads/AdamW
+  parameter state plus ~33 MiB conservative activation estimate (~38.5 MiB
+  total), well below host memory.
 - Hardware: 8 CPU cores, 5.4 GiB total RAM (~1.3 GiB available), no NVIDIA
   GPU/CUDA toolkit (CPU-only run).
 - Initial checkpoint: `checkpoints/0z-original-v2/initial.0z` (random seed 42).
@@ -332,21 +350,25 @@ Dataset/artifacts are gitignored; the v1 experiment above was left untouched.
   shuffle seed 42 then 43; 362,925 input tokens seen per stage (725,850 total).
   Stage 1 took ~7.0 min and stage 2 (resuming weights + `.opt` at step 875)
   ~6.5 min: ~13.5 min wall clock total. Stage 1 held-out val loss 7.0039 →
-  2.9995; stage 2 final held-out val loss 2.4423.
+  2.9995; stage 2 final held-out val loss 2.4423 (historical pre-fix logs:
+  sample-averaged validation loss; current logs report token-weighted
+  `val_loss` plus separate `val_sample_loss`).
 - Evaluation (`0z evaluate --split all --seq-len 256`, token-weighted masked
   loss/perplexity): initial train/val/test loss 7.0060/7.0044/7.0073
   (perplexity 1103.27/1101.52/1104.72); trained
   2.4650/2.5584/2.4535 (perplexity 11.76/12.92/11.63).
-- Generation (70 test prompts, greedy, max_new 64, 0 prompt truncations):
-  initial empty 82.9%, repetition 100%, malformed 82.9%, truncation 100%,
-  exact/substring match 0%/0%; trained empty 12.9%, repetition 80.0%,
-  malformed 15.7%, truncation 24.3%, exact/substring match 0%/0%,
-  distinct-1/distinct-2 0.515/0.625. Tuned sampling
+- Generation (70 test prompts, greedy, max_new 64, 0 prompt truncations;
+  **historical legacy v1 metrics** — see `docs/evaluation.md` for v2
+  separation of empty generation, reasoning-format failure, and token-limit
+  truncation): initial empty 82.9%, repetition 100%, malformed 82.9%,
+  truncation 100%, exact/substring match 0%/0%; trained empty 12.9%,
+  repetition 80.0%, malformed 15.7%, truncation 24.3%, exact/substring match
+  0%/0%, distinct-1/distinct-2 0.515/0.625. Tuned sampling
   (`--temperature 0.7 --top-k 40 --top-p 0.9 --repetition-penalty 1.15`)
   lowered repetition to 7.1% but malformed rose to 24.3% and exact/substring
   remained 0%/0%. Greedy max_new 128 also remained 0%/0%. Manual chat spot
   checks still gave wrong/repetitive answers.
-- Honest limitations: loss and perplexity improved strongly, but the 286k-
+- Honest limitations: loss and perplexity improved strongly, but the 287k-
   parameter model trained on two epochs of programmatically generated tasks
   still fails held-out answer accuracy and often repeats or produces
   malformed/truncated text. The 5,000-record corpus is template/family

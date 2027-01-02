@@ -116,10 +116,27 @@ fn weight_count_matches_param_formula() {
     let mut rng = Rng::new(5);
     let weights = Weights::random(&cfg, &mut rng);
     let p = cfg.param_count();
-    // param_count covers embed + attn + experts + router; weights also hold
-    // norms (2 per block + final) and loop embeddings.
-    let extra = cfg.d_model * (2 * cfg.unique_blocks + 1 + cfg.loops);
-    assert_eq!(weights.numel() as u64, p.total + extra as u64);
+    // param_count includes embed + attn + experts + router + norms +
+    // loop embeddings; the actual stored tensor element count must match.
+    assert_eq!(weights.numel() as u64, p.total);
+    assert_eq!(
+        p.norms + p.loop_embedding,
+        cfg.d_model as u64 * (2 * cfg.unique_blocks as u64 + 1 + cfg.loops as u64)
+    );
+    assert_eq!(p.head, 0, "tiny config ties embeddings");
+
+    // Untied LM heads are separate stored tensors and must also be counted.
+    let mut untied = cfg.clone();
+    untied.tie_embeddings = false;
+    let mut rng = Rng::new(6);
+    let untied_weights = Weights::random(&untied, &mut rng);
+    let untied_p = untied.param_count();
+    assert_eq!(untied_weights.numel() as u64, untied_p.total);
+    assert_eq!(
+        untied_p.total - p.total,
+        cfg.vocab_size as u64 * cfg.d_model as u64
+    );
+    assert_eq!(untied_p.head, cfg.vocab_size as u64 * cfg.d_model as u64);
 }
 
 #[test]
