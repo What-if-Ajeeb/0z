@@ -76,7 +76,7 @@ PR-tracked audit tree sizes:
 
 - **Original audit commit** (`99b78ad`): 31 files, **73,424,882 bytes**; whole HEAD tree 248 files, **76,359,124 bytes**.
 - **After compression commit** (`c50126a`, before strict cleanup): 32 files, **21,867,046 bytes**; whole HEAD tree 249 files, **24,801,288 bytes**.
-- **After strict cleanup** (this commit): 19 files, **2,337,046 bytes**; whole HEAD tree 236 files, **5,271,288 bytes**.
+- **After strict cleanup** (this commit): 19 files, **2,337,009 bytes**; whole HEAD tree 236 files, **5,271,251 bytes**.
 
 The current PR tree retains only `report.md`, the ten compact diagnostic summary JSON artifacts, `protected-sha256.txt`, reproduction/verification scripts plus their minimal Cargo manifest/lock/source, and audit-local `.gitignore` (see Section 9).
 
